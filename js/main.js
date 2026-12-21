@@ -9,6 +9,10 @@ import { Sawdust } from './sawdust.js';
 import { Haptics, Gyro, framed } from './sensori.js';
 
 const $ = (s) => document.querySelector(s);
+// numero di versione (?v=… nell'indirizzo di questo file, messo da tools/versione.py nella copia su GitHub): lo stesso
+// numero va sugli altri file, così il browser scarica subito quelli nuovi dopo un aggiornamento
+const VER = new URL(import.meta.url).searchParams.get('v');
+const ver = (u) => VER ? u + '?v=' + VER : u;
 const clamp2 = (x, a, b) => Math.max(a, Math.min(x, b));
 const rand = Math.random;
 const NAMES = ['abete', 'faggio', 'quercia'];
@@ -898,7 +902,7 @@ function placeChain(phase, blur) {
 const bodyTex = tex(mobile ? 'tex/motosega_2k.jpg' : 'tex/motosega_4k.jpg', true, false);
 bodyTex.flipY = false;
 const bodyMat = new THREE.MeshStandardMaterial({ map: bodyTex, roughness: 0.62, metalness: 0 });
-const bodyData = fetch('model/motosega.json').then((r) => r.json()).then((j) => {
+const bodyData = fetch(ver('model/motosega.json')).then((r) => r.json()).then((j) => {
   const b64 = (s, T) => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new T(u.buffer); };
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(b64(j.position, Float32Array), 3));
@@ -1157,7 +1161,7 @@ async function startAudio() {
   master = actx.createGain();
   master.gain.value = 0;
   master.connect(actx.destination);
-  const [meta, bin] = await Promise.all([fetch('motore.json').then((r) => r.json()), fetch('motore.wav').then((r) => r.arrayBuffer()), actx.audioWorklet.addModule('js/motore-worklet.js')]);
+  const [meta, bin] = await Promise.all([fetch(ver('motore.json')).then((r) => r.json()), fetch(ver('motore.wav')).then((r) => r.arrayBuffer()), actx.audioWorklet.addModule(ver('js/motore-worklet.js'))]);
   // motore.wav: PCM 16 bit mono a 22.050 Hz con intestazione standard di 44 byte; i campioni si leggono così come sono
   // (decodeAudioData li ricampionerebbe e i segni dei cicli non tornerebbero più)
   const q = new Int16Array(bin, 44), audio = new Float32Array(q.length), sc = meta.scale / 32767;

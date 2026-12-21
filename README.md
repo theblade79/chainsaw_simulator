@@ -19,6 +19,7 @@ La vibrazione e il giroscopio funzionano solo aprendo la pagina da sola, per ese
 - `js/body.js`: caduta dei pezzi.
 - `js/motore-worklet.js`, `motore.wav`, `motore.json`: suono del motore ricostruito da registrazioni reali, grano per grano.
 - `model/`, `tex/`: modello della motosega e materiali.
+- `tools/versione.py`: prima di ogni commit mette un numero di versione nuovo sui file della pagina, così il telefono scarica subito i file aggiornati invece di quelli che ha in memoria.
 
 ## Fonti principali
 
