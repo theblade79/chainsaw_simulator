@@ -189,11 +189,14 @@ export var KH = SAW.kerf / 2 * PER_M;
 export var SCENES = {
   // tronco di 2,4 m: con il baricentro fra i due appoggi può scorrere in avanti dopo ognuno dei primi pezzi
   cavalletto: { start: -1.85, end: 0.55, supports: [-0.7, -0.15], keep: 0.075 },
+  // Pianta in piedi: il "tronco" della fisica è la base del fusto, da 10 cm sotto terra a 1,6 m; l'asse è verticale e il
+  // piano di taglio orizzontale (y del piano = di lato rispetto a chi taglia). Nessun appoggio: il peso grava sull'asse
+  pianta: { start: -0.1, end: 1.6, supports: [], keep: 0, vertical: true },
   terra: { start: -1.5, end: 1.5, supports: [-1.2, 1.2], keep: 0.11, sleeper: 0.16 }
 };
 export var LOG = { scene: 'cavalletto', cy: 0.9, ...SCENES.cavalletto };
 export function setScene(name) {
-  Object.assign(LOG, SCENES[name], { scene: name });
+  Object.assign(LOG, { vertical: false }, SCENES[name], { scene: name, psi: 0 });
 }
 
 // ---------------------------------------------------------------- barra: inviluppo dei denti nel sistema della motosega
@@ -362,6 +365,9 @@ export function segMass(rig, z0, z1) {
 // Momento flettente del legno nella sezione z (N m; positivo = fibre in alto compresse, il taglio si chiude in alto).
 // Trave sugli appoggi della scena con il peso proprio; i pezzi già staccati non contano.
 export function momentAt(rig, z) {
+  // pianta dritta: il peso comprime il fusto lungo l'asse, nessuna flessione nel piano di taglio (la pendenza arriverà
+  // con la caduta)
+  if (LOG.vertical) return 0;
   const [zs, ze] = segmentAt(rig, z);
   const q = rig.sp.rho * Math.PI * rig.r * rig.r * GRAV, W = q * (ze - zs), zg = (zs + ze) / 2;
   const sup = LOG.supports.filter((s) => s > zs && s < ze);
@@ -704,8 +710,11 @@ export class Saw {
     // fino a 0,5 m/s; in più spingono nella direzione del joystick con una forza fino a 120 N. A joystick lasciato la spinta
     // finisce subito, ma le mani continuano a tenere (per esempio contro la catena che tira la barra verso il tronco)
     // in diagonale la spinta delle mani resta al massimo 120 N (e la velocità 0,5 m/s) in qualunque direzione
-    const ca = Math.cos(this.a), sa = Math.sin(this.a), jm0 = Math.hypot(u.jx * ca, u.jx * sa + u.jy), js = jm0 > 1 ? 1 / jm0 : 1;
-    const jx = u.jx * ca * js, jy = (u.jx * sa + u.jy) * js, jm = Math.hypot(jx, jy);
+    // jy: per il tronco orizzontale in su; per la pianta in piedi di lato rispetto a chi taglia (che sta all'angolo psi
+    // attorno al fusto: il suo "di lato" nel piano è (-sin psi, cos psi))
+    const ca = Math.cos(this.a), sa = Math.sin(this.a), sp0 = Math.sin(LOG.psi || 0), cp0 = Math.cos(LOG.psi || 0);
+    const jx0 = u.jx * ca - u.jy * sp0, jy0 = u.jx * sa + u.jy * cp0, jm0 = Math.hypot(jx0, jy0), js = jm0 > 1 ? 1 / jm0 : 1;
+    const jx = jx0 * js, jy = jy0 * js, jm = Math.hypot(jx, jy);
     let Px = 0, Py = 0;
     this.kHand = OP.kh;
     const air = !this.touch && !this.contactBody;
@@ -765,8 +774,10 @@ export class Saw {
     const x0 = this.x, y0 = this.y, a0 = this.a;
     this.x += q[0] * dt;
     this.y += q[1] * dt;
-    this.a = clamp(this.a + q[2] * dt, -1.05, 1.05);
-    if (Math.abs(this.a) >= 1.05) this.q[2] = 0;
+    // i polsi girano la barra al massimo di 60° per parte rispetto a chi taglia
+    const psi = LOG.psi || 0;
+    this.a = clamp(this.a + q[2] * dt, psi - 1.05, psi + 1.05);
+    if (Math.abs(this.a - psi) >= 1.05) this.q[2] = 0;
     // perno della rotazione voluta: con i ramponi sulla corteccia si ruota su di loro; con il puntale piantato nel legno
     // (taglio di punta) l'operatore fa girare la motosega attorno al puntale, come nella tecnica vera. Le mani seguono
     // la rotazione attorno a quel perno, così non la contrastano.
@@ -789,8 +800,9 @@ export class Saw {
     let low = 1e9;
     for (const w of this.W) low = Math.min(low, w.y);
     for (const [bx, by] of [[SAW.box[0], SAW.box[2]], [SAW.box[1], SAW.box[2]]]) low = Math.min(low, F.oy + bx * F.s + by * F.c);
+    // il terreno nel piano di taglio (solo per il tronco orizzontale: per la pianta in piedi il terreno è sotto il piano)
     const ground = -LOG.cy + 0.012;
-    if (low < ground) { this.y += ground - low; this.q[1] = Math.max(0, this.q[1]); F = this.frame(); this.place(F); }
+    if (!LOG.vertical && low < ground) { this.y += ground - low; this.q[1] = Math.max(0, this.q[1]); F = this.frame(); this.place(F); }
     // con la catena ferma la barra non entra nel legno intero, ma si può sempre tirare fuori: si annulla solo un
     // movimento che aumenta il legno intero sotto la barra
     if (!run && this.overlap(F) > this.lastOverlap + 2) { this.x = x0; this.y = y0; this.a = a0; this.q = [0, 0, 0]; F = this.frame(); this.place(F); }
@@ -811,7 +823,7 @@ export class Saw {
     // accompagna nulla: le piccole oscillazioni della barra non devono trascinare via l'inclinazione.
     if (u.A && !air && u.aT != null && Math.abs(err) > 0.02) {
       const da = this.a - a0;
-      if (da * err > 0) this.aTgt = clamp(this.aTgt + da, -1.05, 1.05);
+      if (da * err > 0) this.aTgt = clamp(this.aTgt + da, (LOG.psi || 0) - 1.05, (LOG.psi || 0) + 1.05);
     }
     // taglio: il legno sotto l'inviluppo dei denti sparisce
     let removed = 0;

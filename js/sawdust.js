@@ -434,15 +434,18 @@ export class Sawdust {
     // particelle fini ~1,5% del volume, raggio medio ~25 µm: sezione d'ombra = volume · 3 / (4 r)
     const Ad = 0.015 * this.dustVol * 3 / (4 * 25e-6);
     // se la catena corre verso il corpo (taglio col tratto di sotto) la polvere esce col getto dall'apertura del carter
-    const Sp = this.pose, ca = Sp ? Math.cos(Sp.a) : 1, sa = Sp ? Math.sin(Sp.a) : 0, toBody = Sp && dir.x * -ca + dir.y * -sa > 0.7;
+    // (pianta in piedi: la posa della motosega è nel sistema del tronco, il getto nel mondo; (x, y, z) -> (x, z, -y))
+    const Sp = this.pose, ca = Sp ? Math.cos(Sp.a) : 1, sa = Sp ? Math.sin(Sp.a) : 0, vt = this.vert;
+    const toBody = Sp && (vt ? dir.x * -ca + dir.z * sa : dir.x * -ca + dir.y * -sa) > 0.7;
     const v = this.v, nrm = this.nrm.crossVectors(side, dir).normalize();
     for (let i = 0; i < nd; i++) {
       const g2 = (rand() + rand() - 1) * 0.55, sz = 0.02 + 0.025 * rand(), sz2 = 0.02 + 0.025 * rand();
       if (toBody) {
         const fi = (12 + 30 * rand()) * Math.PI / 180, psi = ((rand() + rand() - 1) * 30 + 8) * Math.PI / 180, sp = speed * (0.2 + 0.25 * rand());
         const vx = -sp * Math.cos(fi) * Math.cos(psi), vy = -sp * Math.sin(fi);
-        this.add(Sp.x - 0.1 * ca + 0.024 * sa, Sp.y - 0.1 * sa - 0.024 * ca, Sp.z + 0.03, vx * ca - vy * sa, vx * sa + vy * ca, sp * Math.cos(fi) * Math.sin(psi),
-          sz, sz2, 1e-4, rho, Ad * (0.6 + 0.8 * rand()), true);
+        const lx = Sp.x - 0.1 * ca + 0.024 * sa, ly = Sp.y - 0.1 * sa - 0.024 * ca, lz = Sp.z + 0.03, wx = vx * ca - vy * sa, wy = vx * sa + vy * ca, wz = sp * Math.cos(fi) * Math.sin(psi);
+        if (vt) this.add(lx, lz, -ly, wx, wz, -wy, sz, sz2, 1e-4, rho, Ad * (0.6 + 0.8 * rand()), true);
+        else this.add(lx, ly, lz, wx, wy, wz, sz, sz2, 1e-4, rho, Ad * (0.6 + 0.8 * rand()), true);
       } else {
         v.copy(dir).addScaledVector(nrm, g2).addScaledVector(side, (rand() - 0.5) * 0.5).normalize().multiplyScalar(speed * (0.2 + 0.25 * rand()));
         const r = 0.01 * rand();
@@ -454,6 +457,8 @@ export class Sawdust {
   step(dt, env) {
     const log = env.log, saw = env.saw, ca = Math.cos(saw.a), sa = Math.sin(saw.a);
     this.pose = saw;
+    this.vert = !!env.vertical;
+    const vt = this.vert, trunk = env.trunk;
     this.restBudget = Math.min(this.restBudget + this.restRate * dt, this.restRate * 0.05);
     const P = this.aPos.array, V = this.aVel.array, S = this.aSize.array, H = this.aH.array, W = this.aW.array, VW = this.aVW.array, K = this.K;
     const G = GRAV, edt = Math.exp(-dt * 6);
@@ -473,7 +478,8 @@ export class Sawdust {
         i++;
         continue;
       }
-      const ox = P[o], oy = P[o + 1], oz = P[o + 2], dc = dt + this.pre[i];
+      let ox = P[o], oy = P[o + 1], oz = P[o + 2];
+      const dc = dt + this.pre[i];
       this.age[i] += this.pre[i];
       this.pre[i] = 0;
       let vx = V[o], vy = V[o + 1], vz = V[o + 2];
@@ -491,6 +497,9 @@ export class Sawdust {
       // corpo della motosega: il tratto percorso nel passo si controlla tutto (a 15 m/s un truciolo fa 25 cm in un
       // fotogramma). Chi lo urta rimbalza poco (restituzione 0,3), scivola lungo la superficie perdendo un quarto
       // della velocità e si sparpaglia un po': il getto si apre attorno al corpo e continua
+      // pianta in piedi: il controllo del corpo della motosega si fa nel sistema del tronco, poi si torna al mondo
+      const loc = vt && this.defl[i] < 2;
+      if (loc) { let t = oy; oy = -oz; oz = t; t = y; y = -z; z = t; t = vy; vy = -vz; vz = t; }
       if (this.defl[i] < 2) {
         const ax = ox - saw.x, ay = oy - saw.y, bx2 = x - saw.x, by2 = y - saw.y;
         const Ax = ax * ca + ay * sa, Ay = -ax * sa + ay * ca, Az = oz - saw.z;
@@ -534,6 +543,17 @@ export class Sawdust {
               this.defl[i]++;
             }
           }
+        }
+      }
+      if (loc) { let t = y; y = z; z = -t; t = vy; vy = vz; vz = -t; }
+      // fusto della pianta in piedi (cilindro verticale attorno all'asse del mondo): rimbalzo smorzato
+      if (trunk && this.age[i] > 0.04 && y > 0 && y < trunk.h) {
+        const d = Math.hypot(x, z), rr = trunk.r * Math.max(0.1, 1 - y / trunk.h * 0.9);
+        if (d < rr && d > 1e-6) {
+          const nx = x / d, nz = z / d, vn = vx * nx + vz * nz;
+          x = nx * (rr + 1e-3); z = nz * (rr + 1e-3);
+          if (vn < 0) { vx -= 1.3 * vn * nx; vz -= 1.3 * vn * nz; }
+          vx *= 0.5; vy *= 0.5; vz *= 0.5;
         }
       }
       P[o] = x; P[o + 1] = y; P[o + 2] = z;
