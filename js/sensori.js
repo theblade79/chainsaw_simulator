@@ -9,22 +9,29 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 
 // Vibrazione: quella che sentono le mani sulle impugnature della 044.
-// Motore: prova DLG 4612 (STIHL 044 C), accelerazione ponderata alle impugnature anteriore / posteriore:
-// minimo 4,6 / 5,8 m/s², pieno gas a vuoto 4,1 / 4,7, pieno gas sotto carico 3,8 / 2,3 (gli antivibranti lavorano
-// meglio sotto carico). Uso la media delle due impugnature: 5,2 al minimo (~2.800 giri), 4,4 a vuoto (~13.500),
-// 3,05 a pieno carico; fra i giri si interpola, il carico (coppia / coppia massima) sposta verso il valore sotto carico.
-// Corpo: l'accelerazione dell'impugnatura posteriore nel moto calcolato della motosega (urti, contraccolpo, scatti).
-// Il vibratore del telefono non può riprodurre la frequenza del motore (~180 colpi al secondo a 10.800 giri): rende
-// solo l'intensità, accendendosi per una frazione di ogni periodo di 40 ms (10 m/s² = sempre acceso).
+// Motore: prova DLG 4612 (STIHL 044 C), accelerazione alle impugnature anteriore / posteriore: minimo 4,6 / 5,8 m/s²,
+// pieno gas a vuoto 4,1 / 4,7, pieno gas sotto carico 3,8 / 2,3 (media delle due: 5,2, 4,4 e 3,05). Questi valori
+// sono ponderati secondo la ISO 5349-1 (filtro Wh), che conta per il danno alla salute e sopra i 16 Hz attenua come
+// 16 / f. Il motore a due tempi scuote la macchina una volta per giro: ~47 Hz al minimo (2.800 giri), ~170 Hz tagliando,
+// ~225 Hz a vuoto (13.500). Tolta la ponderazione alla frequenza dei giri restano ~15 m/s² al minimo, ~32 tagliando e
+// ~62 a vuoto (stima: le misure non ponderate non sono pubblicate). La soglia di percezione della mano, in
+// accelerazione, è simile fra 10 e 250 Hz (~0,05-0,25 m/s²), quindi l'intensità sentita segue l'accelerazione vera.
+// Fra i giri interpolo il valore ponderato; il carico (coppia / coppia massima) lo sposta verso quello sotto carico.
+// Corpo: l'accelerazione dell'impugnatura posteriore nel moto calcolato della motosega (urti, contraccolpo, scatti),
+// tenuta per ~80 ms perché uno scatto breve si senta.
+// Il vibratore del telefono si può solo accendere e spegnere: l'intensità diventa la frazione accesa di ogni periodo
+// di 50 ms (60 m/s² = sempre acceso). La frequenza vera del motore non si può rendere.
 const DLG = { idle: 5.2, free: 4.4, load: 3.05, nIdle: 2800, nFree: 13500, Tpk: 4.35 };
-const FULL = 10, PERIOD = 40;
+const FULL = 60, PERIOD = 50;
+const Wh = (f) => Math.min(1, 16 / Math.max(f, 1));
 export class Haptics {
   constructor() {
     this.ok = !framed && typeof navigator.vibrate === 'function';
-    let pref = true;
-    try { pref = localStorage.getItem('taglio3d.vib') !== '0'; } catch (e) { /* niente memoria: resta attiva */ }
+    let pref = true, idle = true;
+    try { pref = localStorage.getItem('taglio3d.vib') !== '0'; idle = localStorage.getItem('taglio3d.vibIdle') !== '0'; } catch (e) { /* niente memoria */ }
     this.on = this.ok && pref;
-    this.p = null; this.v = null; this.aBody = 0; this.duty = 0; this.sent = -1; this.next = 0;
+    this.idle = idle;
+    this.p = null; this.v = null; this.aBody = 0; this.aEng = 0; this.duty = 0; this.sent = -1; this.next = 0;
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.silence(); });
   }
   set(on) {
@@ -32,32 +39,37 @@ export class Haptics {
     try { localStorage.setItem('taglio3d.vib', on ? '1' : '0'); } catch (e) { /* ignora */ }
     if (!this.on) this.silence();
   }
+  setIdle(on) {
+    this.idle = on;
+    try { localStorage.setItem('taglio3d.vibIdle', on ? '1' : '0'); } catch (e) { /* ignora */ }
+    this.sent = -1; this.next = 0;
+  }
   silence() { if (this.ok) navigator.vibrate(0); this.sent = -1; }
-  // ne giri/min, Te coppia del motore (N m), hx hy posizione dell'impugnatura posteriore (m), now in ms
-  update(dt, ne, Te, hx, hy, now) {
+  // ne giri/min, Te coppia del motore (N m), atIdle: motore al minimo e catena fuori dal legno, hx hy posizione
+  // dell'impugnatura posteriore (m), now in ms
+  update(dt, ne, Te, atIdle, hx, hy, now) {
     if (dt <= 0) return;
-    // accelerazione del corpo dalla posizione dell'impugnatura (differenze finite, filtrate su ~30 ms)
     if (this.p) {
       const vx = (hx - this.p[0]) / dt, vy = (hy - this.p[1]) / dt;
       if (this.v) {
-        const a = Math.hypot(vx - this.v[0], vy - this.v[1]) / dt;
-        this.aBody += (Math.min(a, 200) - this.aBody) * Math.min(1, dt / 0.03);
+        const a = Math.min(200, Math.hypot(vx - this.v[0], vy - this.v[1]) / dt);
+        this.aBody = Math.max(a, this.aBody * Math.exp(-dt / 0.08));
       }
       this.v = [vx, vy];
     }
     this.p = [hx, hy];
-    const a0 = lerp(DLG.idle, DLG.free, clamp((ne - DLG.nIdle) / (DLG.nFree - DLG.nIdle), 0, 1));
-    const L = clamp(Te / DLG.Tpk, 0, 1), aEng = lerp(a0, DLG.load, L);
-    const a = Math.hypot(aEng, this.aBody);
-    this.duty = clamp(a / FULL, 0, 1);
+    const aw0 = lerp(DLG.idle, DLG.free, clamp((ne - DLG.nIdle) / (DLG.nFree - DLG.nIdle), 0, 1));
+    const aw = lerp(aw0, DLG.load, clamp(Te / DLG.Tpk, 0, 1));
+    this.aEng = atIdle && !this.idle ? 0 : aw / Wh(Math.max(ne, 1000) / 60);
+    this.duty = clamp(Math.hypot(this.aEng, this.aBody) / FULL, 0, 1);
     if (!this.on || document.hidden) return;
-    // nuovo schema ogni 120 ms (dura 240 ms, così non resta mai scoperto), subito se l'intensità sale di colpo
-    if (now < this.next && this.duty < this.sent + 0.25) return;
-    this.next = now + 120;
+    // nuovo schema ogni 150 ms (dura 300 ms, così non resta mai scoperto), subito se l'intensità sale di colpo
+    if (now < this.next && this.duty < this.sent + 0.2) return;
+    this.next = now + 150;
     this.sent = this.duty;
     const on = Math.round(this.duty * PERIOD);
-    if (on < 6) { navigator.vibrate(0); return; }
-    if (PERIOD - on < 6) { navigator.vibrate(240); return; }
+    if (on < 8) { navigator.vibrate(0); return; }
+    if (PERIOD - on < 8) { navigator.vibrate(300); return; }
     const pat = [];
     for (let k = 0; k < 6; k++) pat.push(on, PERIOD - on);
     navigator.vibrate(pat);

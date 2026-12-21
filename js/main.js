@@ -1211,6 +1211,8 @@ let gyroMsg = '';
 function sensUI() {
   const v = $('#vibOn'), g = $('#gyroOn'), z = $('#gyroZero');
   v.textContent = haptics.on ? 'S\u00EC' : 'No'; v.classList.toggle('on', haptics.on); v.disabled = !haptics.ok;
+  const vi = $('#vibIdle');
+  vi.textContent = haptics.idle ? 'S\u00EC' : 'No'; vi.classList.toggle('on', haptics.idle && haptics.on); vi.disabled = !haptics.on;
   g.textContent = gyro.on ? 'S\u00EC' : 'No'; g.classList.toggle('on', gyro.on); g.disabled = !gyro.ok;
   z.disabled = !gyro.on;
   $('#sensNote').textContent = framed
@@ -1226,6 +1228,7 @@ function sensState() {
 }
 $('#sens').onclick = () => { const p = $('#sensp'); p.hidden = !p.hidden; $('#sens').classList.toggle('on', !p.hidden); sensUI(); };
 $('#vibOn').onclick = () => { haptics.set(!haptics.on); if (haptics.on) navigator.vibrate(40); sensUI(); };
+$('#vibIdle').onclick = () => { haptics.setIdle(!haptics.idle); sensUI(); };
 $('#gyroOn').onclick = async () => {
   gyroMsg = '';
   if (gyro.on) gyro.disable();
@@ -1574,7 +1577,8 @@ function frame(now) {
   // vibrazione: motore (prova DLG) più l'accelerazione dell'impugnatura posteriore (~40 cm dietro i ramponi, 9 cm sopra)
   {
     const c = Math.cos(F.th), s2 = Math.sin(F.th);
-    haptics.update(dt, rig.ne, rig.Te || 0, F.ox - 0.40 * c - 0.09 * s2, F.oy - 0.40 * s2 + 0.09 * c, now);
+    // al minimo: sotto i ~4.200 giri la frizione non trascina la catena; e la catena fuori dal legno
+    haptics.update(dt, rig.ne, rig.Te || 0, rig.ne < 4200 && !rig.touch, F.ox - 0.40 * c - 0.09 * s2, F.oy - 0.40 * s2 + 0.09 * c, now);
   }
   if (!$('#sensp').hidden) sensState();
   // telecamera: da lontano guarda tutta la scena, avvicinandosi punta al taglio
