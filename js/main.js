@@ -1581,8 +1581,9 @@ function frame(now) {
   // vibrazione: motore (prova DLG) più l'accelerazione dell'impugnatura posteriore (~40 cm dietro i ramponi, 9 cm sopra)
   {
     const c = Math.cos(F.th), s2 = Math.sin(F.th);
-    // al minimo: sotto i ~4.200 giri la frizione non trascina la catena; e la catena fuori dal legno
-    haptics.update(dt, rig.ne, rig.Te || 0, rig.ne < 4200 && !rig.touch, F.ox - 0.40 * c - 0.09 * s2, F.oy - 0.40 * s2 + 0.09 * c, now);
+    // al minimo: sotto i ~4.200 giri la frizione non trascina la catena; sopra, taglio se la barra tocca il legno
+    const hs = rig.ne < 4200 ? 0 : rig.touch ? 2 : 1;
+    haptics.update(dt, rig.ne, rig.Te || 0, hs, F.ox - 0.40 * c - 0.09 * s2, F.oy - 0.40 * s2 + 0.09 * c, now);
   }
   if (!$('#sensp').hidden) sensState();
   // telecamera: da lontano guarda tutta la scena, avvicinandosi punta al taglio

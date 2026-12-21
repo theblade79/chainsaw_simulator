@@ -8,22 +8,17 @@ export const framed = (() => { try { return window.top !== window.self; } catch 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 
-// Vibrazione: quella che sentono le mani sulle impugnature della 044.
-// Motore: prova DLG 4612 (STIHL 044 C), accelerazione alle impugnature anteriore / posteriore: minimo 4,6 / 5,8 m/s²,
-// pieno gas a vuoto 4,1 / 4,7, pieno gas sotto carico 3,8 / 2,3 (media delle due: 5,2, 4,4 e 3,05). Questi valori
-// sono ponderati secondo la ISO 5349-1 (filtro Wh), che conta per il danno alla salute e sopra i 16 Hz attenua come
-// 16 / f. Il motore a due tempi scuote la macchina una volta per giro: ~47 Hz al minimo (2.800 giri), ~170 Hz tagliando,
-// ~225 Hz a vuoto (13.500). Tolta la ponderazione alla frequenza dei giri restano ~15 m/s² al minimo, ~32 tagliando e
-// ~62 a vuoto (stima: le misure non ponderate non sono pubblicate). La soglia di percezione della mano, in
-// accelerazione, è simile fra 10 e 250 Hz (~0,05-0,25 m/s²), quindi l'intensità sentita segue l'accelerazione vera.
-// Fra i giri interpolo il valore ponderato; il carico (coppia / coppia massima) lo sposta verso quello sotto carico.
-// Corpo: l'accelerazione dell'impugnatura posteriore nel moto calcolato della motosega (urti, contraccolpo, scatti),
-// tenuta per ~80 ms perché uno scatto breve si senta.
-// Il vibratore del telefono si può solo accendere e spegnere: l'intensità diventa la frazione accesa di ogni periodo
-// di 50 ms (60 m/s² = sempre acceso). La frequenza vera del motore non si può rendere.
-const DLG = { idle: 5.2, free: 4.4, load: 3.05, nIdle: 2800, nFree: 13500, Tpk: 4.35 };
-const FULL = 60, PERIOD = 50;
-const Wh = (f) => Math.min(1, 16 / Math.max(f, 1));
+// Vibrazione: fa sentire quanto si sta caricando la motosega (scelta di Michele: più forte tagliando), non le
+// vibrazioni misurate alle impugnature. Per la prova DLG 4612 la 044 vibra di più a gas pieno fuori dal legno che
+// tagliando; ma qui il joystick sinistro dà gas pieno ogni volta che si sposta la motosega, e il taglio non si
+// distinguerebbe più.
+// Livelli (frazione accesa di ogni periodo di 50 ms; il vibratore del telefono si può solo accendere e spegnere):
+// minimo 15% (0 con "Vibra al minimo" su No), gas fuori dal legno fino al 30% coi giri, taglio dal 60% al 100% con lo
+// sforzo del motore (coppia / coppia massima: spingendo di più cresce, quando il motore cala di giri è quasi continua).
+// In più gli scatti: l'accelerazione dell'impugnatura posteriore nel moto calcolato della motosega (urti, contraccolpo),
+// tenuta per ~80 ms perché uno scatto breve si senta (30 m/s² = sempre acceso).
+const LV = { idle: 0.15, air: 0.3, cut0: 0.6, cut1: 1, nIdle: 2800, nFree: 13500, Tpk: 4.35, body: 30 };
+const PERIOD = 50;
 export class Haptics {
   constructor() {
     this.ok = !framed && typeof navigator.vibrate === 'function';
@@ -31,7 +26,7 @@ export class Haptics {
     try { pref = localStorage.getItem('taglio3d.vib') !== '0'; idle = localStorage.getItem('taglio3d.vibIdle') !== '0'; } catch (e) { /* niente memoria */ }
     this.on = this.ok && pref;
     this.idle = idle;
-    this.p = null; this.v = null; this.aBody = 0; this.aEng = 0; this.duty = 0; this.sent = -1; this.next = 0;
+    this.p = null; this.v = null; this.aBody = 0; this.level = 0; this.duty = 0; this.sent = -1; this.next = 0;
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.silence(); });
   }
   set(on) {
@@ -45,9 +40,9 @@ export class Haptics {
     this.sent = -1; this.next = 0;
   }
   silence() { if (this.ok) navigator.vibrate(0); this.sent = -1; }
-  // ne giri/min, Te coppia del motore (N m), atIdle: motore al minimo e catena fuori dal legno, hx hy posizione
+  // ne giri/min, Te coppia del motore (N m), state 0 al minimo, 1 gas fuori dal legno, 2 taglio; hx hy posizione
   // dell'impugnatura posteriore (m), now in ms
-  update(dt, ne, Te, atIdle, hx, hy, now) {
+  update(dt, ne, Te, state, hx, hy, now) {
     if (dt <= 0) return;
     if (this.p) {
       const vx = (hx - this.p[0]) / dt, vy = (hy - this.p[1]) / dt;
@@ -58,17 +53,19 @@ export class Haptics {
       this.v = [vx, vy];
     }
     this.p = [hx, hy];
-    const aw0 = lerp(DLG.idle, DLG.free, clamp((ne - DLG.nIdle) / (DLG.nFree - DLG.nIdle), 0, 1));
-    const aw = lerp(aw0, DLG.load, clamp(Te / DLG.Tpk, 0, 1));
-    this.aEng = atIdle && !this.idle ? 0 : aw / Wh(Math.max(ne, 1000) / 60);
-    this.duty = clamp(Math.hypot(this.aEng, this.aBody) / FULL, 0, 1);
+    const target = state === 2 ? lerp(LV.cut0, LV.cut1, clamp(Te / LV.Tpk, 0, 1))
+      : state === 1 ? lerp(LV.idle, LV.air, clamp((ne - LV.nIdle) / (LV.nFree - LV.nIdle), 0, 1))
+      : this.idle ? LV.idle : 0;
+    // passaggi morbidi (~0,1 s), salvo quando il motore si ferma
+    this.level += (target - this.level) * Math.min(1, dt / 0.1);
+    this.duty = clamp(Math.hypot(this.level, this.aBody / LV.body), 0, 1);
     if (!this.on || document.hidden) return;
     // nuovo schema ogni 150 ms (dura 300 ms, così non resta mai scoperto), subito se l'intensità sale di colpo
     if (now < this.next && this.duty < this.sent + 0.2) return;
     this.next = now + 150;
     this.sent = this.duty;
     const on = Math.round(this.duty * PERIOD);
-    if (on < 8) { navigator.vibrate(0); return; }
+    if (on < 6) { navigator.vibrate(0); return; }
     if (PERIOD - on < 8) { navigator.vibrate(300); return; }
     const pat = [];
     for (let k = 0; k < 6; k++) pat.push(on, PERIOD - on);
