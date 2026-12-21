@@ -923,7 +923,7 @@ let autoPush = 0.45, tiltWas = false, elapsed = 0, previous = null, auto = false
 let sceneName = 'cavalletto', pieces = [], arch = null, phi = 0, doneMsg = '', kerfClock = 0;
 // tronco che scorre sul cavalletto dopo ogni taglio: logOff = quanto è avanzato (m); il legno (corteccia, nodi, tagli)
 // ha coordinate z - logOff. slidePending: tempo che resta prima di farlo scorrere; slide: scorrimento in corso
-let logOff = 0, slidePending = null, slide = null;
+let logOff = 0, slidePending = null, slide = null, stallT = 0;
 const logs = new THREE.Group();
 scene.add(logs);
 const cut = $('#cut'), hint = $('#hint'), tip = hint.textContent;
@@ -1064,11 +1064,28 @@ function slideLog() {
   status(doneMsg);
   hintHold = 3;
 }
+// quanto legno è stato tolto nei tagli non ancora finiti (per capire se si è cominciato un taglio nuovo)
+function openCut() { return rig.cuts.reduce((a, c) => a + (c.sep ? 0 : c.p), 0); }
+// la barra occupa la sezione del tronco nel piano della motosega (con 3 mm di margine)? Allora non lo si può far
+// scorrere: il legno le arriverebbe addosso. I ramponi appoggiati al tronco invece non danno fastidio: il tronco
+// scivola sotto di loro
+function barInSection() {
+  for (const w of rig.W) {
+    let t = Math.atan2(w.y, w.x);
+    if (t < 0) t += 2 * Math.PI;
+    if (Math.hypot(w.x, w.y) < rig.prof(t, rig.z) + 0.003) return true;
+  }
+  return false;
+}
 function stepSlide(dt) {
-  if (slidePending != null && !slide) {
-    // se nel frattempo si torna a tagliare, non lo si sposta più
-    if (rig.touch || rig.contactBody) slidePending = null;
-    else if ((slidePending -= dt) <= 0) { slidePending = null; slideLog(); }
+  const P = slidePending;
+  if (P && !slide) {
+    // se nel frattempo si comincia un altro taglio, il tronco resta dov'è
+    if (openCut() > P.cut0 + 0.005) slidePending = null;
+    else if ((P.t -= dt) <= 0) {
+      if (!barInSection()) { slidePending = null; slideLog(); }
+      else if ((P.wait += dt) > 1.5 && !hintHold) { doneMsg = 'Togli la barra dalla sezione del tronco (in su o in gi\u00F9): poi il tronco avanza'; status(doneMsg); }
+    }
   }
   if (!slide) return;
   slide.t += dt;
@@ -1566,7 +1583,7 @@ function frame(now) {
     rig.time = 0;
     fall = 0;
     // sul cavalletto: caduto il pezzo, il tronco si fa scorrere in avanti (vedi slideLog)
-    if (settleSegments() && LOG.scene === 'cavalletto') slidePending = 1.2;
+    if (settleSegments() && LOG.scene === 'cavalletto') slidePending = { t: 1.2, cut0: openCut(), wait: 0 };
     buildLog();
     showDepth();
   } else if (count !== rig.cuts.length) buildLog();
@@ -1575,6 +1592,7 @@ function frame(now) {
   if (rig.brake || rig.stuck) auto = false;
   if (cut.textContent !== label()) { cut.textContent = label(); cut.classList.toggle('active', auto); }
   const slot = rig.slot;
+  stallT = held && rig.touch && rig.contactBody && rig.q && Math.abs(rig.q[1]) < 0.005 ? stallT + dt : 0;
   if (rig.brake) status('Contraccolpo: il quarto superiore del puntale ha morso il legno e la barra \u00E8 scattata in su di ' + Math.round(rig.kmax * 180 / Math.PI) + '\u00B0 \u00B7 Freno catena inserito \u00B7 Di punta si entra con la parte bassa del puntale, punta un po\u2019 in su, spingendo poco');
   else if (rig.stuck) status('Barra pizzicata: il legno stringe la catena con ' + Math.round(rig.pinchN) + ' N \u00B7 La catena \u00E8 ferma e la barra non esce');
   else if (arch && slot === arch.slot && rig.lever) status('La leva solleva il tronco: il taglio si riapre e la barra esce');
@@ -1584,6 +1602,8 @@ function frame(now) {
   else if (rig.slip || (rig.touch && rig.v < 1)) status('Catena ferma: la frizione slitta \u00B7 Spingi meno');
   else if ((tilt < 0 || (gyroTilt && aTarget < rig.a - 0.03)) && rig.touch && !rig.contactBody && !rig.bog) status('Per fare leva appoggia i ramponi al tronco: joystick sinistro in avanti');
   else if (rig.nose && rig.push > 45 && !rig.contactBody) status('Il quarto superiore del puntale morde con ' + Math.round(rig.push / 5) * 5 + ' N: rischio di contraccolpo \u00B7 Di punta spingi poco (sotto i 40 N); meglio entrare con la parte bassa del puntale, punta un po\u2019 in su');
+  else if (stallT > 0.8 && rig.bodyX != null && rig.bodyX > -0.035) status('I ramponi poggiano sul tronco e reggono la spinta: per scendere fai leva (joystick destro in gi\u00F9) o smetti di spingere in avanti');
+  else if (stallT > 0.8) status('Il corpo della motosega poggia sul tronco: tirala indietro per scendere');
   else if (rig.bog) status('Motore sotto sforzo (' + Math.round(rig.ne / 100) * 100 + ' giri/min) \u00B7 Spingi meno');
   else if (rig.contact) status(rig.kd > 0.03 ? 'Il puntale tende a salire: tieni salda la motosega' : 'Taglio in corso \u00B7 spinta ' + Math.round(rig.push / 5) * 5 + ' N');
   else if (doneMsg && slot && slot.sep) status(doneMsg);
@@ -1686,7 +1706,7 @@ window.__cam = (...v) => { camFix = v.length ? v : null; };
 window.__dust = dust;
 window.__scene = (n) => { sceneName = n; reset(); };
 window.__rig = () => rig;
-window.__slide = () => ({ logOff, slidePending, slide, start: LOG.start, end: LOG.end, cuts: rig.cuts.map((c) => +c.z.toFixed(3)) });
+window.__slide = () => ({ stallT, held, logOff, slidePending: slidePending && slidePending.t, slide, start: LOG.start, end: LOG.end, cuts: rig.cuts.map((c) => +c.z.toFixed(3)) });
 window.__audio = () => ({ actx, master, engine, cutMix });
 window.__pad = () => ({ L: [sticks.stickL.x, sticks.stickL.y], R: sticks.stickR.y, aTarget, throttle, zTarget, yaw, pitch, zoom, panX, panY });
 window.__sawScreen = () => { const v = new THREE.Vector3(rig.x + 0.2, cy + rig.y + 0.04, rig.z).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; };
