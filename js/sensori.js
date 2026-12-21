@@ -73,14 +73,15 @@ export class Haptics {
   }
 }
 
-// Giroscopio: il telefono come un volante. L'angolo di cui lo ruoti attorno alla perpendicolare allo schermo (dal
-// verso dell'alto nel sistema del telefono, calcolato dall'orientamento misurato dai sensori) diventa l'inclinazione
-// voluta della barra, grado per grado, a partire dalla posizione azzerata. Con il telefono quasi piatto l'angolo non è
-// definito e il comando si ferma.
+// Giroscopio: il telefono tenuto in verticale si inclina in avanti (parte alta lontano da chi lo tiene) o indietro.
+// L'angolo di cui lo inclini attorno all'asse orizzontale dello schermo (dal verso dell'alto nel sistema del telefono,
+// calcolato dall'orientamento misurato dai sensori) diventa l'inclinazione voluta della barra, grado per grado, a
+// partire dalla posizione azzerata: in avanti la punta scende, indietro sale. Ruotarlo di lato non conta. Con il
+// telefono tenuto di taglio (lato lungo in basso) l'angolo non è definito e il comando si ferma.
 export class Gyro {
   constructor() {
     this.ok = !framed && 'DeviceOrientationEvent' in window;
-    this.on = false; this.valid = false; this.zero = null; this.theta = 0; this.raw = null; this.seen = 0;
+    this.on = false; this.valid = false; this.zero = null; this.theta = 0; this.raw = null; this.seen = 0; this.got = 0;
     this.h = (e) => this.read(e);
   }
   async enable() {
@@ -90,7 +91,7 @@ export class Gyro {
       if (typeof D.requestPermission === 'function') { const r = await D.requestPermission(); if (r !== 'granted') return 'negato'; }
     } catch (e) { return 'negato'; }
     addEventListener('deviceorientation', this.h);
-    this.on = true; this.zero = null; this.valid = false; this.seen = this.got = performance.now();
+    this.on = true; this.zero = null; this.valid = false; this.raw = null; this.seen = this.got = performance.now();
     return 'ok';
   }
   disable() { removeEventListener('deviceorientation', this.h); this.on = false; this.valid = false; }
@@ -99,22 +100,23 @@ export class Gyro {
     if (e.beta == null || e.gamma == null) return;
     this.got = performance.now();
     const b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
-    // verso dell'alto (contrario alla gravità) nel sistema del telefono: x a destra, y in alto sullo schermo verticale
-    const ux = -Math.cos(b) * Math.sin(g), uy = Math.sin(b);
-    if (Math.hypot(ux, uy) < 0.35) { this.valid = false; return; }
-    // rotazione oraria del telefono, riportata allo schermo se è girato in orizzontale
-    const so = (screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0;
-    let t = Math.atan2(-ux, uy) + so * Math.PI / 180;
-    // continuità: niente salti di un giro intero
+    // verso dell'alto (contrario alla gravità) nel sistema del telefono: x a destra, y in alto, z fuori dallo schermo
+    const dx = -Math.cos(b) * Math.sin(g), dy = Math.sin(b), uz = Math.cos(b) * Math.cos(g);
+    // nel sistema dello schermo, se è girato in orizzontale
+    const so = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * Math.PI / 180;
+    const uy = dx * Math.sin(so) + dy * Math.cos(so);
+    if (Math.hypot(uy, uz) < 0.35) { this.valid = false; return; }
+    // inclinazione in avanti: lo schermo guarda più in su, l'alto ha una componente verso chi guarda (z)
+    let t = Math.atan2(uz, uy);
     if (this.raw != null) t = this.raw + Math.atan2(Math.sin(t - this.raw), Math.cos(t - this.raw));
     this.raw = t;
     if (this.zero == null) { this.zero = t; this.theta = 0; }
     // filtro di ~40 ms contro il tremolio della mano
     const dt = Math.min(0.1, (performance.now() - this.seen) / 1e3);
     this.seen = performance.now();
-    this.theta += (-(t - this.zero) - this.theta) * Math.min(1, dt / 0.04);
+    this.theta += ((t - this.zero) - this.theta) * Math.min(1, dt / 0.04);
     this.valid = true;
   }
-  // rotazione antioraria dall'azzeramento (rad): lato destro del telefono che sale
-  get ccw() { return this.theta; }
+  // inclinazione in avanti dall'azzeramento (rad)
+  get fwd() { return this.theta; }
 }

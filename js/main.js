@@ -1228,7 +1228,8 @@ function sensState() {
   const el = $('#gyroState');
   if (!gyro.on) { el.textContent = 'tieni il telefono come preferisci e tocca Azzera'; return; }
   if (!gyro.valid) { el.textContent = performance.now() - gyro.got > 1500 ? 'nessun dato dal sensore di orientamento' : 'telefono troppo piatto: tienilo pi\u00F9 dritto'; return; }
-  el.textContent = 'telefono ' + (gyro.ccw >= 0 ? '+' : '') + Math.round(gyro.ccw * 180 / Math.PI) + '\u00B0 \u00B7 barra ' + (rig.a >= 0 ? '+' : '') + Math.round(rig.a * 180 / Math.PI) + '\u00B0';
+  const d = Math.round(gyro.fwd * 180 / Math.PI);
+  el.textContent = 'telefono ' + (d > 0 ? 'in avanti ' + d + '\u00B0' : d < 0 ? 'indietro ' + -d + '\u00B0' : 'dritto') + ' \u00B7 punta ' + (rig.a >= 0 ? '+' : '') + Math.round(rig.a * 180 / Math.PI) + '\u00B0';
 }
 $('#sens').onclick = () => { const p = $('#sensp'); p.hidden = !p.hidden; $('#sens').classList.toggle('on', !p.hidden); sensUI(); };
 $('#vibOn').onclick = () => { haptics.set(!haptics.on); if (haptics.on) navigator.vibrate(40); sensUI(); };
@@ -1456,8 +1457,8 @@ function frame(now) {
     setDepth(zTarget + tz * dt * 0.3 * (right.z >= 0 ? 1 : -1));
   }
   const L = sticks.stickL, R = sticks.stickR, held2 = L.id != null, tilt = R.id != null ? curve(R.y) : 0;
-  // giroscopio (se attivo): il telefono come un volante dà l'inclinazione voluta della barra; il joystick destro e i
-  // tasti hanno la precedenza
+  // giroscopio (se attivo): il telefono inclinato in avanti o indietro dà l'inclinazione voluta della barra; il
+  // joystick destro e i tasti hanno la precedenza
   const gyroTilt = gyro.on && gyro.valid && !tilt && !ta;
   if (tiltWas && !ta && !tilt && !gyroTilt) aTarget = rig.a;
   tiltWas = !!(ta || tilt);
@@ -1470,9 +1471,9 @@ function frame(now) {
     if (rig.touch || rig.contactBody) aTarget = clamp2(rig.a + tilt * 0.15, -ARC, ARC);
     else aTarget = clamp2(clamp2(aTarget + tilt * dt * 0.9, rig.a - 0.15, rig.a + 0.15), -ARC, ARC);
   } else if (gyroTilt) {
-    // nel verso in cui la barra appare sullo schermo: alzando il lato del telefono dalla parte della punta, la punta sale.
-    // In aria la barra segue l'angolo; nel legno la differenza fra telefono e barra è la leva (fino a 30 N m)
-    aTarget = clamp2(gyro.ccw * screenX(), -ARC, ARC);
+    // in avanti la punta scende, indietro sale. In aria la barra segue l'angolo; nel legno la differenza fra telefono
+    // e barra è la leva (fino a 30 N m)
+    aTarget = clamp2(-gyro.fwd, -ARC, ARC);
   }
   const u = { jx, jy, aT: aTarget, zT: zTarget, th: throttle, soft: true };
   // gas automatico: pieno mentre si tiene il joystick sinistro (o la muovi coi tasti), minimo quando lo lasci
@@ -1625,7 +1626,7 @@ requestAnimationFrame(frame);
 window.__view = (y2, p2, z2) => { yaw = y2; pitch = p2; zoom = z2; camFix = null; };
 // per le prove: telecamera ferma in un punto, che guarda un altro punto
 window.__camera = () => camera;
-window.__gy = () => gyro.ccw;
+window.__gy = () => gyro.fwd;
 window.__hap = () => haptics;
 window.__sx = () => screenX();
 window.__cam = (...v) => { camFix = v.length ? v : null; };

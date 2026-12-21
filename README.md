@@ -5,7 +5,7 @@ Simulatore in tempo reale del taglio di tronchi con una motosega Stihl 044, in t
 - **Joystick sinistro:** muove la motosega in ogni direzione e dà gas finché lo tieni.
 - **Joystick destro:** inclina la punta.
 - **Pad sotto l'immagine:** muove la visuale.
-- **Tasto con il telefono in alto:** vibrazione e giroscopio. Ruotando il telefono come un volante si inclina la barra.
+- **Tasto con il telefono in alto:** vibrazione e giroscopio. Tenendo il telefono dritto e inclinandolo in avanti o indietro si abbassa o si alza la punta.
 
 La vibrazione e il giroscopio funzionano solo aprendo la pagina da sola, per esempio da GitHub Pages. Dentro un riquadro di un altro sito, come la pagina di Claude, il browser li blocca. Safari su iPhone non ha la vibrazione.
 
@@ -19,7 +19,7 @@ La vibrazione e il giroscopio funzionano solo aprendo la pagina da sola, per ese
 - `js/body.js`: caduta dei pezzi.
 - `js/motore-worklet.js`, `motore.wav`, `motore.json`: suono del motore ricostruito da registrazioni reali, grano per grano.
 - `model/`, `tex/`: modello della motosega e materiali.
-- `tools/versione.py`: prima di ogni commit mette un numero di versione nuovo sui file della pagina, così il telefono scarica subito i file aggiornati invece di quelli che ha in memoria.
+- `tools/versione.py`: prima di ogni commit mette un numero di versione nuovo sulla pagina. All'apertura la pagina confronta il suo numero con `versione.json` e, se ce n'è una più nuova, si ricarica da sola; il numero si legge in fondo al pannello di vibrazione e giroscopio.
 
 ## Fonti principali
 
