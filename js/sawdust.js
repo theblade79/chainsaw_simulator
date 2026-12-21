@@ -596,6 +596,22 @@ export class Sawdust {
     this.rest.instanceMatrix.needsUpdate = true;
     if (this.rest.instanceColor) this.rest.instanceColor.needsUpdate = true;
   }
+  // il tronco scorre sul cavalletto: la segatura posata sopra va con lui
+  shiftOnLog(dz) {
+    if (!dz) return;
+    const m = this.mtx || (this.mtx = new THREE.Matrix4());
+    let any = false;
+    for (let i = 0; i < this.restData.length; i++) {
+      const r = this.restData[i];
+      if (!r || r.on < 1) continue;
+      r.x.z += dz;
+      this.rest.getMatrixAt(i, m);
+      m.elements[14] += dz;
+      this.rest.setMatrixAt(i, m);
+      any = true;
+    }
+    if (any) this.rest.instanceMatrix.needsUpdate = true;
+  }
   // un pezzo tagliato (da z0 a z1) cade: la segatura che c'era sopra cade con lui
   release(vel, z0 = -1e9, z1 = 1e9) {
     for (let i = 0; i < this.restData.length; i++) {

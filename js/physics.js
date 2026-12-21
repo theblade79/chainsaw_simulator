@@ -121,7 +121,7 @@ export var clamp = (v, l2, h2) => Math.max(l2, Math.min(v, h2));
 // Sul puntale il limitatore di profondità non protegge: lungo la curva il dente sporge oltre il suo limitatore di
 // 0,65 mm + l²/2R (l ≈ 8 mm fra limitatore e tagliente, R ≈ 39 mm fino allo spigolo dei denti) ≈ 1,5 mm. Un dente
 // del quarto superiore che deve prendere più di così si pianta nel legno: la catena si aggancia (stime geometriche).
-SAW.dNose = 0.65 + 0.008 * 0.008 / (2 * 0.039);
+SAW.dNose = 0.65 + 8 * 8 / (2 * 39); // mm (prima il secondo termine era in metri: 0,0008 invece di 0,82 mm)
 // Senza il limitatore che appoggia, il dente con il suo angolo di attacco si tira dentro il legno (come una catena
 // "aggressiva"): sul quarto superiore del puntale la spinta diventa una leggera trazione verso il legno, stimata al 20%
 // della forza di taglio. Con la reazione della catena (in su e indietro) rende instabile il contatto: più il puntale
@@ -187,7 +187,8 @@ export var KH = SAW.kerf / 2 * PER_M;
 // appoggi il peso chiude il taglio in alto e pizzica barra e catena.
 // keep: distanza minima del piano di taglio dagli appoggi (la barra taglierebbe il cavalletto o il tronchetto)
 export var SCENES = {
-  cavalletto: { start: -1.05, end: 0.55, supports: [-0.7, -0.15], keep: 0.075 },
+  // tronco di 2,4 m: con il baricentro fra i due appoggi può scorrere in avanti dopo ognuno dei primi pezzi
+  cavalletto: { start: -1.85, end: 0.55, supports: [-0.7, -0.15], keep: 0.075 },
   terra: { start: -1.5, end: 1.5, supports: [-1.2, 1.2], keep: 0.11, sleeper: 0.16 }
 };
 export var LOG = { scene: 'cavalletto', cy: 0.9, ...SCENES.cavalletto };

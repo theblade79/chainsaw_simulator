@@ -208,7 +208,7 @@ function syncMasks() {
   let dirty = false;
   for (const s of rig.cuts) {
     if (s.atlas == null) { let r = 0; while (used.has(r)) r++; s.atlas = r; used.add(r); s.sent = -1; }
-    maskU.cutZ.value[s.atlas] = s.z;
+    maskU.cutZ.value[s.atlas] = s.z - logOff;
     if (s.sent === s.ver) continue;
     s.sent = s.ver;
     dirty = true;
@@ -551,7 +551,7 @@ const KNOTS = [
   { every: 0.9, r: [0.016, 0.03], h: [0.007, 0.014] }
 ];
 function makeKnots(k, r) {
-  const K = KNOTS[k], out = [], u = (a) => a[0] + (a[1] - a[0]) * rand(), L = SCENES.terra.end - SCENES.terra.start + 0.4, z0 = SCENES.terra.start - 0.2;
+  const K = KNOTS[k], out = [], u = (a) => a[0] + (a[1] - a[0]) * rand(), zs = Math.min(...Object.values(SCENES).map((c) => c.start)), ze = Math.max(...Object.values(SCENES).map((c) => c.end)), L = ze - zs + 0.4, z0 = zs - 0.2;
   if (K.whorl) for (let z = z0 + rand() * 0.3; z < z0 + L; z += u(K.whorl)) {
     const n = Math.round(u(K.per)), ph = rand() * 6.283;
     for (let i = 0; i < n; i++) out.push({ th: (ph + i * 6.283 / n + (rand() - 0.5) * 0.5 + 6.283) % 6.283, z: z + (rand() - 0.5) * 0.04, r: u(K.r), h: u(K.h) });
@@ -580,7 +580,7 @@ function sideGeometry(kind, r, z0, z1, zOff = 0, log = true) {
   const pos = [], uv = [], idx = [], lz = [], tile = BARK[kind].tile, tileV = BARK[kind].tileV, rel = BARK[kind].relief;
   const circ = 2 * Math.PI * r;
   for (let j = 0; j <= M; j++) {
-    const z = z0 + (z1 - z0) * j / M, zt = z - zOff;
+    const z = z0 + (z1 - z0) * j / M, zt = z - zOff - logOff;
     for (let i = 0; i <= N; i++) {
       const th = Math.PI * 2 * i / N, u = i / N * circ / tile, v = (zt + 5) / tileV;
       const rr = r * radiusAt(th, zt, log) + rel * (sampleDisp(kind, u, v) - 0.75);
@@ -604,7 +604,7 @@ function sideGeometry(kind, r, z0, z1, zOff = 0, log = true) {
 function capGeometry(kind, r, z, dir, zOff = 0, log = true) {
   const N = log ? (mobile ? 128 : 208) : 48, pos = [0, 0, z], uv = [0.5, 0.5], idx = [];
   for (let i = 0; i <= N; i++) {
-    const th = Math.PI * 2 * i / N, rr = r * radiusAt(th, z - zOff, log) + BARK[kind].relief * 0.1;
+    const th = Math.PI * 2 * i / N, rr = r * radiusAt(th, z - zOff - logOff, log) + BARK[kind].relief * 0.1;
     pos.push(rr * Math.cos(th), rr * Math.sin(th), z);
     uv.push(0.5 + 0.5 * Math.cos(th), 0.5 + 0.5 * Math.sin(th) * dir);
   }
@@ -921,6 +921,9 @@ let autoPush = 0.45, tiltWas = false, elapsed = 0, previous = null, auto = false
 // scena: 'cavalletto' o 'terra'. pieces: pezzi caduti (corpo rigido e gruppo 3D). arch: a terra, due metà che dopo
 // il taglio si appoggiano l'una all'altra sopra il taglio, ognuna sul suo tronchetto (phi: rotazione)
 let sceneName = 'cavalletto', pieces = [], arch = null, phi = 0, doneMsg = '', kerfClock = 0;
+// tronco che scorre sul cavalletto dopo ogni taglio: logOff = quanto è avanzato (m); il legno (corteccia, nodi, tagli)
+// ha coordinate z - logOff. slidePending: tempo che resta prima di farlo scorrere; slide: scorrimento in corso
+let logOff = 0, slidePending = null, slide = null;
 const logs = new THREE.Group();
 scene.add(logs);
 const cut = $('#cut'), hint = $('#hint'), tip = hint.textContent;
@@ -929,7 +932,8 @@ function cradleY(r) { return SB.cross + (r + SB.rp) / Math.sin(SB.alpha); }
 // profilo vero del tronco (lo stesso della mesh): ovalità, lobi e rilievo della corteccia
 function profile(k, r) {
   const b = BARK[k], circ = 2 * Math.PI * r;
-  return (th, z) => r * radiusAt(th, z) + b.relief * (sampleDisp(k, th / (2 * Math.PI) * circ / b.tile, (z + 5) / b.tileV) - 0.75);
+  // z del mondo; il legno ha le sue coordinate (z - logOff), che restano attaccate al tronco quando scorre
+  return (th, z) => { const zm = z - logOff; return r * radiusAt(th, zm) + b.relief * (sampleDisp(k, th / (2 * Math.PI) * circ / b.tile, (zm + 5) / b.tileV) - 0.75); };
 }
 // tratti di tronco ancora al loro posto, divisi dai tagli completati
 function segmentsOf() {
@@ -1032,6 +1036,48 @@ function kerfFloor(slot) {
   slot.floor.geometry.dispose();
   slot.floor.geometry = g;
 }
+// Scorrimento del tronco sul cavalletto, come quando lo si tira in avanti a mano: avanza della lunghezza del pezzo
+// caduto, così la motosega, rimasta al suo posto, taglia un altro pezzo uguale. Lo fa solo con la barra fuori dal legno.
+// Il baricentro del tronco deve restare dietro l'appoggio anteriore (5 cm di margine), altrimenti si ribalterebbe; la
+// coda deve restare sull'appoggio posteriore. Scorre a ~0,4 m/s, accelerando e frenando.
+function slideLog() {
+  const [A, B] = LOG.supports, E0 = SCENES.cavalletto.end;
+  const seg = segmentsOf().find((s) => s.z0 < A && s.z1 > B);
+  if (!seg) return;
+  const want = E0 - seg.z1;
+  if (want < 0.01) return;
+  const { zc } = segMass(rig, seg.z0, seg.z1), L = Math.min(want, B - 0.05 - zc, A - 0.03 - seg.z0);
+  if (L < 0.02) {
+    doneMsg = 'Il tronco non pu\u00F2 pi\u00F9 avanzare: il baricentro passerebbe oltre l\u2019appoggio anteriore e si ribalterebbe \u00B7 Sposta la motosega con Posizione';
+    status(doneMsg);
+    hintHold = 5;
+    return;
+  }
+  LOG.start += L; LOG.end += L;
+  for (const c of rig.cuts) c.z += L;
+  rig.gone = rig.gone.map(([a, b]) => [a + L, b + L]);
+  logOff += L;
+  buildLog();
+  logs.position.z = -L;
+  slide = { L, t: 0, T: Math.max(0.5, L / 0.4), off: -L };
+  doneMsg = L < want - 0.005 ? 'Il tronco avanza di ' + Math.round(L * 100) + ' cm: di pi\u00F9 si sbilancerebbe oltre l\u2019appoggio anteriore' : 'Tronco avanzato di ' + Math.round(L * 100) + ' cm';
+  status(doneMsg);
+  hintHold = 3;
+}
+function stepSlide(dt) {
+  if (slidePending != null && !slide) {
+    // se nel frattempo si torna a tagliare, non lo si sposta più
+    if (rig.touch || rig.contactBody) slidePending = null;
+    else if ((slidePending -= dt) <= 0) { slidePending = null; slideLog(); }
+  }
+  if (!slide) return;
+  slide.t += dt;
+  const x = Math.min(1, slide.t / slide.T), off = -slide.L * (1 - x * x * (3 - 2 * x));
+  dust.shiftOnLog(off - slide.off);
+  slide.off = off;
+  logs.position.z = off;
+  if (x >= 1) { logs.position.z = 0; slide = null; showDepth(); }
+}
 function buildLog() {
   logs.traverse((o) => o.geometry && o.geometry !== splinterGeo && o.geometry.dispose());
   logs.clear();
@@ -1076,6 +1122,7 @@ function clearPieces() {
 }
 function reset() {
   setScene(sceneName);
+  logOff = 0; slidePending = slide = null; logs.position.z = 0;
   logShape.ph = [rand() * 6.3, rand() * 6.3, rand() * 6.3];
   rad = diameter / 200;
   logShape.knots = makeKnots(kind, rad);
@@ -1296,6 +1343,9 @@ for (const [id, vert] of [['stickL', false], ['stickR', true]]) {
 }
 // risposta dei joystick: più fine vicino al centro (metà corsa = 38% della spinta o della velocità)
 const curve = (v) => Math.sign(v) * Math.pow(Math.max(0, Math.abs(v) - 0.06) / 0.94, 1.4);
+// joystick sinistro (spinta): più dolce nella prima metà, così le spinte leggere (tuffo, ~20-50 N) si dosano bene:
+// a metà corsa ~26 N, a tre quarti ~62 N, a fondo 120 N
+const curveL = (v) => Math.sign(v) * Math.pow(Math.max(0, Math.abs(v) - 0.06) / 0.94, 2);
 // verso sullo schermo dell'asse x del piano di taglio (+1 se andando verso x crescenti si va a destra)
 let xSign = 1;
 function screenX() {
@@ -1464,7 +1514,7 @@ function frame(now) {
   tiltWas = !!(ta || tilt);
   // joystick sinistro: in coordinate del piano di taglio (x avanti o indietro come appare sullo schermo, y su)
   // la curva di risposta vale sulla corsa (distanza dal centro), la direzione resta quella del dito
-  const mL = Math.hypot(L.x, L.y), cL = mL > 1e-6 ? curve(mL) / mL : 0;
+  const mL = Math.hypot(L.x, L.y), cL = mL > 1e-6 ? curveL(mL) / mL : 0;
   const jx = clamp2(kx + L.x * cL * screenX(), -1, 1), jy = clamp2(ky + L.y * cL, -1, 1);
   // joystick destro: in aria la punta gira fino a ~50°/s; nel legno la corsa del joystick è la leva (fino a 30 N m)
   if (tilt) {
@@ -1515,15 +1565,17 @@ function frame(now) {
     status(msg);
     rig.time = 0;
     fall = 0;
-    settleSegments();
+    // sul cavalletto: caduto il pezzo, il tronco si fa scorrere in avanti (vedi slideLog)
+    if (settleSegments() && LOG.scene === 'cavalletto') slidePending = 1.2;
     buildLog();
     showDepth();
   } else if (count !== rig.cuts.length) buildLog();
   updateKerfs(dt);
+  stepSlide(dt);
   if (rig.brake || rig.stuck) auto = false;
   if (cut.textContent !== label()) { cut.textContent = label(); cut.classList.toggle('active', auto); }
   const slot = rig.slot;
-  if (rig.brake) status('Contraccolpo: il quarto superiore del puntale ha morso il legno e la barra \u00E8 scattata in su di ' + Math.round(rig.kmax * 180 / Math.PI) + '\u00B0 \u00B7 Freno catena inserito');
+  if (rig.brake) status('Contraccolpo: il quarto superiore del puntale ha morso il legno e la barra \u00E8 scattata in su di ' + Math.round(rig.kmax * 180 / Math.PI) + '\u00B0 \u00B7 Freno catena inserito \u00B7 Di punta si entra con la parte bassa del puntale, punta un po\u2019 in su, spingendo poco');
   else if (rig.stuck) status('Barra pizzicata: il legno stringe la catena con ' + Math.round(rig.pinchN) + ' N \u00B7 La catena \u00E8 ferma e la barra non esce');
   else if (arch && slot === arch.slot && rig.lever) status('La leva solleva il tronco: il taglio si riapre e la barra esce');
   else if (rig.zBlocked) status('Togli la barra dal tronco per spostarti lungo il tronco');
@@ -1531,6 +1583,7 @@ function frame(now) {
   else if (rig.touch && rig.v < 1 && !rig.brake && throttle < 0.3) status('Catena ferma: dai gas prima di appoggiare la barra');
   else if (rig.slip || (rig.touch && rig.v < 1)) status('Catena ferma: la frizione slitta \u00B7 Spingi meno');
   else if ((tilt < 0 || (gyroTilt && aTarget < rig.a - 0.03)) && rig.touch && !rig.contactBody && !rig.bog) status('Per fare leva appoggia i ramponi al tronco: joystick sinistro in avanti');
+  else if (rig.nose && rig.push > 45 && !rig.contactBody) status('Il quarto superiore del puntale morde con ' + Math.round(rig.push / 5) * 5 + ' N: rischio di contraccolpo \u00B7 Di punta spingi poco (sotto i 40 N); meglio entrare con la parte bassa del puntale, punta un po\u2019 in su');
   else if (rig.bog) status('Motore sotto sforzo (' + Math.round(rig.ne / 100) * 100 + ' giri/min) \u00B7 Spingi meno');
   else if (rig.contact) status(rig.kd > 0.03 ? 'Il puntale tende a salire: tieni salda la motosega' : 'Taglio in corso \u00B7 spinta ' + Math.round(rig.push / 5) * 5 + ' N');
   else if (doneMsg && slot && slot.sep) status(doneMsg);
@@ -1633,6 +1686,7 @@ window.__cam = (...v) => { camFix = v.length ? v : null; };
 window.__dust = dust;
 window.__scene = (n) => { sceneName = n; reset(); };
 window.__rig = () => rig;
+window.__slide = () => ({ logOff, slidePending, slide, start: LOG.start, end: LOG.end, cuts: rig.cuts.map((c) => +c.z.toFixed(3)) });
 window.__audio = () => ({ actx, master, engine, cutMix });
 window.__pad = () => ({ L: [sticks.stickL.x, sticks.stickL.y], R: sticks.stickR.y, aTarget, throttle, zTarget, yaw, pitch, zoom, panX, panY });
 window.__sawScreen = () => { const v = new THREE.Vector3(rig.x + 0.2, cy + rig.y + 0.04, rig.z).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; };
