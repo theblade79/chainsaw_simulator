@@ -1539,6 +1539,7 @@ function reset() {
   $('#drive small').firstChild.textContent = LOG.vertical ? 'ALTEZZA ' : 'POSIZIONE ';
   $('#stickR').previousElementSibling.textContent = LOG.vertical ? 'GIRA LA BARRA' : 'INCLINA';
   $('#stickL').previousElementSibling.textContent = LOG.vertical ? 'MUOVI \u00B7 GAS' : 'MUOVI \u00B7 GAS';
+  { const v = LOG.vertical, st = sticks.stickR; st.vert = !v; st.horz = v; st.el.classList.toggle('vert', !v); st.el.classList.toggle('horz', v); quarter = 0; }
   $('#scene').textContent = { terra: 'A terra', cavalletto: 'Cavalletto', pianta: 'In piedi' }[sceneName];
   phi = 0;
   arch = null;
@@ -1755,15 +1756,17 @@ const ARC = 60 * Math.PI / 180;
 const sticks = {};
 for (const [id, vert] of [['stickL', false], ['stickR', true]]) {
   const el = $('#' + id), knob = el.querySelector('i');
-  const st = sticks[id] = { el, knob, vert, id: null, x: 0, y: 0 };
+  // vert: solo su e giù; horz: solo destra e sinistra (joystick destro con la pianta in piedi)
+  const st = sticks[id] = { el, knob, vert, horz: false, id: null, x: 0, y: 0 };
   const upd = (e) => {
-    const b = el.getBoundingClientRect(), R = (vert ? b.height : b.width) / 2 - knob.offsetHeight / 2;
+    const b = el.getBoundingClientRect(), R = (st.vert ? b.height : b.width) / 2 - knob.offsetHeight / 2;
     let dx = (e.clientX - b.left - b.width / 2) / R, dy = -(e.clientY - b.top - b.height / 2) / R;
-    if (vert) dx = 0;
+    if (st.vert) dx = 0;
+    if (st.horz) dy = 0;
     // corsa dentro il cerchio; vicino agli assi (entro 10°) la direzione si aggancia all'asse, poi fino a 45° si apre
     // in modo continuo (10-45° del dito diventano 0-45°), senza salti
     const m = Math.min(1, Math.hypot(dx, dy));
-    if (!vert && m > 1e-6) {
+    if (!st.vert && !st.horz && m > 1e-6) {
       const t = Math.atan2(dy, dx), q = Math.round(t / (Math.PI / 2)) * (Math.PI / 2), d = t - q, ad = Math.abs(d), snap = 10 * Math.PI / 180;
       const t2 = q + Math.sign(d) * Math.max(0, ad - snap) * (Math.PI / 4) / (Math.PI / 4 - snap);
       dx = m * Math.cos(t2); dy = m * Math.sin(t2);
@@ -1803,6 +1806,19 @@ function screenX() {
   const d = (b.x - a.x) * innerWidth;
   if (Math.abs(d) > 4) xSign = d > 0 ? 1 : -1;
   return xSign;
+}
+// Pianta in piedi: la barra è in piano, quindi lo stick si muove sul terreno come lo si vede: su = lontano da chi guarda,
+// destra = a destra. Gli assi restano quelli della motosega (lungo la barra e di lato): si sceglie a quale quarto di
+// giro corrispondono. 0: la barra punta lontano da chi guarda, 1: a destra, 2: verso chi guarda, 3: a sinistra. Si
+// cambia solo quando la vista è girata di oltre 55° e mai mentre si tiene uno stick o un tasto
+let quarter = 0;
+function screenQuarter(free) {
+  if (!free) return quarter;
+  const f = planeDir(Math.cos(rig.a), Math.sin(rig.a), 0, new THREE.Vector3()), r = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+  // destra della telecamera (r) e direzione che si allontana, sul terreno
+  const ang = Math.atan2(f.x * r.x + f.z * r.z, f.x * r.z - f.z * r.x), q = quarter * Math.PI / 2, d = Math.atan2(Math.sin(ang - q), Math.cos(ang - q));
+  if (Math.abs(d) > 55 * Math.PI / 180) quarter = ((Math.round(ang / (Math.PI / 2)) % 4) + 4) % 4;
+  return quarter;
 }
 let hintHold = 0;
 function showGas() {}
@@ -2447,7 +2463,9 @@ function frame(now) {
     const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
     setDepth(zTarget + tz * dt * 0.3 * (right.z >= 0 ? 1 : -1));
   }
-  const L = sticks.stickL, R = sticks.stickR, held2 = L.id != null, tilt = R.id != null ? curve(R.y) : 0;
+  const L = sticks.stickL, R = sticks.stickR, held2 = L.id != null, tilt = R.id == null ? 0
+    // pianta: destra gira la punta a destra (come la si vede); in piano, girarla a destra vuol dire abbassare l'angolo
+    : LOG.vertical ? curve(R.x) * (quarter === 2 ? 1 : -1) : curve(R.y);
   // giroscopio (se attivo): il telefono inclinato in avanti o indietro dà l'inclinazione voluta della barra; il
   // joystick destro e i tasti hanno la precedenza
   const gyroTilt = gyro.on && gyro.valid && !tilt && !ta;
@@ -2456,7 +2474,11 @@ function frame(now) {
   // joystick sinistro: in coordinate del piano di taglio (x avanti o indietro come appare sullo schermo, y su)
   // la curva di risposta vale sulla corsa (distanza dal centro), la direzione resta quella del dito
   const mL = Math.hypot(L.x, L.y), cL = mL > 1e-6 ? curveL(mL) / mL : 0;
-  const jx = clamp2(kx + L.x * cL * screenX(), -1, 1), jy = clamp2(ky + L.y * cL, -1, 1);
+  let jx, jy;
+  if (LOG.vertical) {
+    const X = clamp2(kx + L.x * cL, -1, 1), Y = clamp2(ky + L.y * cL, -1, 1), q = screenQuarter(!held2 && !kx && !ky && R.id == null);
+    [jx, jy] = [[Y, -X], [X, Y], [-Y, X], [-X, -Y]][q];
+  } else { jx = clamp2(kx + L.x * cL * screenX(), -1, 1); jy = clamp2(ky + L.y * cL, -1, 1); }
   // joystick destro: in aria la punta gira fino a ~50°/s; nel legno la corsa del joystick è la leva (fino a 30 N m)
   if (tilt) {
     if (rig.touch || rig.contactBody) aTarget = clamp2(relA + tilt * 0.15, -ARC, ARC);
@@ -2567,7 +2589,7 @@ function frame(now) {
   else if (doneMsg && slot && slot.sep) status(doneMsg);
   else if (hintHold > 0) hintHold -= dt;
   else if (LOG.vertical && nextHint()) status(nextHint());
-  else status(LOG.vertical ? 'Joystick sinistro: avanti, indietro, di lato e gas \u00B7 destro: gira la barra \u00B7 LATO: giri attorno al fusto' : 'Joystick sinistro: muovi e dai gas \u00B7 destro: inclina \u00B7 pad sotto: visuale');
+  else status(LOG.vertical ? 'Joystick sinistro: su avanti, gi\u00F9 indietro, destra e sinistra di lato \u00B7 destro: gira la punta \u00B7 LATO: giri attorno al fusto' : 'Joystick sinistro: muovi e dai gas \u00B7 destro: inclina \u00B7 pad sotto: visuale');
   $('#degrees').textContent = (LOG.vertical ? 'Barra ' : 'Punta ') + (relA > 0.004 ? '+' : '') + Math.round(relA * 180 / Math.PI) + '\u00B0' + (LOG.vertical && Math.abs(rig.phi) > 0.01 ? ' \u00B7 piano ' + Math.round(rig.phi * 180 / Math.PI) + '\u00B0' : '');
   $('#load').style.color = rig.zBlocked ? '#ff785a' : '#ffb453';
   $('#rate').textContent = decimal(rig.v);

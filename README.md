@@ -4,6 +4,7 @@ Simulatore in tempo reale del taglio di tronchi con una motosega Stihl 044, in t
 
 - **Joystick sinistro:** muove la motosega in ogni direzione e dà gas finché lo tieni.
 - **Joystick destro:** inclina la punta.
+- **Con la pianta in piedi:** joystick sinistro su = avanti, giù = indietro, destra e sinistra = di lato come lo vedi (se giri la visuale i comandi la seguono); joystick destro orizzontale, gira la punta a destra e a sinistra.
 - **Pad sotto l'immagine:** muove la visuale.
 - **Pianta in piedi:** ALTEZZA sceglie la quota del fondo della tacca, LATO il lato del fusto, INCLINA il piano della barra (da -60° a +60°). Taglio in piano più taglio inclinato: quando si incontrano il cuneo della tacca si stacca e cade. Poi, dal lato opposto, il taglio di abbattimento fino alla cerniera. Con la cerniera giusta il tasto diventa Batti il cuneo: ogni colpo solleva la pianta finché parte. La cerniera si piega, le fibre si strappano quando la tacca si chiude e la pianta cade nella direzione della tacca. Taglio auto fa tutta la sequenza, cunei compresi.
 - **PENDE (pianta in piedi):** dritta, avanti, indietro o di lato. Se pende indietro si siede sul taglio e pizzica la barra (si batte il cuneo mentre si taglia); se pende forte in avanti e si taglia da dietro il fusto si spacca in verticale («barber chair»): Taglio auto entra di punta e lascia un lembo dietro; se pende di lato e la cerniera è troppo sottile o tagliata, cade fuori direzione.
