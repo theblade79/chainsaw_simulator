@@ -752,6 +752,13 @@ export class Saw {
   pinch(slot, M, lig) {
     this.pinchN = this.pinchF = 0;
     this.stuck = false;
+    if (LOG.vertical) {
+      // pianta: la forza con cui si siede sulla barra arriva dalla fisica della caduta (fall.js)
+      this.pinchN = this.treeN || 0;
+      this.pinchF = 2 * PINCH.mu * this.pinchN;
+      this.stuck = this.pinchF > PINCH.pull;
+      return;
+    }
     if (this.lever || !slot || Math.abs(M) < 1) return;
     const sg = Math.sign(M), F = this.frame();
     this.place(F);

@@ -16,74 +16,189 @@
 //    lunghezza si spezzano; il terreno del bosco cede e smorza. L'aria frena la chioma (per l'abete pesa molto).
 const G = 9.81;
 const SC = [17e6, 25e6, 25e6];
+// Errori (tappa 4)
+// - Barra pizzicata: se la pianta pende indietro si siede sul taglio. La cerniera si piega di M/(k - W) e quando cede
+//   regge solo la barra (gioco: solco meno i 4,7 mm della barra) o il cuneo, che portano momento/braccio.
+// - Fusto che si spacca ("barber chair"): il momento M che piega il legno rimasto (spessore t, larghezza w) può aprire una
+//   fessura lungo le fibre. Energia liberata per m² di fessura: g = 6 M² / (E w² t³). La cerniera che si piega non passa
+//   mai più di Mp, quindi con t piccolo g resta bassa: si spacca solo se la pianta tira molto in avanti quando il legno
+//   rimasto è ancora spesso. Energia del legno verde lungo le fibre: pino 190-270, larice 360-430, frassino 410-640,
+//   quercia 490-1080 J/m² (Özden, Ennos, Cameron 2017); abete e faggio non misurati lì: stimati. Per innescare la
+//   fessura dal fondo piatto del solco serve di più che per farla correre: il doppio (stima).
+// - Caduta di lato: seconda rotazione sg, di traverso. La cerniera la impedisce finché regge sc·t·w²/4 per la parte di
+//   fibre ancora intere; una cerniera più spessa da un lato gira l'asse di piega verso quel lato.
+const cl = (x, a, b) => Math.max(a, Math.min(x, b));
+const GP = [350, 600, 780], BARTH = 0.0047;
+// Curva del fusto che pende: dritto fino a 1,6 m (dove si taglia), poi si inclina in 3 m e prosegue diritto. Spostamento
+// di lato alla quota h per una pendenza di 1 rad
+export const sweep = (h) => h < 1.6 ? 0 : h < 4.6 ? (h - 1.6) ** 2 / 6 : h - 3.1;
+// Legno rimasto nel taglio di abbattimento, a strisce lungo la direzione d: cerniera (dal fondo della tacca t0 indietro,
+// senza interruzioni) e lembo dietro (taglio di punta che non è ancora uscito dal retro)
+export function section(slot, d, t0) {
+  const hc = slot.hc, by = 5 * hc, bq = 2 * hc, n = Math.ceil(slot.G / by), m = Math.ceil((slot.G + t0) / bq);
+  const ins = new Float64Array(2 * n * m), unc = new Float64Array(2 * n * m);
+  for (let k = 0; k < slot.inside.length; k++) {
+    if (!slot.inside[k]) continue;
+    const p = slot.at(k), i = Math.floor((-d[1] * p[0] + d[0] * p[1]) / by) + n, j = Math.floor((t0 - d[0] * p[0] - d[1] * p[1]) / bq);
+    if (j < 0 || j >= m || i < 0 || i >= 2 * n) continue;
+    ins[i * m + j]++; if (!slot.cut[k]) unc[i * m + j]++;
+  }
+  let A = 0, S2 = 0, S3 = 0, w = 0, Sy = 0, Syy = 0, Sty = 0, sA = 0, sQ = 0, open = 0;
+  for (let i = 0; i < 2 * n; i++) {
+    let t = 0, j = 0; const y = (i - n + 0.5) * by;
+    for (; j < m; j++) { const a = ins[i * m + j], f = a > 0 ? unc[i * m + j] / a : 0; if (a > 0 && f < 0.35 || !a && j > 1) break; t += f * bq; }
+    // il lembo comincia solo dopo un tratto tagliato del tutto (il fronte del taglio può essere un po' obliquo)
+    let clear = false;
+    for (; j < m; j++) { if (ins[i * m + j] > 0 && unc[i * m + j] < 0.02 * ins[i * m + j]) clear = true; const a = clear ? unc[i * m + j] * hc * hc : 0; if (ins[i * m + j] > unc[i * m + j]) open += (ins[i * m + j] - unc[i * m + j]) * hc * hc; sA += a; sQ += a * (t0 - (j + 0.5) * bq); }
+    if (t < 0.0015) continue;
+    w += by; A += t * by; S2 += t * t * by; S3 += t ** 3 * by; Sy += y * by; Syy += y * y * by; Sty += t * y * by;
+  }
+  const yc = w ? Sy / w : 0, den = Syy - w * yc * yc;
+  return { t: w ? A / w : 0, w, S2, S3, yc, slope: den > 1e-9 ? (Sty - A * yc) / den : 0, strapA: sA < 2e-4 ? 0 : sA, strapQ: sA ? sQ / sA : 0 };
+}
 export class TreeFall {
   // o: r raggio, H altezza, hb quota del taglio di abbattimento, sp specie (rho, mor, E), rAt(z) raggio del fusto,
-  // crown(z) lunghezza dei rami alla quota z (0 sotto la chioma), lean pendenza nella direzione della tacca (rad),
-  // t0 distanza del fondo della tacca dall'asse, close angolo della tacca (rad), h quota del fondo della tacca
+  // crown(z) lunghezza dei rami alla quota z (0 sotto la chioma), lean e side pendenza (rad) verso la tacca e di traverso,
+  // t0 distanza del fondo della tacca dall'asse, close angolo della tacca (rad), h quota del fondo della tacca,
+  // kerf altezza del solco, stop lunghezza a cui la fessura si ferma (nodi), se il fusto si spacca
   constructor(o) {
-    Object.assign(this, o);
+    Object.assign(this, { lean: 0, side: 0, kerf: 0.0085, stop: 3.5 }, o);
     const n = 80, dz = (o.H - o.hb) / n;
-    let m = 0, S = 0, I2 = 0, D = 0;
+    let m = 0, S = 0, I2 = 0, D = 0, gc = 0;
     this.crownA = [];
     for (let i = 0; i < n; i++) {
       const s = (i + 0.5) * dz, z = o.hb + s, b = o.crown(z);
       // rami e aghi: ~1,1 kg per m² di chioma vista di lato e per metro (peso fresco della chioma ~15-20% del fusto)
       const dm = (o.sp.rho * Math.PI * o.rAt(z) ** 2 + 2 * b * 1.6) * dz;
-      m += dm; S += dm * s; I2 += dm * s * s;
+      m += dm; S += dm * s; I2 += dm * s * s; gc += dm * sweep(z);
       // area che ferma l'aria: la chioma è porosa (Cd ~0,45 sull'ingombro, valori da prove su conifere col vento forte)
       const A = (0.45 * 2 * b + 1.0 * 2 * o.rAt(z)) * dz;
       D += 0.5 * 1.2 * A * s * s * s;
       this.crownA.push([s, 0.5 * 1.2 * A]);
     }
     this.m = m; this.Lc = S / m; this.Ih = I2; this.I = I2 - m * this.Lc ** 2; this.D = D;
-    this.th = 0; this.om = 0; this.wedge = 0; this.phase = 'su'; this.time = 0;
-    this.t = o.r; this.w = 2 * o.r; this.fib = 1;
+    this.gc = gc / m; this.qc = this.lean * this.gc; this.yc = this.side * this.gc;
+    this.th = 0; this.om = 0; this.sg = 0; this.os = 0; this.wedge = 0; this.wedged = false; this.phase = 'su'; this.time = 0;
+    this.fib = 1; this.barN = 0; this.wedgeN = 0; this.c = 0;
+    this.hinge(o.r, 2 * o.r);
     this.events = [];
     // rami: lunghezza rimasta davanti (verso terra), ogni mezzo metro
     this.br = [];
     for (let z = Math.ceil(o.hb * 2) / 2 + 0.25; z < o.H; z += 0.5) this.br.push({ s: z - o.hb, L: o.crown(z), L0: o.crown(z), r: o.rAt(z) });
   }
-  hinge(t, w) { this.t = Math.max(t, 0); this.w = Math.max(w, 0); }
+  hinge(t, w, sec) {
+    this.t = Math.max(t, 0); this.w = Math.max(w, 0);
+    Object.assign(this, sec || { S2: this.w * this.t ** 2, S3: this.w * this.t ** 3, slope: 0, strapA: 0, strapQ: 0 });
+  }
+  // spostamento dell'asse del fusto verso la tacca, a distanza l dal taglio
+  bend(l) { return this.lean * sweep(this.hb + l); }
   // perno: mezzeria della cerniera, alla quota del taglio di abbattimento
   get pivot() { return this.t0 - this.t / 2; }
-  get Mp() { return SC[this.kind] * this.w * this.t ** 2 / 4; }
-  get k() { return this.sp.E * this.w * this.t ** 3 / 12 / (1.5 * this.t + 0.02); }
+  get Mp() { return SC[this.kind] * this.S2 / 4; }
+  get k() { return this.sp.E * this.S3 / 12 / (1.5 * this.t + 0.02); }
+  // momento che la cerniera intera regge di traverso
+  get Ms() { return SC[this.kind] * this.t * this.w ** 2 / 4; }
   // momento del peso attorno alla cerniera con l'inclinazione th (il baricentro parte dietro il perno)
-  load(th) { const a = th + this.lean; return this.m * G * (this.Lc * Math.sin(a) - this.pivot * Math.cos(a)); }
-  // sollevamento dei cunei (m) sul bordo dietro
-  hit() { this.wedge = Math.min(0.045, this.wedge + 0.003); this.events.push(['cuneo', 1]); }
-  static(dt) {
-    // equilibrio: molla della cerniera contro il peso; i cunei tengono almeno il loro angolo; senza cunei la pianta non
-    // si siede indietro (la barra o un cuneo tengono aperto il taglio: la barra pizzicata arriva con la tappa 4)
-    const tw = this.wedge / (this.r + this.pivot + 1e-6), k = Math.max(this.k, 1), W = this.m * G * this.Lc;
-    let e = this.load(0) > 0 ? this.load(0) / Math.max(k - W, 1e-3 * k) : 0;
-    e = Math.max(e, tw);
-    this.th += (Math.min(e, 0.12) - this.th) * Math.min(1, dt * 6);
-    if (this.load(this.th) >= Math.min(this.Mp, Math.max(k * this.th, 0)) && (this.load(this.th) > this.Mp || k < W) || this.t < 1e-3) this.go();
+  load(th) { return this.m * G * (this.Lc * Math.sin(th) + (this.qc - this.pivot) * Math.cos(th)); }
+  // col taglio normale da dietro il fusto si spaccherebbe? (momento del peso oltre quello che una cerniera abbastanza
+  // sottile da non spaccarsi riesce a frenare)
+  get risky() {
+    const t = 2 * GP[this.kind] * this.sp.E / (0.375 * SC[this.kind] ** 2);
+    return this.m * G * (this.qc - this.t0 + t / 2) > SC[this.kind] * 1.7 * this.r * t * t / 4;
   }
-  go() { this.phase = 'cerniera'; this.th0 = this.th; this.om = Math.max(this.om, 0.004); this.events.push(['parte', 1]); }
-  step(dt) {
+  // energia liberata per m² di fessura lungo le fibre (J/m²) col momento M
+  split(M) { return 6 * M * M / (this.sp.E * Math.max(this.w * this.S3, 1e-9)); }
+  // Colpo di mazza sul cuneo: ~75 J, metà arriva al cuneo e l'attrito ne mangia il 60%: solleva di 16 J / carico, al
+  // massimo 3 mm. room: spazio libero dietro la barra (m), se è ancora nel taglio. Il cuneo sale 1,8 mm ogni cm
+  hit(room = 1) {
+    const lever = this.r + this.pivot, top = Math.min(0.045, room * 0.18 - this.kerf);
+    if (!this.wedged) { this.wedged = true; this.wedge = Math.min(0, this.th * lever); }
+    const was = this.wedge;
+    this.wedge = Math.max(was, Math.min(top, was + Math.min(0.003, 16 / Math.max(this.wedgeN, 1))));
+    this.events.push(['cuneo', this.wedge - was]);
+    return this.wedge - was;
+  }
+  // bar: posizione del bordo posteriore della barra lungo la direzione della tacca, se è nel taglio
+  static(dt, bar) {
+    const lever = this.r + this.pivot, k = Math.max(this.k, 1), W = this.m * G * this.Lc, Mp = this.Mp;
+    this.barN = 0;
+    let L0 = this.load(0);
+    if (this.t < 1.5e-3 && !this.strapA) return this.go();
+    if (this.strapA && L0 > 0) {
+      // il lembo dietro tiene la pianta: tira come una corda, col braccio fino alla cerniera
+      if (L0 < 0.7 * this.sp.mor * this.strapA * (this.pivot - this.strapQ)) { this.th += -this.th * Math.min(1, dt * 6); this.held = true; return; }
+      this.strapA = 0; this.held = false; this.events.push(['lembo', 1]);
+    }
+    this.held = false;
+    const tip = (L) => {
+      if (L <= 0) return false;
+      if (this.split(Math.min(L, Mp)) > 2 * GP[this.kind]) { this.crackOpen(); return true; }
+      return false;
+    };
+    if (tip(L0)) return;
+    // appoggi quando la pianta si siede indietro: solco chiuso, barra o cuneo
+    let floor = -this.kerf / lever, on = 'solco';
+    if (bar != null && this.pivot - bar > 0.03) { const f = -(this.kerf - BARTH) / (this.pivot - bar); if (f > floor) { floor = f; on = 'barra'; } }
+    if (this.wedged && this.wedge / lever > floor) { floor = this.wedge / lever; on = 'cuneo'; }
+    if (this.help > 0) { this.help -= dt; floor = Math.max(floor, 0); on = 'spinta'; } // qualcuno spinge il fusto
+    let e = k > 1.02 * W ? L0 / (k - W) : L0 > 0 ? 1 : -1;
+    if (Math.abs(k * e) > Mp) e = L0 > 0 ? 1 : -1;
+    e = Math.max(e, floor);
+    this.th += (Math.min(e, 0.12) - this.th) * Math.min(1, dt * 6);
+    const L = this.load(this.th), R = cl(k * this.th, -Mp, Mp), need = Math.max(0, R - L);
+    this.wedgeN = need / lever;
+    if (on === 'barra' && this.th < floor * 0.9) this.barN = need / (this.pivot - bar);
+    if (tip(L)) return;
+    if (L > 0 && (L > Mp || (k < W && L > k * this.th))) this.go();
+  }
+  go() {
+    this.phase = 'cerniera'; this.th0 = this.th; this.om = Math.max(this.om, 0.004);
+    // l'asse di piega è l'asse debole della sezione rimasta: gira verso il lato dove la cerniera è più spessa
+    this.turn = Math.atan(cl(this.slope, -1, 1) / 2);
+    this.events.push(['parte', 1]);
+  }
+  crackOpen() {
+    this.phase = 'spacco'; this.c = 0.05; this.th0 = this.th; this.ths = 0; this.om = Math.max(this.om, 0.004);
+    this.qs = this.t0 - this.t; this.turn = 0;
+    this.events.push(['spacco', this.t]);
+  }
+  step(dt, bar) {
     if (this.phase === 'fermo') return;
-    if (this.phase === 'su') return this.static(dt);
+    if (this.phase === 'su') return this.static(dt, bar);
     this.time += dt;
-    const n = Math.ceil(dt / (this.phase === 'libera' ? 2e-4 : 1e-3)), h = dt / n;
-    for (let i = 0; i < n; i++) this.phase === 'cerniera' ? this.onHinge(h) : this.free(h);
+    const f = { cerniera: this.onHinge, spacco: this.onSplit, sedia: this.onChair, libera: this.free }[this.phase];
+    const n = Math.ceil(dt / (this.phase === 'libera' || this.phase === 'sedia' ? 2e-4 : 1e-3)), h = dt / n, ph = this.phase;
+    for (let i = 0; i < n && this.phase === ph; i++) f.call(this, h);
   }
   onHinge(h) {
     const c = this.close, x = this.th - this.th0;
     // fibre ancora intere: si strappano da dietro man mano che la cerniera si apre; chiusa la tacca, tutte entro 15°
     let f = Math.exp(-x / 0.45);
     if (this.th > c) f *= Math.max(0, 1 - (this.th - c) / 0.26);
+    if (this.t < 1.5e-3) f = 0;
     if (f < this.fib - 0.06) this.events.push(['fibre', this.fib - f]);
     if (f < this.fib - 0.06 || f === 0) this.fib = f;
-    const M = this.Mp * f, a = this.load(this.th) - Math.sign(this.om) * this.D * this.om ** 2;
+    // finché la piega è piccola la cerniera è elastica (con pochi mm di legno si flette senza cedere)
+    const M = Math.min(this.Mp * f, this.k * Math.max(this.th, 0)), a = this.load(this.th) - Math.sign(this.om) * this.D * this.om ** 2;
     const I = this.Ih + this.m * this.pivot ** 2;
     this.om = Math.max(0, this.om + (a - M) / I * h);
+    // di traverso: il peso fuori asse contro la larghezza della cerniera; col fusto che si abbassa il peso non spinge più
+    const Ls = this.m * G * (this.Lc * Math.sin(this.sg) + this.yc * Math.cos(this.sg)) * Math.cos(this.th), Rs = this.Ms * f;
+    if (this.os === 0 && Math.abs(Ls) <= Rs) this.os = 0;
+    else {
+      const was = this.os;
+      this.os += (Ls - (was || Ls) / Math.abs(was || Ls) * Rs - Math.sign(was) * this.D * was * was) / I * h;
+      if (was * this.os < 0) this.os = 0;
+      if (!this.gave && Math.abs(Ls) > Rs && f > 0.15) { this.gave = true; this.events.push(['lato', Math.sign(Ls)]); }
+    }
+    this.sg += this.os * h;
     // tacca chiusa: le facce si toccano e il perno passa al bordo davanti del ceppo; l'urto toglie un po' di velocità
     if (this.th > c && !this.shut) { this.shut = true; this.om *= 0.93; this.events.push(['chiusa', this.om]); }
     this.th += this.om * h;
+    // senza cerniera il piede resta appoggiato al ceppo per attrito finché il fusto è abbastanza inclinato (~35°)
+    const loose = this.t < 1.5e-3 ? this.th > 0.6 : f <= 0;
     // la cima tocca terra prima che la cerniera ceda (pendii, tacche molto aperte): comunque si passa al corpo libero
-    if (f <= 0 || this.th > 1.45) {
+    if (loose || this.th > 1.45) {
       this.fib = 0;
       this.events.push(['strappo', 1]);
       const p = this.com();
@@ -91,20 +206,66 @@ export class TreeFall {
       this.X = p[0]; this.Z = p[1];
       const rx = p[0] - this.pivot, rz = p[1] - this.hb;
       this.vx = this.om * rz; this.vz = -this.om * rx;
+      this.loose = true;
     }
   }
-  com() {
-    const c = Math.cos(this.th), s = Math.sin(this.th), x = -this.pivot, z = this.Lc;
-    return [this.pivot + x * c + z * s, this.hb - x * s + z * c];
+  // punta della lamina rimasta sul ceppo, piegata ad arco di un angolo a: spostamento e altezza
+  arc(a) { const c = this.c; return Math.abs(a) < 1e-4 ? [c * a / 2, c] : [c * (1 - Math.cos(a)) / a, c * Math.sin(a) / a]; }
+  // fessura che sale: la lamina davanti (spessore t) si piega ad arco. Momento costante, quello che fa correre la fessura
+  onSplit(h) {
+    const E = this.sp.E, EI = E * this.S3 / 12, Mc = Math.sqrt(E * this.w * this.S3 * GP[this.kind] / 6);
+    this.ths = Math.max(0, this.th - this.th0);
+    const c = Math.min(this.stop, Math.max(this.c, EI * this.ths / Mc));
+    if (c - (this.cs || 0) > 0.25) { this.cs = c; this.events.push(['fessura', c]); }
+    this.c = c;
+    const [xt] = this.arc(this.ths), x = this.com()[0] - this.pivot - xt / 2;
+    const M = this.m * G * x - this.D * this.om ** 2, I = this.I + this.m * (this.Lc - c) ** 2;
+    this.om = Math.max(0, this.om + (M - Mc) / I * h);
+    this.th += this.om * h;
+    if (c >= this.stop) { this.phase = 'sedia'; this.th1 = this.th; this.a1 = this.ths; this.fib = 1; this.events.push(['schianto', c]); }
   }
-  // punto del corpo: q di traverso (davanti positivo, dall'asse), l lungo il fusto dal taglio in su -> piano della caduta
+  // la pianta gira in cima alla lamina, il piede scatta indietro e in alto; la cima arriva a terra e resta appoggiata lì
+  onChair(h) {
+    const f = this.fib = Math.exp(-(this.th - this.th1) / 0.25);
+    this.ths = this.a1 * f;
+    const [xt, zt] = this.arc(this.ths), px = this.pivot + xt, pz = this.hb + zt, C = this.com();
+    let T = this.m * G * (C[0] - px) - this.Mp * f * Math.sign(this.om || 1) - this.D * 0.5 * this.om * Math.abs(this.om);
+    const s = Math.sin(this.th), c = Math.cos(this.th), K = this.m * G / 0.06, I = this.I + this.m * (this.Lc - this.c) ** 2, Cd = 0.7 * Math.sqrt(K * this.m);
+    let hit = 0;
+    for (const b of this.br) {
+      const q = this.bend(b.s) + b.r, p = this.at(q, b.s), vz = -this.om * (p[0] - px);
+      if (p[1] < 0) { T -= Math.max(0, -K * p[1] - Cd * vz) * (p[0] - px); hit = Math.max(hit, -vz); }
+      const gap = Math.max(p[1], 0), u = b.L - gap;
+      if (b.L <= 0.05 || u <= 0 || s < 0.3) continue;
+      T -= Math.max(0, 300 * u / Math.max(b.L0, 0.3) - 60 * vz) * (p[0] - px);
+      if (u > 0.5 * b.L) { const L = Math.max(gap * 1.6, 0.02); if (b.L0 > 0.3 && L < 0.7 * b.L) this.events.push(['ramo', b.L0]); b.L = Math.min(b.L, L); }
+    }
+    // attrito in cima alla lamina, dove il fusto resta appoggiato
+    T -= 0.03 * this.m * G * Math.tanh(this.om / 0.02);
+    this.om += T / I * h; this.th += this.om * h;
+    const v = this.om * this.c;
+    if (v > (this.kick || 0)) this.kick = v;
+    if (hit > 1.2 && this.time - (this.lastHit || -1) > 0.15) { this.lastHit = this.time; this.events.push(['terra', hit]); }
+    this.rest = Math.abs(this.om) < 0.02 && this.th > 1 ? (this.rest || 0) + h : 0;
+    if (this.rest > 0.5) { this.phase = 'fermo'; this.chair = true; }
+  }
+  // rotto in alto: la pianta gira attorno alla cima della lamina
+  get hung() { return this.phase === 'spacco' || this.phase === 'sedia' || this.chair; }
+  com() { return this.at(this.qc, this.Lc); }
+  // punto del corpo: q di traverso (davanti positivo, dall'asse alla base), l lungo il fusto dal taglio in su -> piano
+  // della caduta
   at(q, l) {
+    const c = Math.cos(this.th), s = Math.sin(this.th);
+    if (this.hung) {
+      const [xt, zt] = this.arc(this.ths), x = q - this.pivot, z = l - this.c;
+      return [this.pivot + xt + x * c + z * s, this.hb + zt - x * s + z * c];
+    }
     if (this.phase !== 'libera' && this.phase !== 'fermo') {
-      const c = Math.cos(this.th), s = Math.sin(this.th), x = q - this.pivot;
+      const x = q - this.pivot;
       return [this.pivot + x * c + l * s, this.hb - x * s + l * c];
     }
-    const c = Math.cos(this.th), s = Math.sin(this.th), z = l - this.Lc;
-    return [this.X + q * c + z * s, this.Z - q * s + z * c];
+    const z = l - this.Lc, x = q - this.qc;
+    return [this.X + x * c + z * s, this.Z - x * s + z * c];
   }
   free(h) {
     const c = Math.cos(this.th), s = Math.sin(this.th);
@@ -113,14 +274,14 @@ export class TreeFall {
     const vel = (px, pz) => [this.vx + this.om * (pz - this.Z), this.vz - this.om * (px - this.X)];
     // aria sulla chioma: contro la velocità di traverso al fusto
     for (let i = 0; i < this.crownA.length; i += 4) {
-      const [l, A] = this.crownA[i], z = l - this.Lc, px = this.X + z * s, pz = this.Z + z * c, v = vel(px, pz), vn = v[0] * c - v[1] * s, F = -4 * A * vn * Math.abs(vn);
+      const [l, A] = this.crownA[i], z = l - this.Lc, x = this.bend(l) - this.qc, px = this.X + x * c + z * s, pz = this.Z - x * s + z * c, v = vel(px, pz), vn = v[0] * c - v[1] * s, F = -4 * A * vn * Math.abs(vn);
       add(px, pz, F * c, -F * s);
     }
     // terreno: fusto (davanti e dietro) e rami. Contatto del fusto: cede qualche cm e smorza molto (suolo di bosco)
     const K = this.m * G / 0.02 / 6, C = 2 * 0.7 * Math.sqrt(K * this.m / 8);
     let hit = 0;
     const ground = (q, l) => {
-      const px = this.X + q * c + (l - this.Lc) * s, pz = this.Z - q * s + (l - this.Lc) * c;
+      const [px, pz] = this.at(q, l);
       if (pz >= 0) return;
       const v = vel(px, pz), N = Math.max(0, -K * pz - C * v[1]);
       add(px, pz, -0.6 * N * Math.tanh(v[0] / 0.05), N);
@@ -128,9 +289,10 @@ export class TreeFall {
     };
     ground(this.r, 0); ground(-this.r, 0);
     for (const b of this.br) {
-      ground(b.r, b.s);
+      const off = this.bend(b.s);
+      ground(off + b.r, b.s);
       if (b.L <= 0.05) continue;
-      const px = this.X + (b.s - this.Lc) * s, pz = this.Z + (b.s - this.Lc) * c, gap = pz - b.r;
+      const [px, pz] = this.at(off, b.s), gap = pz - b.r;
       const u = b.L - Math.max(gap, 0);
       if (u <= 0 || s < 0.3) continue;
       // ogni mezzo metro ci sono 2-3 rami rivolti a terra, grossi ~2,5 cm alla base: legno fresco a ~36 MPa e braccio di
@@ -141,7 +303,7 @@ export class TreeFall {
     }
     // ceppo: il suo bordo davanti (r, h) contro il fusto, il piede del fusto contro la faccia del ceppo
     const corner = (cx, cz) => {
-      const dx = cx - this.X, dz = cz - this.Z, q = dx * c - dz * s, l = dx * s + dz * c + this.Lc;
+      const dx = cx - this.X, dz = cz - this.Z, q = dx * c - dz * s + this.qc, l = dx * s + dz * c + this.Lc;
       if (l < 0 || l > 3 || Math.abs(q) > this.r) return;
       // il cuneo della tacca non c'è più: sotto la faccia inclinata è vuoto
       const lb = q > this.t0 ? Math.max(0, (q - this.t0) * Math.tan(this.close)) : 0;
@@ -155,7 +317,7 @@ export class TreeFall {
     };
     corner(this.r, this.h); corner(this.t0, this.hb);
     for (const q of [-this.r, 0, this.t0]) {
-      const px = this.X + q * c - this.Lc * s, pz = this.Z - q * s - this.Lc * c, top = px > this.t0 ? this.h : this.hb;
+      const [px, pz] = this.at(q, 0), top = px > this.t0 ? this.h : this.hb;
       if (Math.abs(px) > this.r || pz > top || pz < top - 0.1) continue;
       const v = vel(px, pz), N = Math.max(0, 6 * K * Math.min(top - pz, 0.05) - C * v[1]);
       add(px, pz, -0.4 * N * Math.tanh(v[0] / 0.05), N);
