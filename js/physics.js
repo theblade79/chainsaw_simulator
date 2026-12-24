@@ -240,6 +240,20 @@ export function setBar(b) {
   SAW.barH = cutX(a0, a1)[1];
 }
 
+// ---------------------------------------------------------------- piani di taglio inclinati (pianta in piedi)
+// Il piano della barra passa per l'asse del fusto alla quota z ed è girato di phi attorno alla direzione della barra di
+// chi taglia (angolo psi). Un punto (x, y) del piano sta nello spazio del fusto in E·(x, y, 0) + (0, 0, z): con phi = 0
+// le due coppie di coordinate coincidono. phi > 0: il piano sale verso il lato da cui la barra entra (il taglio
+// inclinato della tacca, dall'alto in giù). E: colonne ex, ey e normale n.
+export function planeBasis(psi, phi) {
+  const c = Math.cos(psi), s = Math.sin(psi), cf = Math.cos(phi), sf = Math.sin(phi), k = 1 - cf;
+  return [c * c * k + cf, c * s * k, -s * sf, c * s * k, s * s * k + cf, c * sf, s * sf, -c * sf, cf];
+}
+const FLAT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+// quanto sporge il punto dal piano (m, lungo la normale)
+const over = (P, x, y, z) => P[0] * x + P[1] * y + P[2] * z - P[3];
+export const inVoid = (v, x, y, z) => over(v.A, x, y, z) > 0 && over(v.B, x, y, z) < 0;
+
 // ---------------------------------------------------------------- piano di taglio: mappa del solco
 // Il piano di taglio (sezione del tronco in z) è diviso in celle di ~1,8 mm. inside: la cella è dentro il tronco
 // (stesso profilo della mesh: ovalità, lobi, corteccia); cut: 1 = tolta dalla catena, 2 = fibre strappate alla rottura.
@@ -247,7 +261,7 @@ export function setBar(b) {
 export class Slot {
   constructor(rig, z) {
     const N = rig.N, G = rig.G, hc = rig.hc;
-    Object.assign(this, { z, N, G, hc });
+    Object.assign(this, { z, N, G, hc, phi: rig.phi, psi: LOG.psi || 0, E: rig.E, tilted: Math.abs(rig.phi) > 1e-6 });
     this.inside = new Uint8Array(N * N);
     this.cut = new Uint8Array(N * N);
     this.row = new Float64Array(N);
@@ -256,9 +270,7 @@ export class Slot {
       const y = -G + (i + 0.5) * hc;
       for (let j = 0; j < N; j++) {
         const x = -G + (j + 0.5) * hc;
-        let t = Math.atan2(y, x);
-        if (t < 0) t += 2 * Math.PI;
-        if (Math.hypot(x, y) < rig.prof(t, z)) { this.inside[i * N + j] = 1; this.row[i]++; a0++; }
+        if (rig.solid(x, y, z)) { this.inside[i * N + j] = 1; this.row[i]++; a0++; }
       }
     }
     this.area0 = a0;
@@ -268,6 +280,37 @@ export class Slot {
     this.torn = 0;
     this.ver = 1;
     this.lig = null;
+  }
+  // piano nello spazio del fusto: normale e distanza dall'origine
+  get plane() { const E = this.E; return [E[6], E[7], E[8], E[8] * this.z]; }
+  // punto della cella k nello spazio del fusto
+  at(k) {
+    const E = this.E, x = -this.G + ((k % this.N) + 0.5) * this.hc, y = -this.G + (Math.floor(k / this.N) + 0.5) * this.hc;
+    return [E[0] * x + E[3] * y, E[1] * x + E[4] * y, E[2] * x + E[5] * y + this.z];
+  }
+  // un cuneo si è staccato: le celle che stavano lì sono aria
+  carve(v) {
+    for (let k = 0; k < this.inside.length; k++) {
+      if (!this.inside[k]) continue;
+      const p = this.at(k);
+      if (!inVoid(v, p[0], p[1], p[2])) continue;
+      this.inside[k] = 0;
+      this.area0--;
+      if (this.cut[k]) this.cutIn--; else this.row[Math.floor(k / this.N)]--;
+    }
+    this.p = this.area0 ? this.cutIn / this.area0 : 0;
+    this.ver++;
+  }
+  // fronte del taglio nella direzione orizzontale d (dal centro verso il lato da cui si è entrati): la distanza
+  // dall'asse del legno intero più vicino a quel lato, e lo spessore medio del legno rimasto in quella direzione
+  front(d) {
+    let t1 = -1e9, t0 = 1e9, w0 = 1e9, w1 = -1e9, n = 0;
+    for (let k = 0; k < this.inside.length; k++) {
+      if (!this.inside[k] || this.cut[k]) continue;
+      const p = this.at(k), t = p[0] * d[0] + p[1] * d[1], w = -p[0] * d[1] + p[1] * d[0];
+      t1 = Math.max(t1, t); t0 = Math.min(t0, t); w0 = Math.min(w0, w); w1 = Math.max(w1, w); n++;
+    }
+    return n ? { t1, t0, thick: n * this.hc * this.hc * Math.abs(this.E[8]) / Math.max(w1 - w0, 0.01), width: w1 - w0 } : null;
   }
   index(x, y) {
     const j = Math.floor((x + this.G) / this.hc), i = Math.floor((y + this.G) / this.hc);
@@ -341,7 +384,7 @@ export class Slot {
 // tratto di tronco intero (fra due tagli completati o pezzi caduti) che contiene z
 export function segmentAt(rig, z) {
   let zs = LOG.start, ze = LOG.end;
-  for (const c of rig.cuts) if (c.sep) {
+  for (const c of rig.cuts) if (c.sep && !c.tilted) {
     if (c.z < z) zs = Math.max(zs, c.z + KH);
     else if (c.z > z) ze = Math.min(ze, c.z - KH);
   }
@@ -406,10 +449,14 @@ export class Saw {
     this.sp = species[kind2];
     this.r = d2 / 200;
     this.prof = prof || (() => this.r);
-    this.G = this.r * 1.04 + 0.014;
+    // pianta: la sezione inclinata fino a 60° è un'ellisse lunga il doppio del diametro
+    this.G = this.r * 1.04 * (LOG.vertical ? 2 : 1) + 0.014;
+    this.phi = 0;
+    this.E = FLAT;
+    this.voids = [];
     this.rOut2 = (this.r * 1.08 + 0.025) ** 2;
     this.rIn2 = (this.r * 0.9) ** 2;
-    this.N = Math.min(256, Math.ceil(2 * this.G / 0.0018));
+    this.N = LOG.vertical ? Math.min(360, Math.ceil(2 * this.G / 0.0024)) : Math.min(256, Math.ceil(2 * this.G / 0.0018));
     this.hc = 2 * this.G / this.N;
     // posa: ramponi (origine del sistema della motosega) in (x, y) dal centro della sezione, barra inclinata di a
     this.x = -this.r - 0.04;
@@ -486,17 +533,72 @@ export class Saw {
     this.wc = wc;
     this.v = wc * SAW.rs;
   }
+  // il punto (x, y) del piano di taglio alla quota z sta nel tronco (e non in un cuneo già tolto)?
+  solid(x, y, z = this.z) {
+    if (this.phi) { const E = this.E, X = E[0] * x + E[3] * y, Y = E[1] * x + E[4] * y; z += E[2] * x + E[5] * y; x = X; y = Y; }
+    const r2 = x * x + y * y;
+    if (r2 > this.rOut2) return false;
+    if (LOG.vertical && (z < LOG.start || z > LOG.end)) return false;
+    if (r2 >= this.rIn2) {
+      let t = Math.atan2(y, x);
+      if (t < 0) t += 2 * Math.PI;
+      if (Math.sqrt(r2) >= this.prof(t, z)) return false;
+    }
+    for (const v of this.voids) if (inVoid(v, x, y, z)) return false;
+    return true;
+  }
+  // distanza orizzontale dall'asse del punto (x, y) del piano
+  radial(x, y) {
+    if (!this.phi) return Math.hypot(x, y);
+    const E = this.E;
+    return Math.hypot(E[0] * x + E[3] * y, E[1] * x + E[4] * y);
+  }
+  // Due tagli che si incontrano chiudono un cuneo: il legno sopra un piano e sotto l'altro. Si stacca quando le sue due
+  // facce sono tagliate fino alla linea d'incontro (meno di 1,5 cm² ancora attaccati: li strappa la catena).
+  // Restituisce il cuneo staccato; altrimenti this.gap = quanti metri mancano all'incontro (o null).
+  wedge() {
+    this.gap = null;
+    const C = this.cuts;
+    for (let i = 0; i < C.length; i++) for (let j = 0; j < C.length; j++) {
+      const a = C[i], b = C[j];
+      if (i === j || a.sep || b.sep || !(a.tilted || b.tilted)) continue;
+      const v = { A: a.plane, B: b.plane };
+      if (this.voids.some((w) => w.a === a || w.b === b || w.a === b || w.b === a)) continue;
+      // direzione orizzontale in cui il cuneo si apre: dove il piano di sopra si alza rispetto a quello di sotto
+      const sx = -v.B[0] / v.B[2] + v.A[0] / v.A[2], sy = -v.B[1] / v.B[2] + v.A[1] / v.A[2], sl = Math.hypot(sx, sy);
+      if (sl < 0.05) continue;
+      const d = [sx / sl, sy / sl], t0 = (v.A[3] / v.A[2] - v.B[3] / v.B[2]) / sl;
+      // la linea d'incontro deve cadere nel fusto
+      if (t0 < -0.9 * this.r || t0 > 0.97 * this.r) continue;
+      let left = 0, reach = -1e9, open = true;
+      for (const [s, o, up] of [[a, v.B, false], [b, v.A, true]]) {
+        const cell = s.hc * s.hc;
+        let n = 0, un = 0;
+        for (let k = 0; k < s.inside.length; k++) {
+          if (!s.inside[k]) continue;
+          const p = s.at(k), h = over(o, p[0], p[1], p[2]);
+          if (up ? h < KH : h > -KH) continue;
+          n++;
+          if (!s.cut[k]) { un++; reach = Math.max(reach, p[0] * d[0] + p[1] * d[1]); }
+        }
+        if (n * cell < 5e-4 || s.cutIn === 0) open = false;
+        left += un * cell;
+      }
+      if (!open) continue;
+      if (left > 1.5e-4) { const g = reach - t0; if (this.gap == null || g < this.gap) this.gap = g; continue; }
+      Object.assign(v, { a, b, d, t0, h: (v.A[3] - v.A[0] * d[0] * t0 - v.A[1] * d[1] * t0) / v.A[2] });
+      this.voids.push(v);
+      for (const s of C) if (s !== a && s !== b) s.carve(v);
+      this.gap = null;
+      return v;
+    }
+    return null;
+  }
   // c'è legno intero in (x, y) nel piano di taglio corrente?
   wood(x, y) {
     if (this.slot) return this.slot.wood(x, y);
     if (this.isGone) return false;
-    // lontano dalla corteccia la risposta è sicura senza calcolare il profilo
-    const r2 = x * x + y * y;
-    if (r2 > this.rOut2) return false;
-    if (r2 < this.rIn2) return true;
-    let t = Math.atan2(y, x);
-    if (t < 0) t += 2 * Math.PI;
-    return Math.hypot(x, y) < this.prof(t, this.z);
+    return this.solid(x, y);
   }
   // sistema effettivo della barra: posa comandata più la rotazione del contraccolpo attorno all'impugnatura
   frame() {
@@ -681,8 +783,17 @@ export class Saw {
   // la barra è (anche in parte) dentro il tronco?
   inLog() {
     const R = this.r * 1.05 + 0.012;
-    for (const w of this.W) if (Math.hypot(w.x, w.y) < R) return true;
+    for (const w of this.W) if (this.radial(w.x, w.y) < R) return true;
     return false;
+  }
+  // gira il piano della barra attorno alla sua direzione; la motosega resta alla stessa distanza dal fusto
+  setPhi(phi) {
+    const psi = LOG.psi || 0, k = Math.cos(this.phi) / Math.cos(phi), c = Math.cos(psi), s = Math.sin(psi);
+    const mv = (x, y) => { const l = x * c + y * s, t = (-x * s + y * c) * k; return [l * c - t * s, l * s + t * c]; };
+    [this.x, this.y] = mv(this.x, this.y);
+    if (this.A) this.A = mv(this.A[0], this.A[1]);
+    this.phi = phi;
+    this.E = phi ? planeBasis(psi, phi) : FLAT;
   }
   tick(dt, u) {
     this.extraF = 0;
@@ -691,16 +802,30 @@ export class Saw {
     let F = this.frame();
     this.place(F);
     this.zBlocked = false;
-    if (u.zT != null && Math.abs(u.zT - this.z) > 1e-4) {
+    if (LOG.vertical) {
+      const want = u.phi || 0, off = Math.abs(want - this.phi) > 1e-4;
+      if (this.inLog()) this.zBlocked = off || (u.zT != null && Math.abs(u.zT - this.z) > 3 * KH);
+      else {
+        if (off) this.setPhi(this.phi + clamp(want - this.phi, -1.5 * dt, 1.5 * dt));
+        else if (this.phi) this.E = planeBasis(LOG.psi || 0, this.phi);
+        if (u.zT != null) this.z += clamp(u.zT - this.z, -0.4 * dt, 0.4 * dt);
+        F = this.frame();
+        this.place(F);
+      }
+    } else if (u.zT != null && Math.abs(u.zT - this.z) > 1e-4) {
       if (this.inLog()) this.zBlocked = true;
       else {
         const dz = clamp(u.zT - this.z, -0.4 * dt, 0.4 * dt);
         this.z += dz;
       }
     }
-    this.slot = this.cuts.find((c) => Math.abs(c.z - this.z) < 3 * KH) || null;
-    if (this.slot && !this.zBlocked && Math.abs(u.zT - this.slot.z) < 3 * KH) this.z = this.slot.z;
-    this.isGone = this.z <= LOG.start || this.z >= LOG.end || this.gone.some(([a, b]) => this.z > a && this.z < b);
+    const En = this.E;
+    this.slot = this.cuts.find((c) => Math.abs(c.z - this.z) < 3 * KH && (!LOG.vertical || Math.abs(c.E[6] - En[6]) + Math.abs(c.E[7] - En[7]) < 0.03)) || null;
+    if (this.slot && !this.zBlocked && Math.abs(u.zT - this.slot.z) < 3 * KH) {
+      this.z = this.slot.z;
+      if (this.phi && Math.abs((u.phi || 0) - this.phi) < 0.02) { this.E = this.slot.E; this.phi = this.slot.phi; }
+    }
+    this.isGone = !this.phi && (this.z <= LOG.start || this.z >= LOG.end || this.gone.some(([a, b]) => this.z > a && this.z < b));
     // senza legno da tagliare qui (appoggio troppo vicino) la barra non entra: il legno fa da ostacolo
     this.nearSupport = !this.farFromSupports();
     const run = this.v > 1 && !this.nearSupport, veff = Math.max(this.v, 0.5);
@@ -827,7 +952,7 @@ export class Saw {
     }
     // taglio: il legno sotto l'inviluppo dei denti sparisce
     let removed = 0;
-    if (run && !this.isGone && this.z < LOG.end - 0.005 && this.z > LOG.start + 0.005) {
+    if (run && !this.isGone && (this.phi || (this.z < LOG.end - 0.005 && this.z > LOG.start + 0.005))) {
       if (!this.slot && this.cutsWood(F) && this.cuts.length < 16) {
         this.slot = new Slot(this, this.z);
         this.cuts.push(this.slot);
@@ -848,7 +973,7 @@ export class Saw {
       dsum += dv * d;
       // il truciolo viaggia con la catena finché la catena non esce dal legno
       let e = i;
-      while (e < W.length - 1 && Math.hypot(W[e].x, W[e].y) < this.r * 1.02) e++;
+      while (e < W.length - 1 && this.radial(W[e].x, W[e].y) < this.r * 1.02) e++;
       const o = this.chips.get(e) || { vol: 0, d: 0 };
       o.vol += dv;
       o.d += dv * d;
@@ -894,6 +1019,16 @@ export class Saw {
     let best = 0, bx = 0, by = 0, nx = 0, ny = 0, hx = 0, hy = 0;
     for (let i = 0; i < H.length; i++) {
       const px = H[i][0], py = H[i][1], X = F.ox + px * c - py * s, Y = F.oy + px * s + py * c, d = Math.hypot(X, Y);
+      if (this.phi || this.voids.length) {
+        // piano inclinato: distanza dalla corteccia nel piano (ellisse), lungo la discesa più ripida
+        const E = this.E, xh = E[0] * X + E[3] * Y, yh = E[1] * X + E[4] * Y, zh = this.z + E[2] * X + E[5] * Y, rh = Math.hypot(xh, yh);
+        if (rh < 1e-9 || rh > this.r * 1.1 || this.voids.some((v) => inVoid(v, xh, yh, zh))) continue;
+        let th = Math.atan2(yh, xh);
+        if (th < 0) th += 2 * Math.PI;
+        const gx = (xh * E[0] + yh * E[1]) / rh, gy = (xh * E[3] + yh * E[4]) / rh, g = Math.hypot(gx, gy), pen = (this.prof(th, zh) - rh) / Math.max(g, 0.2);
+        if (pen > best && g > 1e-6) { best = pen; nx = gx / g; ny = gy / g; hx = px; hy = py; }
+        continue;
+      }
       let t = Math.atan2(Y, X);
       if (t < 0) t += 2 * Math.PI;
       const pen = this.prof(t, this.z) - d;

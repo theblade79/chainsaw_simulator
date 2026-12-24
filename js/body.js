@@ -127,6 +127,7 @@ export class Body {
     for (const { p: p2, key } of this.pts) {
       const r = qrot(q, p2[0], p2[1], p2[2]), wx = this.x[0] + r[0], wy = this.x[1] + r[1], wz = this.x[2] + r[2];
       if (wy < 0) cs.push({ r, n: [0, 1, 0], pen: -wy, mu: MU_G, e: E_G, g: true, key: 'g' + key });
+      if (env.solid) { const c = env.solid([wx, wy, wz]); if (c) cs.push({ r, n: c.n, pen: c.pen, mu: MU_W, e: E_W, key: 'f' + key }); }
       for (const [k, s] of (env.statics || []).entries()) {
         const lx = wx, ly = wy - s.cy, c = insideCyl(lx, ly, wz, Math.hypot(lx, ly), s.z0, s.z1, s.R, (n) => n);
         if (c) cs.push({ r, n: c.n, pen: c.pen, mu: MU_W, e: E_W, key: 's' + k + ':' + key });
@@ -221,4 +222,37 @@ export class Body {
       this.w = [0, 0, 0];
     }
   }
+}
+
+// Cuneo della tacca di una pianta in piedi (sopra il piano v.A, sotto v.B, dentro il fusto): massa, baricentro e inerzia
+// dal volume vero, punti di contatto sugli spigoli. Coordinate del corpo: il mondo com'era al momento del distacco
+// (x, y in su, z), cioè (x, z, -y) del fusto. Il cuneo resterebbe seduto sul taglio in piano: lo butta fuori chi taglia
+// con un colpo di barra (~0,8 m/s, stima).
+export function wedgeBody(v, prof, r, rho) {
+  const n = 44, h = 2.1 * r / n, hz = (P, x, y) => (P[3] - P[0] * x - P[1] * y) / P[2], S = [];
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const x = -1.05 * r + (i + 0.5) * h, y = -1.05 * r + (j + 0.5) * h, z0 = hz(v.A, x, y), z1 = hz(v.B, x, y);
+    if (z1 <= z0) continue;
+    let t = Math.atan2(y, x);
+    if (t < 0) t += 2 * Math.PI;
+    if (Math.hypot(x, y) > prof(t, (z0 + z1) / 2)) continue;
+    for (let k = 0; k < 4; k++) S.push([x, z0 + (z1 - z0) * (k + 0.5) / 4, -y, h * h * (z1 - z0) / 4]);
+  }
+  let V = 0; const c = [0, 0, 0];
+  for (const p of S) { V += p[3]; for (let k = 0; k < 3; k++) c[k] += p[k] * p[3]; }
+  for (let k = 0; k < 3; k++) c[k] /= V;
+  let xx = 0, yy = 0, zz = 0, xy = 0, xz = 0, yz = 0;
+  for (const p of S) { const a = p[0] - c[0], b = p[1] - c[1], d = p[2] - c[2], w = p[3]; xx += a * a * w; yy += b * b * w; zz += d * d * w; xy += a * b * w; xz += a * d * w; yz += b * d * w; }
+  const b = Object.create(Body.prototype), I = [yy + zz, -xy, -xz, -xy, xx + zz, -yz, -xz, -yz, xx + yy].map((q) => q * rho), size = Math.cbrt(V);
+  const pts = [], half = Math.acos(Math.max(-1, Math.min(1, v.t0 / r))), t0 = Math.atan2(v.d[1], v.d[0]);
+  for (let i = 0; i <= 12; i++) for (const [P, s] of [[v.A, 1], [v.B, -1]]) {
+    const th = t0 - half + 2 * half * i / 12, t = (th % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+    let R0 = r, z = 0;
+    for (let q = 0; q < 2; q++) { z = hz(P, R0 * Math.cos(th), R0 * Math.sin(th)); R0 = prof(t, z); }
+    pts.push({ p: [R0 * Math.cos(th) - c[0], z + s * 0.004 - c[1], -R0 * Math.sin(th) - c[2]], key: 'w' + pts.length });
+  }
+  Object.assign(b, { m: rho * V, z0: -size / 2, z1: size / 2, I, Ii: inv3(I), c, R: size / 2, L: size, crr: 0.2, sink: 0, x: c.slice(), v: [0.8 * v.d[0], 0.25, -0.8 * v.d[1]], w: [0, 0, 0], q: [0, 0, 0, 1], pts, rest: 0, asleep: false, impact: 0 });
+  // si gira un po' cadendo in avanti
+  const k = 1.5; b.w = [-k * v.d[1], 0, -k * v.d[0]];
+  return b;
 }

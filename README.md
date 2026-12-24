@@ -5,7 +5,7 @@ Simulatore in tempo reale del taglio di tronchi con una motosega Stihl 044, in t
 - **Joystick sinistro:** muove la motosega in ogni direzione e dà gas finché lo tieni.
 - **Joystick destro:** inclina la punta.
 - **Pad sotto l'immagine:** muove la visuale.
-- **Pianta in piedi:** ALTEZZA sceglie l'altezza del taglio, LATO il lato del fusto da cui si taglia (solo con la barra fuori dal legno). Per ora il fusto si taglia ma la pianta non cade: la caduta sulla cerniera è la tappa 3.
+- **Pianta in piedi:** ALTEZZA sceglie la quota del fondo della tacca, LATO il lato del fusto, INCLINA il piano della barra (da -60° a +60°). Taglio in piano più taglio inclinato: quando si incontrano il cuneo della tacca si stacca e cade. Poi, dal lato opposto, il taglio di abbattimento fino alla cerniera. Taglio auto fa tutta la sequenza. La caduta della pianta è la tappa 3.
 - **Tasto con il telefono in alto:** vibrazione e giroscopio. Tenendo il telefono dritto e inclinandolo in avanti o indietro si abbassa o si alza la punta.
 
 La vibrazione e il giroscopio funzionano solo aprendo la pagina da sola, per esempio da GitHub Pages. Dentro un riquadro di un altro sito, come la pagina di Claude, il browser li blocca. Safari su iPhone non ha la vibrazione.

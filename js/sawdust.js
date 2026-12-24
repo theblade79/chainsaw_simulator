@@ -9,13 +9,15 @@
 // trucioli che urtano il corpo della motosega rimbalzano e scivolano via (non vengono fermati e buttati in basso);
 // la polvere più fine fa una nuvola chiara a cono lungo il getto. Poi si posano sul tronco o a terra.
 // Resa: in volo ogni truciolo si disegna come lo registra una videocamera, cioè una scia lunga quanto lo spostamento
-// durante l'otturatore (1/120 s), con la copertura distribuita sulla scia.
+// durante l'otturatore (1/700 s), con la copertura distribuita sulla scia.
 // I trucioli veri sono 100-200 mila al secondo: ne disegno un campione e attorno a ogni truciolo disegnato un velo con
 // la copertura vera di quelli che rappresenta (vedi Sawdust); il loro volume va nel mucchio.
 import * as THREE from 'three';
 import { GRAV } from './physics.js';
 
-const SHUTTER = 1 / 120;
+// otturatore di un telefono alla luce del giorno: nel video dell'abbattimento le scaglie si vedono quasi ferme, come
+// trattini lunghi due o tre volte il truciolo
+const SHUTTER = 1 / 700;
 // segatura fresca sciolta: occupa circa 2,7 volte il volume del legno (massa volumica apparente ~300 kg/m³ contro
 // ~800 kg/m³ del legno fresco); angolo di riposo del mucchio ~40° (valori tipici per segatura)
 const LOOSE = 2.7, REPOSE = Math.tan(40 * Math.PI / 180);
@@ -290,7 +292,7 @@ export class Sawdust {
     this.defl = new Uint8Array(N);
     this.dust = new Uint8Array(N);
     this.n = 0;
-    this.pend = 0;
+    this.pend = [0, 0];
     // scaglie posate (in cima al mucchio e sul tronco): le ultime arrivate, ognuna nella sua posizione
     // ricciolo: tre quarti di un cilindro aperto; scala x = raggio, y = larghezza, z = raggio
     const curl = new THREE.CylinderGeometry(1, 1, 1, 9, 1, true, 0, Math.PI * 1.5).rotateZ(Math.PI / 2).translate(0, 1, 0);
@@ -309,7 +311,7 @@ export class Sawdust {
     // frazione di trucioli di corteccia (area della corteccia sulla sezione) e loro colore
     this.barkFrac = 0.1;
     this.barkCol = new THREE.Color(0.13, 0.085, 0.055);
-    this.carry = 0;
+    this.carry = [0, 0];
     this.carryDust = 0;
     // volume di legno tagliato per ogni sbuffo di polvere disegnato
     this.dustVol = mobile ? 2.5e-7 : 1.25e-7;
@@ -323,12 +325,12 @@ export class Sawdust {
   get airborne() { return this.n; }
   reset(tint) {
     this.n = 0;
-    this.pend = 0;
+    this.pend = [0, 0];
     this.air.geometry.instanceCount = this.veil.geometry.instanceCount = 0;
     this.rest.count = 0;
     this.restData.length = 0;
     this.restCursor = 0;
-    this.carry = 0;
+    this.carry = [0, 0];
     this.pile.reset();
     if (tint) {
       // colore della segatura: quello della segatura d'abete della foto, corretto per la specie (rel)
@@ -393,22 +395,31 @@ export class Sawdust {
   // metà solco (un dente taglia metà della larghezza). Con trucioli sottili (spinta leggera) più polvere fine.
   emit(vol, d0, rho, exit, dir, speed, side, dt) {
     if (vol <= 0) return;
-    const dm = Math.min(0.65, Math.max(0.05, d0)), th = dm / 1e3, lMean = (2 + 12 * dm) / 1e3;
+    // d0 è l'avanzamento medio per dente (0,03-0,05 mm a pieni giri), ma i denti non mordono tutti uguale: la catena
+    // saltella, un dente prende una scaglia spessa e i successivi strisciano e fanno trucioli sottili. Nel video
+    // dell'abbattimento ("Plunge Cut Trigger") si vedono tutti e due: un getto bianco e fitto e, dentro, scaglie di
+    // diversi millimetri che volano fino a chi taglia. Un quarto del volume in scaglie da ~0,16 mm, il resto sottile (stime)
+    this.part(0, vol * 0.75, Math.max(0.05, d0), rho, exit, dir, speed, side, dt);
+    this.part(1, vol * 0.25, Math.max(0.16, d0), rho, exit, dir, speed, side, dt);
+    this.fine(vol, d0, rho, exit, dir, speed, side);
+  }
+  part(kd, vol, dv, rho, exit, dir, speed, side, dt) {
+    const dm = Math.min(0.65, dv), th = dm / 1e3, lMean = (2 + 12 * dm) / 1e3;
     // volume medio di un truciolo per spessore unitario con le distribuzioni qui sotto
     const meanLW = lMean * 1.04 * Math.min(lMean, 4e-3) * 0.72;
     // quanti disegnarne: al massimo rate al secondo, e meno quando lo spazio per i trucioli in volo si riempie (in modo
     // da riempire il posto libero in non meno di 0,3 s), così il campione si dirada con continuità invece di
     // interrompersi; ogni disegnato rappresenta allora più trucioli veri
     const nReal = vol / (meanLW * th), free = Math.max(0, this.maxAir - this.n - 200);
-    const nRate = Math.min(nReal, this.rate * dt, free * dt / 0.3);
-    this.carry += nRate;
-    const n = Math.floor(this.carry);
-    this.carry -= n;
+    const nRate = Math.min(nReal, 0.5 * this.rate * dt, 0.5 * free * dt / 0.3);
+    this.carry[kd] += nRate;
+    const n = Math.floor(this.carry[kd]);
+    this.carry[kd] -= n;
     // quelli che non trovano posto passano ai prossimi disegnati un po' alla volta: la quantità vera non si perde
-    if (n <= 0) { this.pend += nReal; }
+    if (n <= 0) { this.pend[kd] += nReal; }
     else {
-      const take = Math.min(this.pend, nReal), weight = (nReal + take) / n, qd = dt / Math.max(1, nRate);
-      this.pend -= take;
+      const take = Math.min(this.pend[kd], nReal), weight = (nReal + take) / n, qd = dt / Math.max(1, nRate);
+      this.pend[kd] -= take;
       const v = this.v, nrm = this.nrm.crossVectors(side, dir).normalize();
       for (let i = 0; i < n; i++) {
         const len = lMean * (0.45 + 1.1 * rand() ** 1.3), wid = Math.min(len, 4e-3) * (0.45 + 0.55 * rand());
@@ -424,19 +435,21 @@ export class Sawdust {
           len, wid, th * (0.8 + 0.4 * rand()), rho, weight, false, rand() < this.barkFrac, qd)) this.pre[this.n - 1] = -rand() * Math.min(dt, 0.1);
       }
     }
+  }
+  fine(vol, d0, rho, exit, dir, speed, side) {
     // polvere fine (sotto 0,125 mm): poca massa (~1,5%) ma moltissima superficie, quindi si vede come una nuvola chiara.
     // Parte col getto (20-45% della velocità della catena, a cono di ~±30°), l'aria la ferma in un metro o due, poi
     // resta sospesa qualche secondo e scende piano. Ogni sbuffo disegnato ne rappresenta molta; di più con trucioli
     // sottili (spinta leggera)
-    this.carryDust += vol / this.dustVol * (dm < 0.2 ? 1.6 : 1);
+    this.carryDust += vol / this.dustVol * (d0 < 0.2 ? 1.6 : 1);
     const nd = Math.min(12, Math.floor(this.carryDust));
     this.carryDust -= nd;
     // particelle fini ~1,5% del volume, raggio medio ~25 µm: sezione d'ombra = volume · 3 / (4 r)
     const Ad = 0.015 * this.dustVol * 3 / (4 * 25e-6);
     // se la catena corre verso il corpo (taglio col tratto di sotto) la polvere esce col getto dall'apertura del carter
     // (pianta in piedi: la posa della motosega è nel sistema del tronco, il getto nel mondo; (x, y, z) -> (x, z, -y))
-    const Sp = this.pose, ca = Sp ? Math.cos(Sp.a) : 1, sa = Sp ? Math.sin(Sp.a) : 0, vt = this.vert;
-    const toBody = Sp && (vt ? dir.x * -ca + dir.z * sa : dir.x * -ca + dir.y * -sa) > 0.7;
+    const Sp = this.pose, ca = Sp ? Math.cos(Sp.a) : 1, sa = Sp ? Math.sin(Sp.a) : 0, vt = this.vert, T = this.T;
+    const toBody = Sp && (vt ? -ca * (T[0] * dir.x + T[1] * dir.y + T[2] * dir.z) - sa * (T[3] * dir.x + T[4] * dir.y + T[5] * dir.z) : dir.x * -ca + dir.y * -sa) > 0.7;
     const v = this.v, nrm = this.nrm.crossVectors(side, dir).normalize();
     for (let i = 0; i < nd; i++) {
       const g2 = (rand() + rand() - 1) * 0.55, sz = 0.02 + 0.025 * rand(), sz2 = 0.02 + 0.025 * rand();
@@ -444,7 +457,7 @@ export class Sawdust {
         const fi = (12 + 30 * rand()) * Math.PI / 180, psi = ((rand() + rand() - 1) * 30 + 8) * Math.PI / 180, sp = speed * (0.2 + 0.25 * rand());
         const vx = -sp * Math.cos(fi) * Math.cos(psi), vy = -sp * Math.sin(fi);
         const lx = Sp.x - 0.1 * ca + 0.024 * sa, ly = Sp.y - 0.1 * sa - 0.024 * ca, lz = Sp.z + 0.03, wx = vx * ca - vy * sa, wy = vx * sa + vy * ca, wz = sp * Math.cos(fi) * Math.sin(psi);
-        if (vt) this.add(lx, lz, -ly, wx, wz, -wy, sz, sz2, 1e-4, rho, Ad * (0.6 + 0.8 * rand()), true);
+        if (vt) this.add(T[0] * lx + T[3] * ly + T[6] * lz, T[1] * lx + T[4] * ly + T[7] * lz + this.T0, T[2] * lx + T[5] * ly + T[8] * lz, T[0] * wx + T[3] * wy + T[6] * wz, T[1] * wx + T[4] * wy + T[7] * wz, T[2] * wx + T[5] * wy + T[8] * wz, sz, sz2, 1e-4, rho, Ad * (0.6 + 0.8 * rand()), true);
         else this.add(lx, ly, lz, wx, wy, wz, sz, sz2, 1e-4, rho, Ad * (0.6 + 0.8 * rand()), true);
       } else {
         v.copy(dir).addScaledVector(nrm, g2).addScaledVector(side, (rand() - 0.5) * 0.5).normalize().multiplyScalar(speed * (0.2 + 0.25 * rand()));
@@ -459,6 +472,9 @@ export class Sawdust {
     this.pose = saw;
     this.vert = !!env.vertical;
     const vt = this.vert, trunk = env.trunk;
+    // pianta: righe = assi del piano della barra (ex, ey, normale) nel mondo; origine sull'asse del fusto a quota T0
+    if (vt) { const E = env.E; this.T = [E[0], E[2], -E[1], E[3], E[5], -E[4], E[6], E[8], -E[7]]; this.T0 = env.z; }
+    const T = this.T, T0 = this.T0;
     this.restBudget = Math.min(this.restBudget + this.restRate * dt, this.restRate * 0.05);
     const P = this.aPos.array, V = this.aVel.array, S = this.aSize.array, H = this.aH.array, W = this.aW.array, VW = this.aVW.array, K = this.K;
     const G = GRAV, edt = Math.exp(-dt * 6);
@@ -499,7 +515,14 @@ export class Sawdust {
       // della velocità e si sparpaglia un po': il getto si apre attorno al corpo e continua
       // pianta in piedi: il controllo del corpo della motosega si fa nel sistema del tronco, poi si torna al mondo
       const loc = vt && this.defl[i] < 2;
-      if (loc) { let t = oy; oy = -oz; oz = t; t = y; y = -z; z = t; t = vy; vy = -vz; vz = t; }
+      if (loc) {
+        let a = ox, b = oy - T0, c = oz;
+        ox = T[0] * a + T[1] * b + T[2] * c; oy = T[3] * a + T[4] * b + T[5] * c; oz = T[6] * a + T[7] * b + T[8] * c;
+        a = x; b = y - T0; c = z;
+        x = T[0] * a + T[1] * b + T[2] * c; y = T[3] * a + T[4] * b + T[5] * c; z = T[6] * a + T[7] * b + T[8] * c;
+        a = vx; b = vy; c = vz;
+        vx = T[0] * a + T[1] * b + T[2] * c; vy = T[3] * a + T[4] * b + T[5] * c; vz = T[6] * a + T[7] * b + T[8] * c;
+      }
       if (this.defl[i] < 2) {
         const ax = ox - saw.x, ay = oy - saw.y, bx2 = x - saw.x, by2 = y - saw.y;
         const Ax = ax * ca + ay * sa, Ay = -ax * sa + ay * ca, Az = oz - saw.z;
@@ -545,7 +568,12 @@ export class Sawdust {
           }
         }
       }
-      if (loc) { let t = y; y = z; z = -t; t = vy; vy = vz; vz = -t; }
+      if (loc) {
+        let a = x, b = y, c = z;
+        x = T[0] * a + T[3] * b + T[6] * c; y = T[1] * a + T[4] * b + T[7] * c + T0; z = T[2] * a + T[5] * b + T[8] * c;
+        a = vx; b = vy; c = vz;
+        vx = T[0] * a + T[3] * b + T[6] * c; vy = T[1] * a + T[4] * b + T[7] * c; vz = T[2] * a + T[5] * b + T[8] * c;
+      }
       // fusto della pianta in piedi (cilindro verticale attorno all'asse del mondo): rimbalzo smorzato
       if (trunk && this.age[i] > 0.04 && y > 0 && y < trunk.h) {
         const d = Math.hypot(x, z), rr = trunk.r * Math.max(0.1, 1 - y / trunk.h * 0.9);
