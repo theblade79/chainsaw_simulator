@@ -232,7 +232,7 @@ export function wedgeBody(v, prof, r, rho) {
   const n = 44, h = 2.1 * r / n, hz = (P, x, y) => (P[3] - P[0] * x - P[1] * y) / P[2], S = [];
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
     const x = -1.05 * r + (i + 0.5) * h, y = -1.05 * r + (j + 0.5) * h, z0 = hz(v.A, x, y), z1 = hz(v.B, x, y);
-    if (z1 <= z0) continue;
+    if (z1 <= z0 || x * v.d[0] + y * v.d[1] < v.t0) continue;
     let t = Math.atan2(y, x);
     if (t < 0) t += 2 * Math.PI;
     if (Math.hypot(x, y) > prof(t, (z0 + z1) / 2)) continue;

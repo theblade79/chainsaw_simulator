@@ -563,7 +563,9 @@ export class Saw {
       const a = C[i], b = C[j];
       if (i === j || a.sep || b.sep || !(a.tilted || b.tilted)) continue;
       const v = { A: a.plane, B: b.plane };
-      if (this.voids.some((w) => w.a === a || w.b === b || w.a === b || w.b === a)) continue;
+      // la stessa coppia ha già dato il suo cuneo; un taglio già usato può invece staccare un'altra fetta con uno nuovo
+      // (tacca allargata o approfondita). Al massimo 4 vuoti diversi: di più il disegno non ne tiene
+      if (this.voids.some((w) => (w.a === a && w.b === b) || (w.a === b && w.b === a))) continue;
       // direzione orizzontale in cui il cuneo si apre: dove il piano di sopra si alza rispetto a quello di sotto
       const sx = -v.B[0] / v.B[2] + v.A[0] / v.A[2], sy = -v.B[1] / v.B[2] + v.A[1] / v.A[2], sl = Math.hypot(sx, sy);
       if (sl < 0.05) continue;
@@ -587,12 +589,41 @@ export class Saw {
       if (!open) continue;
       if (left > 1.5e-4) { const g = reach - t0; if (this.gap == null || g < this.gap) this.gap = g; continue; }
       Object.assign(v, { a, b, d, t0, h: (v.A[3] - v.A[0] * d[0] * t0 - v.A[1] * d[1] * t0) / v.A[2] });
+      // vuoti più piccoli finiti dentro quello nuovo: si staccano solo le fette in più, sopra e sotto
+      const old = this.voids.filter((w) => this.within(w, v));
+      if (this.voids.length - old.length >= 4) continue;
+      v.pieces = old.length ? [] : [v];
+      for (const w of old) {
+        const rim = (P, Q) => { const x = d[0] * this.r, y = d[1] * this.r; return (Q[3] - Q[0] * x - Q[1] * y) / Q[2] - (P[3] - P[0] * x - P[1] * y) / P[2]; };
+        for (const s of [{ A: v.A, B: w.A, a, b: w.a }, { A: w.B, B: v.B, a: w.b, b }]) if (rim(s.A, s.B) > 2 * KH + 0.002) v.pieces.push({ ...s, d, t0: w.t0 });
+      }
+      // se gran parte del cuneo era già aria (tacche che si incrociano) quello che resta è un pezzetto: non si disegna
+      if (!old.length && this.voids.length) {
+        let all = 0, neu = 0; const n = 30, z = (P, x, y) => (P[3] - P[0] * x - P[1] * y) / P[2];
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+          const x = this.r * (2 * (i + 0.5) / n - 1), y = this.r * (2 * (j + 0.5) / n - 1), lo = z(v.A, x, y), hi = z(v.B, x, y);
+          if (x * x + y * y > this.r * this.r || hi <= lo) continue;
+          for (let k = 0; k < 6; k++) { all += hi - lo; if (!this.voids.some((w) => inVoid(w, x, y, lo + (hi - lo) * (k + 0.5) / 6))) neu += hi - lo; }
+        }
+        if (neu < 0.7 * all) v.pieces = [];
+      }
+      this.voids = this.voids.filter((w) => !old.includes(w));
       this.voids.push(v);
       for (const s of C) if (s !== a && s !== b) s.carve(v);
       this.gap = null;
       return v;
     }
     return null;
+  }
+  // il vuoto w sta tutto dentro v (a meno dello spessore di un solco)?
+  within(w, v) {
+    const n = 14, r = this.r, z = (P, x, y) => (P[3] - P[0] * x - P[1] * y) / P[2];
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) {
+      const x = r * (2 * i / n - 1), y = r * (2 * j / n - 1), lo = z(w.A, x, y), hi = z(w.B, x, y);
+      if (x * x + y * y > r * r || hi - lo < 2 * KH) continue;
+      if (z(v.A, x, y) > lo + 2 * KH || z(v.B, x, y) < hi - 2 * KH) return false;
+    }
+    return true;
   }
   // c'è legno intero in (x, y) nel piano di taglio corrente?
   wood(x, y) {

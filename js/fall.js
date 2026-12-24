@@ -46,7 +46,12 @@ export function section(slot, d, t0) {
   let A = 0, S2 = 0, S3 = 0, w = 0, Sy = 0, Syy = 0, Sty = 0, sA = 0, sQ = 0, open = 0;
   for (let i = 0; i < 2 * n; i++) {
     let t = 0, j = 0; const y = (i - n + 0.5) * by;
-    for (; j < m; j++) { const a = ins[i * m + j], f = a > 0 ? unc[i * m + j] / a : 0; if (a > 0 && f < 0.35 || !a && j > 1) break; t += f * bq; }
+    // taglio della tacca andato un po' oltre il punto d'incontro (al massimo un quarto del diametro): la cerniera
+    // comincia da dove c'è ancora legno
+    const lim = slot.G * 0.25 / bq;
+    while (j < lim && ins[i * m + j] > 0 && unc[i * m + j] < 0.35 * ins[i * m + j]) j++;
+    if (j >= lim || !(ins[i * m + j] > 0)) j = 0;
+    for (; j < m; j++) { const a = ins[i * m + j], f = a > 0 ? unc[i * m + j] / a : 0; if (a > 0 && f < 0.35 || !a && j > 1 && t > 0) break; t += f * bq; }
     // il lembo comincia solo dopo un tratto tagliato del tutto (il fronte del taglio può essere un po' obliquo)
     let clear = false;
     for (; j < m; j++) { if (ins[i * m + j] > 0 && unc[i * m + j] < 0.02 * ins[i * m + j]) clear = true; const a = clear ? unc[i * m + j] * hc * hc : 0; if (ins[i * m + j] > unc[i * m + j]) open += (ins[i * m + j] - unc[i * m + j]) * hc * hc; sA += a; sQ += a * (t0 - (j + 0.5) * bq); }
@@ -54,7 +59,7 @@ export function section(slot, d, t0) {
     w += by; A += t * by; S2 += t * t * by; S3 += t ** 3 * by; Sy += y * by; Syy += y * y * by; Sty += t * y * by;
   }
   const yc = w ? Sy / w : 0, den = Syy - w * yc * yc;
-  return { t: w ? A / w : 0, w, S2, S3, yc, slope: den > 1e-9 ? (Sty - A * yc) / den : 0, strapA: sA < 2e-4 ? 0 : sA, strapQ: sA ? sQ / sA : 0 };
+  return { t: w ? A / w : 0, w, S2, S3, yc, slope: den > 1e-9 ? (Sty - A * yc) / den : 0, strapA: sA < 2e-4 ? 0 : sA, strapQ: sA ? sQ / sA : 0, open };
 }
 export class TreeFall {
   // o: r raggio, H altezza, hb quota del taglio di abbattimento, sp specie (rho, mor, E), rAt(z) raggio del fusto,
@@ -104,7 +109,7 @@ export class TreeFall {
   // sottile da non spaccarsi riesce a frenare)
   get risky() {
     const t = 2 * GP[this.kind] * this.sp.E / (0.375 * SC[this.kind] ** 2);
-    return this.m * G * (this.qc - this.t0 + t / 2) > SC[this.kind] * 1.7 * this.r * t * t / 4;
+    return this.m * G * (this.qc - this.t0 + t / 2) > SC[this.kind] * 1.9 * this.r * t * t / 4;
   }
   // energia liberata per m² di fessura lungo le fibre (J/m²) col momento M
   split(M) { return 6 * M * M / (this.sp.E * Math.max(this.w * this.S3, 1e-9)); }

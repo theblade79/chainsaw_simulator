@@ -721,12 +721,15 @@ function capGeometry(kind, r, z, dir, zOff = 0, log = true) {
 // parete di un taglio inclinato, nelle coordinate del suo piano (z = distanza dal piano): ellisse con il profilo vero;
 // gli anelli della foto sono proiettati lungo l'asse del fusto, quindi si allungano nel verso della pendenza
 function tiltedCap(kind, r, slot, off, dir) {
-  const N = mobile ? 160 : 240, pos = [0, 0, off], uv = [0.5, 0.5], idx = [], E = slot.E, cf = E[8];
+  const N = mobile ? 160 : 240, pos = [0, 0, off], uv = [0.5, 0.5], idx = [], E = slot.E;
   for (let i = 0; i <= N; i++) {
     const th = Math.PI * 2 * i / N, c = Math.cos(th), sn = Math.sin(th), hx = E[0] * c + E[3] * sn, hy = E[1] * c + E[4] * sn, k = Math.hypot(hx, hy), t = Math.atan2(hy, hx);
     let R0 = r;
     for (let q = 0; q < 2; q++) R0 = r * radiusAt((t + 2 * Math.PI) % (2 * Math.PI), slot.z + (E[2] * c + E[5] * sn) * R0 / k) + BARK[kind].relief * 0.1;
-    pos.push(c * R0 / k, sn * R0 / k, off);
+    // la parete sta a mezzo solco dal piano: su un piano inclinato si sposta anche di lato, e deve arrivare alla corteccia
+    let s = R0 / k;
+    for (let q = 0; q < 3; q++) s += (R0 - Math.hypot(s * hx + off * E[6], s * hy + off * E[7])) / k;
+    pos.push(c * s, sn * s, off);
     uv.push(0.5 + 0.5 * hx / k, 0.5 + 0.5 * hy / k);
   }
   for (let i = 1; i <= N; i++) dir > 0 ? idx.push(0, i, i + 1) : idx.push(0, i + 1, i);
@@ -783,6 +786,13 @@ function wedgeMesh(v) {
     f.setIndex(fi);
     f.computeVertexNormals();
     g.add(onPlane(new THREE.Mesh(f, freshMaterial(kind, rad, slot, false, true)), slot));
+  }
+  // una fetta (non un cuneo intero) ha anche un bordo interno, dove finiva la tacca di prima
+  if (rb[0][2] - ra[0][2] > 0.002) {
+    const f = new THREE.BufferGeometry(), w = woodColor(kind);
+    f.setAttribute('position', new THREE.Float32BufferAttribute([ra[0], ra[N], rb[N], ra[0], rb[N], rb[0]].flat(), 3));
+    f.computeVertexNormals();
+    g.add(new THREE.Mesh(f, new THREE.MeshStandardMaterial({ color: new THREE.Color(w.r * FRESH_CAL.r, w.g * FRESH_CAL.g, w.b * FRESH_CAL.b), roughness: 0.95, side: THREE.DoubleSide })));
   }
   return g;
 }
@@ -1154,6 +1164,8 @@ function settleSegments() {
   return fell;
 }
 // mesh di un tratto di tronco: corteccia, facce (vecchie alle estremità, fresche ai tagli) e solchi aperti
+// parete di un taglio dalla parte del cuneo caduto: lì non c'è più legno
+const facesAir = (slot, dir) => rig.voids.some((v) => (v.a === slot && dir < 0) || (v.b === slot && dir > 0));
 function buildSegment(s, parent, oy, oz, moving = false) {
   const k = kind, r = rad, mat = barkMat[k];
   const side = new THREE.Mesh(sideGeometry(k, r, s.z0 + oz, s.z1 + oz, oz), mat);
@@ -1173,7 +1185,7 @@ function buildSegment(s, parent, oy, oz, moving = false) {
       // i tagli inclinati si disegnano una volta sola, col tratto in cima
       if (s.z1 < LOG.end - 1e-6) continue;
       const holder = onPlane(new THREE.Group(), slot);
-      for (const dir of [-1, 1]) holder.add(new THREE.Mesh(tiltedCap(k, r, slot, -dir * KH, dir), freshMaterial(k, r, slot, true)));
+      for (const dir of [-1, 1]) { const c = new THREE.Mesh(tiltedCap(k, r, slot, -dir * KH, dir), freshMaterial(k, r, slot, true)); c.userData.air = facesAir(slot, dir); holder.add(c); }
       const fl = slot.floor = new THREE.Mesh(new THREE.BufferGeometry(), kerfFloorMat);
       fl.frustumCulled = false;
       holder.add(fl);
@@ -1185,6 +1197,7 @@ function buildSegment(s, parent, oy, oz, moving = false) {
     for (const dir of [-1, 1]) {
       const w = new THREE.Mesh(capGeometry(k, r, slot.z + oz - dir * KH, dir, oz), freshMaterial(k, r, slot, true));
       w.position.y = oy;
+      w.userData.air = facesAir(slot, dir);
       parent.add(w);
     }
     const g = new THREE.BufferGeometry();
@@ -1325,6 +1338,7 @@ function buildTree() {
   const rAt = trunkR;
   const trunk = new THREE.Mesh(sideGeometry(kind, r0, z0, H, 0, false, (z) => rAt(z) / r0), barkMat[kind]);
   trunk.castShadow = trunk.receiveShadow = true;
+  trunk.renderOrder = 3;
   treeG.add(trunk);
   let seed = 11 + kind;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -1452,6 +1466,29 @@ function stepSlide(dt) {
   logs.position.z = off;
   if (x >= 1) { logs.position.z = 0; slide = null; showDepth(); }
 }
+// Su alcune schede grafiche dei telefoni i triangoli scartati del tutto dallo shader coprono lo stesso quello che c'è
+// dietro (dove manca la corteccia si vedrebbe lo sfondo al posto del legno). Quindi: la corteccia caduta coi cunei, o
+// andata con una parte del fusto spaccato, si toglie davvero dalla geometria; e il legno si disegna in ordine: prima le
+// facce che si vedono, poi quelle affacciate su un cuneo caduto, per ultima la corteccia
+function dropTriangles(m, gone) {
+  const g = m && m.geometry, lz = g && g.attributes.lz;
+  if (!lz || !g.index) return;
+  const p = g.attributes.position, src = g.index.array, out = [], n = lz.count, f = new Uint8Array(n);
+  let any = false;
+  for (let i = 0; i < n; i++) if (gone(p.getX(i), p.getY(i), lz.getX(i))) { f[i] = 1; any = true; }
+  if (!any) return;
+  for (let i = 0; i < src.length; i += 3) if (!(f[src[i]] && f[src[i + 1]] && f[src[i + 2]])) out.push(src[i], src[i + 1], src[i + 2]);
+  g.setIndex(out);
+}
+// un triangolo si toglie solo se i suoi vertici stanno tutti nello stesso cuneo
+const prune = (m) => { if (LOG.vertical) for (const v of rig.voids) dropTriangles(m, (x, y, z) => inVoid(v, x, y, z)); };
+function drawOrder(g) {
+  g.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.geometry.attributes.lz && !o.userData.split) { o.renderOrder = 3; prune(o); }
+    else o.renderOrder = o.userData.air ? 2 : 1;
+  });
+}
 function buildLog() {
   logs.traverse((o) => o.geometry && o.geometry !== splinterGeo && o.geometry !== toothGeo && o.geometry.dispose());
   logs.clear();
@@ -1474,6 +1511,7 @@ function buildLog() {
   }
   logs.traverse((o) => o.isMesh && (o.castShadow = o.receiveShadow = true));
   fallLog.traverse((o) => o.isMesh && (o.castShadow = o.receiveShadow = true));
+  drawOrder(logs); drawOrder(fallLog);
 }
 // fondi dei solchi aperti (al massimo 8 volte al secondo: la mappa cambia a ogni passaggio della catena)
 function updateKerfs(dt) {
@@ -1517,7 +1555,7 @@ function reset() {
   // chi taglia; 2 indietro; 3 di lato). leanV: pendenza della parte alta del fusto nello spazio del fusto
   {
     const a = rand() * 6.283, b = rand() * Math.PI / 180, D = Math.PI / 180, sd = rand() < 0.5 ? -1 : 1;
-    const m = [[0, 0], [0, 14], [0, -5], [12 * sd, 0]][leanSel];
+    const m = [[0, 0], [0, 17], [0, -5], [12 * sd, 0]][leanSel];
     setLean(m[0] * D + Math.cos(a) * b, m[1] * D + Math.sin(a) * b);
   }
   slabG.visible = false; maskU.splB.value.set(0, 0, 0, 0); maskU.spl.value.set(0, 0, 0, 0); rig.treeN = 0;
@@ -1860,7 +1898,8 @@ function notchTick(dt) {
   wedgeClock += dt;
   if (wedgeClock < 0.1) return;
   wedgeClock = 0;
-  const b = baseCut();
+  // fondo del taglio in piano da questo lato (anche con la tacca già fatta, per allargarla)
+  const b = rig.cuts.find((c) => !c.tilted && c.cutIn > 0 && Math.abs(c.z - zTarget) < 0.013);
   if (!rig.inLog()) {
     const f = b && b.front(sideDir());
     pivotT = f && f.t1 < rad * 0.95 ? f.t1 : rad * (1 - 2 * NOTCH);
@@ -1870,14 +1909,22 @@ function notchTick(dt) {
   pivotN = ver;
   const v = rig.wedge();
   if (!v) return;
-  const body = wedgeBody(v, profile(kind, rad), rad, species[kind].rho), group = new THREE.Group(), inner = wedgeMesh(v);
-  inner.rotation.x = -Math.PI / 2;
-  group.add(inner);
-  group.traverse((o) => o.isMesh && (o.castShadow = o.receiveShadow = true));
-  scene.add(group);
-  pieces.push({ body, group, zRef: 0 });
+  let kg = 0;
+  for (const p of v.pieces) {
+    const body = wedgeBody(p, profile(kind, rad), rad, species[kind].rho), group = new THREE.Group(), inner = wedgeMesh(p);
+    if (!(body.m > 0.02)) continue;
+    kg += body.m;
+    inner.rotation.x = -Math.PI / 2;
+    group.add(inner);
+    group.traverse((o) => o.isMesh && (o.castShadow = o.receiveShadow = true));
+    scene.add(group);
+    pieces.push({ body, group, zRef: 0 });
+  }
+  // tacca cambiata dopo aver cominciato il taglio di abbattimento: la cerniera si misura dal fondo nuovo
+  if (tree && tree.phase === 'su' && v.d[0] * tree.d0[0] + v.d[1] * tree.d0[1] > 0.95) Object.assign(tree, { t0: v.t0, h: v.h, close: closeOf(v) });
+  prune(treeG.children[0]);
   buildLog();
-  doneMsg = 'Il cuneo della tacca si \u00E8 staccato (' + decimal(body.m) + ' kg)';
+  doneMsg = v.pieces[0] === v ? 'Il cuneo della tacca si \u00E8 staccato (' + decimal(kg) + ' kg)' : 'Un\u2019altra fetta della tacca si \u00E8 staccata' + (kg ? ' (' + decimal(kg) + ' kg)' : '');
   status(doneMsg);
   hintHold = 3;
 }
@@ -1981,7 +2028,7 @@ function moveTree(dt) {
       status(doneMsg); hintHold = 3;
     }
     else if (e === 'fessura') { crack(0.9, 700 + 900 * rand()); }
-    else if (e === 'schianto') { crack(1.3, 500); crack(1.1, 1300); thud(1.5); haptics.aBody = 60; }
+    else if (e === 'schianto') { slabRows(); crack(1.3, 500); crack(1.1, 1300); thud(1.5); haptics.aBody = 60; }
     else if (e === 'lato') { crack(0.9, 1000); doneMsg = 'La cerniera non regge pi\u00F9 di traverso: la pianta scappa ' + sideName(k); status(doneMsg); hintHold = 3; }
     else if (e === 'fibre') crack(0.35 + 2 * k, 1400);
     else if (e === 'chiusa') crack(0.9, 700);
@@ -2021,6 +2068,7 @@ function moveTree(dt) {
   whoosh(om);
   updateShade();
   updateFibres(dt);
+  if (slabG.visible && T.phase === 'spacco') slabRows();
   if (slabG.visible) { maskU.spl.value.w = T.hb + T.c; maskU.splB.value.set(T.hb, T.pivot, T.ths, T.c); }
   // cunei di plastica (14 x 5 cm, alti 2,5 cm): entrano dal bordo dietro finché riempiono il solco più l'apertura
   wedgeG.visible = T.wedged && T.wedge > -0.004;
@@ -2077,7 +2125,7 @@ function makeSlab() {
     m.onBeforeCompile = (sh) => { src.onBeforeCompile(sh); Object.assign(sh.uniforms, { nVoid: { value: 0 } }); };
     m.customProgramCacheKey = () => 'lamina' + kind;
   }
-  const add = (g, m, parent) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.castShadow = o.receiveShadow = true; parent.add(o); return o; };
+  const add = (g, m, parent) => { const o = new THREE.Mesh(g, m); o.renderOrder = 1; o.frustumCulled = false; o.castShadow = o.receiveShadow = true; parent.add(o); return o; };
   add(sideGeometry(kind, rad, z0, Math.min(1.6, z1)), slabBark[kind], slabG);
   if (z1 > 1.6) add(sideGeometry(kind, rad, 1.598, z1, 0, false, (z) => trunkR(z) / rad), slabBark[kind], slabG);
   // faccia strappata: striscia alla distanza qs dall'asse, larga come la corda, un po' ondulata lungo le fibre
@@ -2106,7 +2154,30 @@ function makeSlab() {
   }
   // dischi interni del fusto (fine del tratto della fisica): dentro la fessura si vedrebbero
   fallLog.traverse((o) => { if (o.userData.top) o.visible = false; });
+  // corteccia della lamina: solo quella davanti alla fessura
+  for (const o of slabG.children) if (!o.userData.split) dropTriangles(o, (x, y) => x * d[0] + y * d[1] < qs);
   slabG.visible = true;
+  slabRows();
+}
+// la fessura sale: si disegna solo quanto serve (vedi dropTriangles)
+function slabRows() {
+  const T = tree, d = T.d, zt = T.hb + T.c;
+  slabG.traverse(cutRows); fallLog.traverse((o) => o.userData.split && cutRows(o));
+  function cutRows(o) {
+    if (!o.isMesh) return;
+    const lz = o.geometry.attributes.lz, ix = o.geometry.index;
+    // le righe sono in ordine di quota: si tengono i triangoli che cominciano sotto la cima della fessura
+    let a = 0, b = ix.count / 3;
+    while (a < b) { const m = (a + b) >> 1; if (Math.min(lz.getX(ix.getX(3 * m)), lz.getX(ix.getX(3 * m + 1)), lz.getX(ix.getX(3 * m + 2))) < zt) a = m + 1; else b = m; }
+    o.geometry.setDrawRange(0, 3 * a);
+  }
+  // corteccia rimasta sul ceppo: via dal fusto che se ne va (30 cm sotto la cima ci sono i denti dello strappo)
+  if (zt - 0.3 > (T.cutTo || 0) + 0.2 || T.phase !== 'spacco') {
+    T.cutTo = zt - 0.3;
+    const gone = (x, y, z) => x * d[0] + y * d[1] > T.qs && z > T.hb && z < T.cutTo;
+    dropTriangles(treeG.children[0], gone);
+    for (const o of fallLog.children) if (!o.userData.split) dropTriangles(o, gone);
+  }
 }
 const ONE = new THREE.Vector3(1, 1, 1);
 // ombra morbida della pianta che si avvicina al terreno (cielo coperto): larga e tenue da lontano, stretta e scura al
