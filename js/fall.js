@@ -15,20 +15,20 @@
 // 3) Libera: il piede scivola sul ceppo, il fusto tocca terra. I rami sotto si piegano come molle e oltre metà della loro
 //    lunghezza si spezzano; il terreno del bosco cede e smorza. L'aria frena la chioma (per l'abete pesa molto).
 const G = 9.81;
-const SC = [17e6, 25e6, 25e6];
 // Errori (tappa 4)
 // - Barra pizzicata: se la pianta pende indietro si siede sul taglio. La cerniera si piega di M/(k - W) e quando cede
 //   regge solo la barra (gioco: solco meno i 4,7 mm della barra) o il cuneo, che portano momento/braccio.
 // - Fusto che si spacca ("barber chair"): il momento M che piega il legno rimasto (spessore t, larghezza w) può aprire una
 //   fessura lungo le fibre. Energia liberata per m² di fessura: g = 6 M² / (E w² t³). La cerniera che si piega non passa
 //   mai più di Mp, quindi con t piccolo g resta bassa: si spacca solo se la pianta tira molto in avanti quando il legno
-//   rimasto è ancora spesso. Energia del legno verde lungo le fibre: pino 190-270, larice 360-430, frassino 410-640,
-//   quercia 490-1080 J/m² (Özden, Ennos, Cameron 2017); abete e faggio non misurati lì: stimati. Per innescare la
-//   fessura dal fondo piatto del solco serve di più che per farla correre: il doppio (stima).
+//   rimasto è ancora spesso. Energia del legno verde lungo le fibre (gp): vedi physics.js. Per innescare la fessura dal
+//   fondo piatto del solco e farla correre con le fibre che fanno da ponte serve più che nei provini piccoli, e di più
+//   nelle piante grosse: 3 volte per innescarla e 1,5 per farla correre, in proporzione al diametro (30 cm = 1). Stime
+//   tarate perché una cerniera di 1/10 del diametro su una pianta dritta non spacchi il fusto.
 // - Caduta di lato: seconda rotazione sg, di traverso. La cerniera la impedisce finché regge sc·t·w²/4 per la parte di
 //   fibre ancora intere; una cerniera più spessa da un lato gira l'asse di piega verso quel lato.
 const cl = (x, a, b) => Math.max(a, Math.min(x, b));
-const GP = [350, 600, 780], BARTH = 0.0047;
+const BARTH = 0.0047;
 // Curva del fusto che pende: dritto fino a 1,6 m (dove si taglia), poi si inclina in 3 m e prosegue diritto. Spostamento
 // di lato alla quota h per una pendenza di 1 rad
 export const sweep = (h) => h < 1.6 ? 0 : h < 4.6 ? (h - 1.6) ** 2 / 6 : h - 3.1;
@@ -99,18 +99,20 @@ export class TreeFall {
   bend(l) { return this.lean * sweep(this.hb + l); }
   // perno: mezzeria della cerniera, alla quota del taglio di abbattimento
   get pivot() { return this.t0 - this.t / 2; }
-  get Mp() { return SC[this.kind] * this.S2 / 4; }
+  get Mp() { return this.sp.sc * this.S2 / 4; }
   get k() { return this.sp.E * this.S3 / 12 / (1.5 * this.t + 0.02); }
   // momento che la cerniera intera regge di traverso
-  get Ms() { return SC[this.kind] * this.t * this.w ** 2 / 4; }
+  get Ms() { return this.sp.sc * this.t * this.w ** 2 / 4; }
   // momento del peso attorno alla cerniera con l'inclinazione th (il baricentro parte dietro il perno)
   load(th) { return this.m * G * (this.Lc * Math.sin(th) + (this.qc - this.pivot) * Math.cos(th)); }
   // col taglio normale da dietro il fusto si spaccherebbe? (momento del peso oltre quello che una cerniera abbastanza
   // sottile da non spaccarsi riesce a frenare)
   get risky() {
-    const t = 2 * GP[this.kind] * this.sp.E / (0.375 * SC[this.kind] ** 2);
-    return this.m * G * (this.qc - this.t0 + t / 2) > SC[this.kind] * 1.9 * this.r * t * t / 4;
+    const t = this.Gi * this.sp.E / (0.375 * this.sp.sc ** 2);
+    return this.m * G * (this.qc - this.t0 + t / 2) > this.sp.sc * 1.9 * this.r * t * t / 4;
   }
+  // energia per innescare la fessura (J/m²); per farla correre basta la metà
+  get Gi() { return 3 * this.sp.gp * this.r / 0.15; }
   // energia liberata per m² di fessura lungo le fibre (J/m²) col momento M
   split(M) { return 6 * M * M / (this.sp.E * Math.max(this.w * this.S3, 1e-9)); }
   // Colpo di mazza sul cuneo: ~75 J, metà arriva al cuneo e l'attrito ne mangia il 60%: solleva di 16 J / carico, al
@@ -137,7 +139,7 @@ export class TreeFall {
     this.held = false;
     const tip = (L) => {
       if (L <= 0) return false;
-      if (this.split(Math.min(L, Mp)) > 2 * GP[this.kind]) { this.crackOpen(); return true; }
+      if (this.split(Math.min(L, Mp)) > this.Gi) { this.crackOpen(); return true; }
       return false;
     };
     if (tip(L0)) return;
@@ -218,7 +220,7 @@ export class TreeFall {
   arc(a) { const c = this.c; return Math.abs(a) < 1e-4 ? [c * a / 2, c] : [c * (1 - Math.cos(a)) / a, c * Math.sin(a) / a]; }
   // fessura che sale: la lamina davanti (spessore t) si piega ad arco. Momento costante, quello che fa correre la fessura
   onSplit(h) {
-    const E = this.sp.E, EI = E * this.S3 / 12, Mc = Math.sqrt(E * this.w * this.S3 * GP[this.kind] / 6);
+    const E = this.sp.E, EI = E * this.S3 / 12, Mc = Math.sqrt(E * this.w * this.S3 * this.Gi / 12);
     this.ths = Math.max(0, this.th - this.th0);
     const c = Math.min(this.stop, Math.max(this.c, EI * this.ths / Mc));
     if (c - (this.cs || 0) > 0.25) { this.cs = c; this.events.push(['fessura', c]); }
@@ -231,7 +233,9 @@ export class TreeFall {
   }
   // la pianta gira in cima alla lamina, il piede scatta indietro e in alto; la cima arriva a terra e resta appoggiata lì
   onChair(h) {
-    const f = this.fib = Math.exp(-(this.th - this.th1) / 0.25);
+    // se la lamina regge ancora la pianta quasi ferma, cede piano: è già piena di fessure
+    if (this.om < 0.05 && this.th < 0.8) this.tire = (this.tire || 0) + h;
+    const f = this.fib = Math.exp(-(this.th - this.th1) / 0.25 - (this.tire || 0) / 1.2);
     this.ths = this.a1 * f;
     const [xt, zt] = this.arc(this.ths), px = this.pivot + xt, pz = this.hb + zt, C = this.com();
     let T = this.m * G * (C[0] - px) - this.Mp * f * Math.sign(this.om || 1) - this.D * 0.5 * this.om * Math.abs(this.om);

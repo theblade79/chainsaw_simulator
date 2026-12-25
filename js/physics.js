@@ -78,10 +78,23 @@ export function torque(n) {
 //    abete rosso fresco ~800 kg/m³); E: modulo elastico del legno fresco (stime: abete 9,0 GPa, faggio 9,9 GPa,
 //    quercia 9,0 GPa); mor: resistenza a flessione del legno fresco (abete 43-59 MPa,
 //    faggio 62,9, quercia 61,6 MPa).
+//    Specie aggiunte: densità secca europea (TRADA 2015); densità fresca da misure per pino (Actapol 15/7: 800-860),
+//    frassino e platano (parenti americani: 850 e 1010), stimata per castagno e ciliegio dalla densità basica IPCC e da
+//    un'umidità del 100% e 80%. E, mor e sc del legno verde: valori della Wood Handbook per i parenti americani più
+//    vicini (pino rosso, castagno americano, frassino bianco, ciliegio nero, platano occidentale), riportati senza aver
+//    potuto riaprire la tabella. k: stimata fra i valori misurati di abete, faggio e quercia secondo la densità.
+// sc: resistenza a compressione del legno verde lungo le fibre (Pa); gp: energia per far correre una fessura lungo le
+//    fibre (J/m²) nel piano più debole (TL): pino 187, frassino 407, ciliegio 352, quercia 488 misurate sul legno verde
+//    (Özden, Ennos, Cameron 2017); abete, faggio, castagno e platano stimate
 export var species = [
-  { k: 19.9e6, rho12: 455, rho: 800, E: 9.0e9, mor: 51e6, bark: 16770758, core: 16774878 },
-  { k: 49.9e6, rho12: 715, rho: 945, E: 9.9e9, mor: 62.9e6, bark: 12766158, core: 16762797 },
-  { k: 39.9e6, rho12: 700, rho: 977, E: 9.0e9, mor: 61.6e6, bark: 10059893, core: 14331010 }
+  { name: 'abete', k: 19.9e6, rho12: 455, rho: 800, E: 9.0e9, mor: 51e6, sc: 17e6, gp: 230 },
+  { name: 'faggio', k: 49.9e6, rho12: 715, rho: 945, E: 9.9e9, mor: 62.9e6, sc: 25e6, gp: 400 },
+  { name: 'quercia', k: 39.9e6, rho12: 700, rho: 977, E: 9.0e9, mor: 61.6e6, sc: 25e6, gp: 488 },
+  { name: 'pino', k: 24e6, rho12: 510, rho: 830, E: 8.8e9, mor: 40e6, sc: 18.8e6, gp: 187 },
+  { name: 'castagno', k: 29e6, rho12: 560, rho: 960, E: 7.0e9, mor: 42e6, sc: 18e6, gp: 300 },
+  { name: 'frassino', k: 42e6, rho12: 710, rho: 850, E: 9.9e9, mor: 66e6, sc: 27.5e6, gp: 407 },
+  { name: 'ciliegio', k: 36e6, rho12: 630, rho: 880, E: 9.0e9, mor: 55e6, sc: 24.4e6, gp: 352 },
+  { name: 'platano', k: 40e6, rho12: 620, rho: 1000, E: 7.3e9, mor: 45e6, sc: 20.1e6, gp: 400 }
 ];
 // Forze di taglio e spinta in funzione dello spessore del truciolo d (Otto e Parmigiani, BioResources 2015):
 // entrambe crescono in proporzione a d, con pendenze che salgono con la densità; oltre d = 0,5 mm il limitatore
@@ -96,6 +109,7 @@ export var species = [
 // una forza di taglio di 140-160 N (spinta ~80-90 N nell'abete); perché lì si taglino ~78 cm²/s servono forze di
 // taglio 2,5 volte quelle di laboratorio: catena in uso, non appena affilata.
 SAW.wear = 2.5;
+SAW.kSlope = 0.9;
 for (const sp of species) {
   const dr = Math.min(695, Math.max(500, sp.rho12)) - 544.8;   // solo dentro l'intervallo misurato (500-695 kg/m³)
   const cC = 238.61 + 0.3 * dr, cF = 131.68 + 0.37 * dr;
@@ -103,6 +117,10 @@ for (const sp of species) {
   sp.a2 = (cF + 98.63) / cC;
   sp.r2 = (cC + 41.02) / cC;
   sp.c1 = sp.k * SAW.kerf / SAW.s / 1e3 * SAW.wear;
+  // quanto cresce la trazione sul puntale quando la barra scatta in su e il truciolo si ispessisce di colpo. L'usura del
+  // tagliente è soprattutto attrito dello spigolo: alza la forza di base, non la crescita. Taratura (non misura) sugli
+  // stessi casi tipici in tutti i legni: tuffo fatto bene senza contraccolpo, quarto superiore spinto a fondo sì
+  sp.slope = SAW.kSlope * Math.min(1, species[0].k / sp.k);
 }
 // spinta e forza di taglio per metro di contatto (N/m) per lo spessore di truciolo d (mm)
 export function cutLaw(sp, d) {
@@ -747,7 +765,8 @@ export class Saw {
         if (p.up && un > 0 && run) {
           const d = K * un;
           if (d > SAW.dNose) { if (d > hd) { hd = d; hook = w; } continue; }
-          const f = cutLaw(sp, d), fz = SAW.aNose * f.fc, fx = -fz * w.nx - f.fc * w.tx, fy = -fz * w.ny - f.fc * w.ty;
+          // spessore dovuto alla spinta delle mani, più quello aggiunto dalla rotazione (cresce meno: sp.slope)
+          const d0 = Math.max(0, d - K * Math.max(0, this.kw * lever)), f0 = cutLaw(sp, d0), f = { fc: f0.fc + (cutLaw(sp, d).fc - f0.fc) * sp.slope }, fz = SAW.aNose * f.fc, fx = -fz * w.nx - f.fc * w.tx, fy = -fz * w.ny - f.fc * w.ty;
           tq += (rx * fy - ry * fx) * p.w;
           hit = true;
         } else {

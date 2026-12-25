@@ -7,6 +7,8 @@ Simulatore in tempo reale del taglio di tronchi con una motosega Stihl 044, in t
 - **Con la pianta in piedi:** joystick sinistro su = avanti, giù = indietro, destra e sinistra = di lato come lo vedi (se giri la visuale i comandi la seguono); joystick destro orizzontale, gira la punta a destra e a sinistra.
 - **Pad sotto l'immagine:** muove la visuale.
 - **Pianta in piedi:** ALTEZZA sceglie la quota del fondo della tacca, LATO il lato del fusto, INCLINA il piano della barra (da -60° a +60°). Taglio in piano più taglio inclinato: quando si incontrano il cuneo della tacca si stacca e cade. Poi, dal lato opposto, il taglio di abbattimento fino alla cerniera. Con la cerniera giusta il tasto diventa Batti il cuneo: ogni colpo solleva la pianta finché parte. La cerniera si piega, le fibre si strappano quando la tacca si chiude e la pianta cade nella direzione della tacca. Taglio auto fa tutta la sequenza, cunei compresi.
+- **LEGNO:** abete, faggio, quercia, pino silvestre, castagno, frassino, ciliegio e platano, ognuno con peso, durezza al taglio, resistenza della cerniera, corteccia, legno e chioma suoi. Le cortecce nuove si scaricano solo quando si sceglie la specie.
+- **DIAMETRO:** 20, 30, 40 cm e, solo per la pianta in piedi, 50 cm: lì la barra (43 cm) non passa da parte a parte e Taglio auto taglia prima il lato lontano girato di 45°, oppure entra di punta dai due lati se la pianta pende forte in avanti. L'altezza della pianta cresce col diametro, da circa 15 a 27 m.
 - **PENDE (pianta in piedi):** dritta, avanti, indietro o di lato. Se pende indietro si siede sul taglio e pizzica la barra (si batte il cuneo mentre si taglia); se pende forte in avanti e si taglia da dietro il fusto si spacca in verticale («barber chair»): Taglio auto entra di punta e lascia un lembo dietro; se pende di lato e la cerniera è troppo sottile o tagliata, cade fuori direzione.
 - **Tasto con il telefono in alto:** vibrazione e giroscopio. Tenendo il telefono dritto e inclinandolo in avanti o indietro si abbassa o si alza la punta.
 
@@ -27,6 +29,9 @@ La vibrazione e il giroscopio funzionano solo aprendo la pagina da sola, per ese
 
 ## Fonti principali
 
-- Energia di frattura del legno verde lungo le fibre: Özden, Ennos, Cameron (Università di Hull), https://hull-repository.worktribe.com/OutputFile/440678. Abete e faggio non sono fra le specie misurate: valori stimati.
+- Energia di frattura del legno verde lungo le fibre: Özden, Ennos, Cameron (Università di Hull), https://hull-repository.worktribe.com/OutputFile/440678. Abete, faggio, castagno e platano: valori stimati. L'energia per innescare la fessura in una pianta intera è una taratura, non una misura.
+- Legno delle specie nuove: valori tipici e di specie americane parenti (Wood Handbook), citati a memoria e non ricontrollati sulla tabella; durezza al taglio stimata dalla densità.
+- Contraccolpo: quanto cresce la trazione sul puntale quando il truciolo si ispessisce è una taratura sui casi tipici, uguale per tutti i legni.
+- Cortecce delle specie nuove: Poly Haven (CC0): pine_bark, bark_brown_02 (per il castagno), tree_bark_03 (per il frassino), sakura_bark (ciliegio), japanese_sycamore (platano). Castagno e frassino sono cortecce somiglianti, non fotografate su quelle specie. Le teste dei tronchi sono foto di altri legni ricolorate.
 - Prova DLG 4612 (STIHL 044 C): curva di coppia, rumore e vibrazioni alle impugnature.
 - Registrazioni del motore: Freesound 345992 e 345995 (ivolipa, CC0) e 431741 (Stefan021, CC0).
