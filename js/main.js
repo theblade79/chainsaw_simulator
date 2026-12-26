@@ -8,6 +8,8 @@ import { wedgeBody, Body } from './body.js';
 import { Sawdust } from './sawdust.js';
 import { TreeFall, section, sweep } from './fall.js';
 import { Haptics, Gyro, framed } from './sensori.js';
+import { SHAPE, heightOf, trunkAt, crownAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor } from './chioma.js';
+import { Bosco, loadFern } from './bosco.js';
 
 const $ = (s) => document.querySelector(s);
 // numero di versione (?v=… nell'indirizzo di questo file, messo da tools/versione.py nella copia su GitHub): lo stesso
@@ -16,7 +18,7 @@ const VER = new URL(import.meta.url).searchParams.get('v');
 const ver = (u) => VER ? u + '?v=' + VER : u;
 const clamp2 = (x, a, b) => Math.max(a, Math.min(x, b));
 const rand = Math.random;
-const NAMES = species.map((s) => s.name), CONIFER = [0, 3];
+const NAMES = species.map((s) => s.name);
 // dimensione reale coperta da una ripetizione della corteccia (m; tileV lungo il tronco) e rilievo della corteccia (m).
 // Quercia: "Jolcham Oak Bark 01" di Poly Haven (CC0), foto di 1 x 2 m.
 // inner: colore della corteccia interna dove la corteccia si stacca (sRGB). Abete: misurato sulla foto dell'ambiente
@@ -94,10 +96,11 @@ bgTex.minFilter = THREE.LinearFilter;
 const sky = new GroundedSkybox(bgTex, PHOTO_H, 80, 96);
 sky.position.y = PHOTO_H - 0.005;
 sky.material.toneMapped = false;
-// pianta in piedi: la foto si alza in verticale a 36 m invece che a 80, così guardando da lontano la caduta gli alberi
-// dello sfondo restano dritti (dal centro, dove si taglia, l'immagine è la stessa)
-const skyFar = sky.geometry, skyNear = new GroundedSkybox(bgTex, PHOTO_H, 36, 96).geometry;
+// pianta in piedi: il terreno è vero (bosco.js) e la foto fa solo da sfondo lontano, su una sfera semplice: gli alberi
+// restano dritti anche guardando da qualche metro di distanza
+const skyFar = sky.geometry, skyNear = new THREE.SphereGeometry(90, 64, 40).scale(1, 1, -1);
 sky.rotation.y = 2.35;
+sky.material.depthWrite = false; sky.renderOrder = -5;
 scene.add(sky);
 // la luce HDR è salvata come PNG senza perdita: mantissa RGB a sinistra, esponente comune a destra (errore < 0,4%)
 image('tex/luce_rgbe.png').then((im) => {
@@ -175,6 +178,8 @@ function blurShadow(amount) {
 }
 function renderContactShadow() {
   const bg = scene.background, sv = sky.visible, sh = shade.visible;
+  const wd = bosco && bosco.root.visible;
+  if (bosco) bosco.root.visible = false;
   shade.visible = treeG.visible = false; // la parte alta della pianta ha un'ombra sua (updateShade)
   for (const m of dust.meshes) m.visible = false;
   sky.visible = false;
@@ -193,6 +198,7 @@ function renderContactShadow() {
   shadowPlane.visible = true;
   sky.visible = sv;
   shade.visible = sh; treeG.visible = true;
+  if (bosco) bosco.root.visible = wd;
   for (const m of dust.meshes) m.visible = true;
   scene.background = bg;
 }
@@ -208,14 +214,16 @@ float vn1(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * 
 // Atlante di 16 piani di taglio uno sopra l'altro (lo stesso ordine di slot.row): canale R = legno tolto dalla catena,
 // G = fibre strappate alla rottura. La corteccia sparisce solo dove la catena l'ha davvero attraversata.
 const MAXS = 16;
-const maskU = { maskTex: { value: null }, cutZ: { value: new Float32Array(MAXS).fill(99) },
+// I valori sono creati ogni volta che una pianta abbattuta resta nel bosco (vedi freezeTree): lei si tiene i suoi
+const newMaskU = () => ({ maskTex: { value: null }, cutZ: { value: new Float32Array(MAXS).fill(99) },
   // orientamento di ogni piano: (cos psi, sin psi, cos phi, sin phi); cunei tolti: sopra il piano A e sotto il piano B
   cutP: { value: Array.from({ length: MAXS }, () => new THREE.Vector4(1, 0, 1, 0)) },
   voidA: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, voidB: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, nVoid: { value: 0 },
   // pianta che pende (curva del fusto sopra 1,6 m) e fusto spaccato: lamina davanti al piano q = spl.z fino alla quota
   // spl.w; splB: quota della base, perno, angolo e lunghezza dell'arco
   leanU: { value: new THREE.Vector2() }, spl: { value: new THREE.Vector4() }, splB: { value: new THREE.Vector4() },
-  kh: { value: KH }, gHalf: { value: 0.2 }, mN: { value: 128 }, rad: { value: 0.15 } };
+  kh: { value: KH }, gHalf: { value: 0.2 }, mN: { value: 128 }, rad: { value: 0.15 }, footU: { value: 0 } });
+let maskU = newMaskU();
 // vertici: curva del fusto che pende e, per la lamina rimasta sul ceppo, piega ad arco (v: punto, h: quota sul fusto)
 const SWEEP_GLSL = `
 uniform vec2 leanU;
@@ -291,7 +299,8 @@ bool inVoid(vec3 p) {
   return false;
 }`;
 // nodi per lo shader: (angolo, z, raggio del ramo, rigonfiamento)
-const knotU = { k: { value: Array.from({ length: 48 }, () => new THREE.Vector4()) }, n: { value: 0 } };
+const newKnotU = () => ({ k: { value: Array.from({ length: 48 }, () => new THREE.Vector4()) }, n: { value: 0 } });
+let knotU = newKnotU();
 // Aspetto della corteccia oltre la foto: variazioni di tono su scala di decine di cm (la foto da sola si ripete),
 // licheni (macchie grigio-verdi, sRGB ~165 168 145) e muschio nelle fessure (sRGB ~80 92 45), terra sul lato di sotto.
 // Quantità per specie: abete e quercia con muschio e licheni, faggio soprattutto licheni e alghe verdi (stime da foto
@@ -308,14 +317,16 @@ const BARK_LOOK = [
   { lichen: 0.12, moss: 0.05, bright: [1, 1, 1], normal: 0.8 },
   { lichen: 0.05, moss: 0.04, bright: [1, 1, 1], normal: 0.7, up: [1.2, 1.2, 1.08, 0.25] }
 ];
-const upU = { value: new THREE.Vector4(1, 1, 1, 99) };
+let upU = { value: new THREE.Vector4(1, 1, 1, 99) };
 // scheggiature: dove la catena è uscita dalla corteccia, a chiazze irregolari, la corteccia manca e si vede quella interna
-const barkMat = [];
+const barkMat = [], treeTex = new Map();
+// una foto si carica una volta sola anche se il materiale si rifà
+const tex1 = (url, srgb) => { if (!treeTex.has(url)) treeTex.set(url, tex(url, srgb)); return treeTex.get(url); };
 function makeBark(i) {
-  const n = NAMES[i];
+  const n = NAMES[i], MU = maskU, KU = knotU, UU = upU;
   const m = new THREE.MeshStandardMaterial({
-    map: tex(`tex/${n}_col.jpg`, true), normalMap: tex(`tex/${n}_nor.jpg`), roughnessMap: tex(`tex/${n}_rgh.jpg`),
-    aoMap: tex(`tex/${n}_ao.jpg`), roughness: 1, aoMapIntensity: 1, normalScale: new THREE.Vector2(1, 1)
+    map: tex1(`tex/${n}_col.jpg`, true), normalMap: tex1(`tex/${n}_nor.jpg`), roughnessMap: tex1(`tex/${n}_rgh.jpg`),
+    aoMap: tex1(`tex/${n}_ao.jpg`), roughness: 1, aoMapIntensity: 1, normalScale: new THREE.Vector2(1, 1)
   });
   const inner = { value: new THREE.Color() }, chipW = { value: BARK[i].chip }, look = BARK_LOOK[i];
   m.color.setRGB(...look.bright);
@@ -324,7 +335,7 @@ function makeBark(i) {
   const knotCol = { value: new THREE.Color() };
   m.userData.knotCol = knotCol;
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, maskU, { inner, chipW, knotCol, knots: knotU.k, nKnots: knotU.n, lichenAmt: { value: look.lichen }, mossAmt: { value: look.moss }, resin: { value: i === 0 ? 0.7 : look.resin || 0 }, upU });
+    Object.assign(sh.uniforms, MU, { inner, chipW, knotCol, knots: KU.k, nKnots: KU.n, lichenAmt: { value: look.lichen }, mossAmt: { value: look.moss }, resin: { value: i === 0 ? 0.7 : look.resin || 0 }, upU: UU });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float lz; varying float vLz; varying vec2 vXY;' + SWEEP_GLSL)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -333,7 +344,7 @@ vLz = lz; vXY = position.xy; transformed.xy += leanU * sweepAt(lz);
 transformed = slabBend(transformed);
 #endif`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float rad, chipW, lichenAmt, mossAmt, resin; uniform vec4 upU; uniform vec3 inner, knotCol; uniform vec4 knots[48]; uniform int nKnots; varying float vLz; varying vec2 vXY;' + NOISE_GLSL + MASK_GLSL + `
+      .replace('#include <common>', '#include <common>\nuniform float rad, chipW, lichenAmt, mossAmt, resin, footU; uniform vec4 upU; uniform vec3 inner, knotCol; uniform vec4 knots[48]; uniform int nKnots; varying float vLz; varying vec2 vXY;' + NOISE_GLSL + MASK_GLSL + `
 float fbm2(vec2 p) { return 0.5 * vn2(p) + 0.25 * vn2(p * 2.03 + 7.1) + 0.125 * vn2(p * 4.01 + 3.3) + 0.125 * vn2(p * 8.1 + 1.7); }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
   float chip = 0.0, rim = 0.0, th = atan(vXY.y, vXY.x);
@@ -372,7 +383,9 @@ float fbm2(vec2 p) { return 0.5 * vn2(p) + 0.25 * vn2(p * 2.03 + 7.1) + 0.125 * 
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.37, 0.39, 0.29) * (0.8 + 0.4 * vn2(sp * 1300.0)), lich * 0.85);
   // terra sul lato di sotto (il tronco è stato trascinato)
   float dirt = smoothstep(-0.55, -0.95, sin(th)) * smoothstep(0.35, 0.65, fbm2(sp * 6.0 + 9.0));
-  diffuseColor.rgb *= 1.0 - 0.45 * dirt;
+  diffuseColor.rgb *= 1.0 - 0.45 * dirt * (1.0 - footU);
+  // piede della pianta: verso terra più scuro, umido e verde
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.42, 0.5, 0.33), footU * (1.0 - smoothstep(-0.02, 0.26, vLz + 0.12 * (fbm2(sp * 7.0 + 4.0) - 0.5))));
   // cicatrici dei nodi: legno di testa del ramo (anelli, midollo scuro) con il colletto di corteccia attorno
   float knot = 0.0, collar = 0.0;
   for (int i = 0; i < 48; i++) {
@@ -552,7 +565,7 @@ function photoGain(kind) {
 // faccia fresca del piano di taglio slot. wall: parete del solco ancora aperto (si vede solo dove la catena ha tolto
 // il legno); altrimenti faccia di un pezzo staccato, con la zona strappata dove il legno ha ceduto
 function freshMaterial(kind, r, slot, wall = false, piece = false) {
-  const cv = freshCanvas(kind, r), key = kind + ':' + r + ':' + slot.atlas + ':' + wall + ':' + piece;
+  const MU = maskU, cv = freshCanvas(kind, r), key = kind + ':' + r + ':' + slot.atlas + ':' + wall + ':' + piece;
   slot.fm = slot.fm || {};
   if (slot.fm[key]) return slot.fm[key];
   const m = new THREE.MeshStandardMaterial({ map: cv.t, normalMap: endNor[kind], normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.9 });
@@ -561,7 +574,7 @@ function freshMaterial(kind, r, slot, wall = false, piece = false) {
     pl: { value: slot.tilted ? new THREE.Vector4(Math.cos(slot.psi), Math.sin(slot.psi), Math.cos(slot.phi), Math.sin(slot.phi)) : new THREE.Vector4(1, 0, 1, 0) }, z0: { value: slot.z }, zs: { value: slot.tilted || piece ? 0 : slot.z } };
   if (piece) U.nVoid = { value: 0 };
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, maskU, U);
+    Object.assign(sh.uniforms, MU, U);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vP; varying float vZo; varying vec3 vAx, vAy;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position.xy; vZo = position.z; vAx = normalize(normalMatrix * vec3(1.0, 0.0, 0.0)); vAy = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));');
@@ -1277,21 +1290,9 @@ function kerfFloor(slot) {
 // c0: dove comincia la chioma (parte dell'altezza); L: rami più corti e più lunghi (m, per una pianta di 20 m), taper:
 // quanto si assottiglia il fusto fino in cima. Forme stimate da piante di bosco
 const TREE = { H: 20, crown0: 8 };
-const heightOf = (d) => d <= 20 ? 15 : d <= 30 ? 15 + (d - 20) * 0.5 : d <= 40 ? 20 + (d - 30) * 0.4 : 24 + (d - 40) * 0.3;
-const SHAPE = [
-  { c0: 0.4, taper: 0.92 }, { c0: 0.3, taper: 0.75, L: [1.2, 2.6] }, { c0: 0.3, taper: 0.75, L: [1.2, 2.6] },
-  { c0: 0.6, taper: 0.88 }, { c0: 0.34, taper: 0.75, L: [1.3, 2.8] }, { c0: 0.42, taper: 0.78, L: [0.9, 2.1] },
-  { c0: 0.36, taper: 0.8, L: [0.9, 2.0] }, { c0: 0.28, taper: 0.72, L: [1.4, 3.0] }
-];
-const isBroad = () => !CONIFER.includes(kind);
-const crown0 = () => TREE.crown0;
-// raggio del fusto e lunghezza dei rami alla quota h: gli stessi per il disegno e per la fisica della caduta
-const trunkR = (h) => rad * (h < LOG.end ? 1 : Math.max(0.08, 1 - (h - LOG.end) / (TREE.H - LOG.end) * SHAPE[kind].taper));
-const crownL = (h) => { const f = (TREE.H - h) / (TREE.H - crown0()); if (h < crown0() || h > TREE.H) return 0;
-  const S = SHAPE[kind], k = TREE.H / 20;
-  // pino: ombrello, largo a metà chioma; latifoglie: ovale; abete: cono
-  return k * (kind === 3 ? 0.4 + 1.9 * Math.sin(Math.PI * (0.1 + 0.68 * f)) : S.L ? S.L[0] + S.L[1] * Math.sin(Math.PI * Math.min(1, f * 1.1)) : 0.25 + 2.4 * Math.pow(f, 0.9));
-};
+// pianta che si sta tagliando (raggio del fusto e lunghezza dei rami: vedi chioma.js)
+const cur = () => ({ kind, r: rad, H: TREE.H, c0: TREE.crown0 });
+const trunkR = (h) => trunkAt(cur(), h), crownL = (h) => crownAt(cur(), h);
 const treeG = new THREE.Group();
 // parte che cade: il fusto sopra il taglio di abbattimento (fallLog) e la pianta (treeG)
 const fallG = new THREE.Group(), fallLog = new THREE.Group();
@@ -1300,11 +1301,12 @@ fallG.add(treeG, fallLog);
 frameG.add(fallG);
 // Rami e aghi: mentre la pianta cade restano indietro (l'aria li piega, di più verso la punta del ramo e in alto) e
 // quando arrivano a terra si schiacciano sul terreno invece di attraversarlo
-const lagU = { value: new THREE.Vector3() };
+let lagU = { value: new THREE.Vector3() };
 function flexible(m, needles, bend = 0) {
+  const MU = maskU, LU = lagU;
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.lag = lagU;
-    sh.uniforms.leanU = maskU.leanU;
+    sh.uniforms.lag = LU;
+    sh.uniforms.leanU = MU.leanU;
     // aghi e foglie: la luce entra nella chioma da fuori e da sopra, non secondo il verso della singola carta
     if (needles) {
       sh.vertexShader = sh.vertexShader.replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>
@@ -1326,165 +1328,244 @@ function flexible(m, needles, bend = 0) {
   m.customProgramCacheKey = () => 'flex' + (needles ? 1 : 0) + bend;
   return m;
 }
-const sprayTex = {};
-// Foglie delle latifoglie: contorno (metà destra, x larghezza e y dalla base alla punta, unità della lunghezza), lunghezza
-// in punti del disegno (512 punti = ~45 cm), quante per rametto, colore
-const LEAF = {
-  1: { L: 62, n: 46, c: [0.85, 1.05, 0.45], p: [[0.1, 0.05], [0.3, 0.25], [0.34, 0.5], [0.24, 0.78], [0, 1]] },
-  2: { L: 100, n: 34, c: [0.82, 1.0, 0.42], p: [[0.06, 0.06], [0.16, 0.2], [0.1, 0.27], [0.24, 0.4], [0.15, 0.47], [0.32, 0.62], [0.2, 0.7], [0.27, 0.84], [0.12, 0.97], [0, 1]] },
-  4: { L: 165, n: 22, c: [0.72, 0.85, 0.42], p: [[0.08, 0.06], [0.14, 0.2], [0.13, 0.22], [0.18, 0.42], [0.165, 0.44], [0.17, 0.62], [0.15, 0.64], [0.1, 0.84], [0, 1]] },
-  5: { L: 66, n: 9, c: [0.74, 0.88, 0.48], pinnate: 9, p: [[0.08, 0.05], [0.18, 0.3], [0.19, 0.5], [0.1, 0.82], [0, 1]] },
-  6: { L: 100, n: 28, c: [0.72, 0.84, 0.42], p: [[0.1, 0.05], [0.25, 0.25], [0.28, 0.5], [0.18, 0.78], [0.05, 0.94], [0, 1]] },
-  7: { L: 140, n: 17, c: [0.78, 0.86, 0.5], p: [[0.12, 0.08], [0.42, 0.06], [0.3, 0.2], [0.62, 0.42], [0.36, 0.42], [0.4, 0.66], [0.16, 0.58], [0.14, 0.78], [0, 1]] }
-};
-function sprayTexture() {
-  const broad = isBroad(), key = kind;
-  if (sprayTex[key]) return sprayTex[key];
-  const c = document.createElement('canvas');
-  c.width = 512; c.height = 1024;
-  const g = c.getContext('2d');
-  g.scale(2, 2);
-  let seed = broad ? 7 : 3;
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  g.lineCap = 'round';
-  if (kind === 3) {
-    // ciuffo di pino silvestre: aghi a coppie lunghi 5-7 cm, verde spento, a ventaglio attorno alla punta
-    for (let q = 0; q < 420; q++) {
-      const y = 470 - 400 * rnd() ** 1.3, up = (470 - y) / 400, a = -Math.PI / 2 + (rnd() - 0.5) * (2.7 - 0.9 * up), L = (95 + 60 * rnd()) * (0.75 + 0.25 * up), k = 0.55 + 0.6 * rnd();
-      g.strokeStyle = `rgb(${86 * k | 0},${94 * k | 0},${50 * k | 0})`; g.lineWidth = 2.1;
-      g.beginPath(); g.moveTo(128, y); g.quadraticCurveTo(128 + Math.cos(a) * L * 0.5, y + Math.sin(a) * L * 0.55, 128 + Math.cos(a) * L, y + Math.sin(a) * L * 0.9); g.stroke();
-    }
-    g.strokeStyle = '#7a5a3c'; g.lineWidth = 7; g.beginPath(); g.moveTo(128, 508); g.lineTo(128, 120); g.stroke();
-  } else if (!broad) {
-    // rametto d'abete: asse e aghi di 1,5-2,5 cm a pettine sui due lati, verde scuro, punte più chiare
-    const twig = (x0, y0, x1, y1, w, tip) => {
-      const len = Math.hypot(x1 - x0, y1 - y0), ux = (x1 - x0) / len, uy = (y1 - y0) / len;
-      for (let pass = 0; pass < 2; pass++) for (let d = 0; d < len; d += 1.9) for (const sd of [-1, 1]) {
-        const t = d / len, px = x0 + ux * d, py = y0 + uy * d, L = (9 + 7 * rnd()) * (1 - 0.45 * t * t), a = sd * (0.55 + 0.6 * rnd());
-        const dx = ux * Math.cos(a) - uy * Math.sin(a), dy = ux * Math.sin(a) + uy * Math.cos(a);
-        const k = (pass ? 0.85 : 0.5) + 0.35 * rnd() + 0.25 * t * tip;
-        g.strokeStyle = `rgb(${66 * k | 0},${82 * k | 0},${54 * k | 0})`;
-        g.lineWidth = 1.1;
-        g.beginPath(); g.moveTo(px, py); g.lineTo(px + dx * L, py + dy * L); g.stroke();
-      }
-      g.strokeStyle = '#6b5238'; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0 + ux * len * 0.8, y0 + uy * len * 0.8); g.stroke();
-    };
-    for (let y = 475; y > 50; y -= 38 + 16 * rnd()) for (const sd of [-1, 1]) {
-      const L = (45 + 65 * rnd()) * Math.min(1, 0.35 + y / 330);
-      twig(128, y, 128 + sd * L, y - L * (0.7 + 0.3 * rnd()), 1.6, 1);
-    }
-    twig(128, 505, 128, 12, 4, 0.6);
-  } else {
-    // ciuffo di foglie: ellissi verdi sovrapposte con nervatura
-    g.strokeStyle = '#4a3a26'; g.lineWidth = 4; g.beginPath(); g.moveTo(128, 505); g.lineTo(128, 40); g.stroke();
-    const S = LEAF[kind], blade = (x, y, a, L, k) => {
-      g.save(); g.translate(x, y); g.rotate(a);
-      g.fillStyle = `rgb(${k * S.c[0] | 0},${k * S.c[1] + 6 | 0},${k * S.c[2] | 0})`;
-      g.beginPath(); g.moveTo(0, 0); for (const [px, py] of S.p) g.lineTo(px * L, -py * L); for (const [px, py] of [...S.p].reverse()) g.lineTo(-px * L, -py * L); g.fill();
-      g.strokeStyle = 'rgba(30,50,20,0.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -0.95 * L); g.stroke();
-      g.restore();
-    };
-    for (let i = 0; i < S.n; i++) {
-      const y = 490 - i * 420 / S.n, a = (i % 2 ? 1 : -1) * (0.35 + 0.95 * rnd()), k = 60 + 50 * rnd(), L = S.L * (0.8 + 0.35 * rnd()), R = 30 * rnd();
-      const x = 128 + Math.sin(a) * R, y0 = y - Math.cos(a) * R;
-      if (!S.pinnate) { blade(x, y0, a, L, k); continue; }
-      // frassino: foglia composta, foglioline a coppie lungo un picciolo di ~20 cm e una in punta
-      const ax = Math.sin(a), ay = -Math.cos(a), len = 190;
-      g.strokeStyle = '#55602f'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y0); g.lineTo(x + ax * len, y0 + ay * len); g.stroke();
-      for (let q = 0; q < 4; q++) for (const sd of [-1, 1]) blade(x + ax * len * (0.3 + 0.2 * q), y0 + ay * len * (0.3 + 0.2 * q), a + sd * 1.0, L, k * (0.9 + 0.2 * rnd()));
-      blade(x + ax * len, y0 + ay * len, a, L, k);
-    }
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = Math.min(4, maxAniso);
-  return (sprayTex[key] = t);
-}
 function buildTree() {
   treeG.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
   treeG.clear();
   if (!LOG.vertical) return;
-  const r0 = rad, H = TREE.H, z0 = LOG.end - 0.002, broad = isBroad(), pine = kind === 3, c0 = crown0();
-  // fusto: raggio dalla base alla cima (abete ~1/12 in cima; latifoglie più grosse in alto, poi si dividono)
-  const rAt = trunkR;
-  const trunk = new THREE.Mesh(sideGeometry(kind, r0, z0, H, 0, false, (z) => rAt(z) / r0), barkMat[kind]);
+  const o = cur(), flat = isBroad(kind) || kind === 3, P = treeParts(o, 11 + kind);
+  const trunk = new THREE.Mesh(sideGeometry(kind, rad, LOG.end - 0.002, o.H, 0, false, (z) => trunkR(z) / rad), barkMat[kind]);
   trunk.castShadow = trunk.receiveShadow = true;
   trunk.renderOrder = 3;
-  treeG.add(trunk);
-  let seed = 11 + kind;
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
-  // monconi di rami secchi sotto la chioma
-  const stubGeo = new THREE.ConeGeometry(1, 1, 6).rotateZ(-Math.PI / 2).translate(0.5, 0, 0);
-  const stubMat = flexible(new THREE.MeshStandardMaterial({ color: 0x3d342b, roughness: 0.95 }));
-  const stubs = [];
-  for (let h = 2.2; h < c0; h += 0.35 + 0.3 * rnd()) stubs.push([h, rnd() * 6.283, 0.04 + 0.08 * rnd(), 0.01 + 0.008 * rnd()]);
-  const stubM = new THREE.InstancedMesh(stubGeo, stubMat, stubs.length);
-  stubs.forEach(([h, ph, L, w], i) => {
-    const rr = rAt(h) * 0.97;
-    e.set(0, 0, ph); q.setFromEuler(e);
-    m4.compose(v.set(Math.cos(ph) * rr, Math.sin(ph) * rr, h), q, sc.set(L, w, w));
-    stubM.setMatrixAt(i, m4);
-  });
-  treeG.add(stubM);
-  // rami e rametti
-  const branches = [], cards = [];
-  const per = broad ? 3 : pine ? 4 : 5, dz = broad ? 0.8 : pine ? 0.55 : 0.45;
-  for (let h = c0; h < H - 0.3; h += dz * (0.8 + 0.4 * rnd())) {
-    const f = (H - h) / (H - c0), L = crownL(h), ph0 = rnd() * 6.283;
-    for (let k = 0; k < per; k++) {
-      const ph = ph0 + k * 6.283 / per + (rnd() - 0.5) * 0.5, slope = broad ? 0.35 + 0.3 * rnd() : pine ? 0.05 + 0.3 * rnd() + 0.3 * (1 - f) : -0.15 - 0.2 * f + 0.25 * (1 - f), rr = rAt(h);
-      const dx = Math.cos(ph), dy = Math.sin(ph);
-      branches.push([h, ph, slope, L, rr]);
-      // rametti lungo il ramo: ogni 15-25 cm due rametti laterali (a ~50-70° dal ramo, uno per parte) e uno in punta,
-      // stesi quasi in piano (i rami dell'abete sono "a ventaglio"), lunghi fino a ~35 cm verso la base del ramo
-      // pino: gli aghi stanno in ciuffi solo nella parte esterna dei rami, girati in tutte le direzioni e un po' in su
-      if (pine) {
-        for (let i = 0, n = Math.max(4, Math.round(L / 0.075)); i < n; i++) {
-          const t = 0.4 + 0.6 * (i + rnd()) / n, off = 0.28 * L * (rnd() - 0.5) * (1.3 - t), px = dx * (rr + L * t) - dy * off, py = dy * (rr + L * t) + dx * off, pz = h + slope * L * t + 0.12 * rnd();
-          for (let q2 = 0; q2 < 3; q2++) cards.push([px, py, pz, rnd() * 6.283, (rnd() - 0.5) * 2.4, 0.2 + 0.1 * rnd(), 0.2 + 0.9 * rnd(), 0.35 + 0.65 * t]);
-        }
-        continue;
-      }
-      const n = Math.max(2, Math.round(L / (broad ? 0.3 : 0.13)));
-      for (let i = 0; i < n; i++) {
-        const t = 0.1 + 0.9 * (i + rnd() * 0.6) / n, px = dx * (rr + L * t), py = dy * (rr + L * t), pz = h + slope * L * t - (broad || pine ? 0 : 0.45) * L * t * (1 - t);
-        const s = (broad ? 0.6 : 0.4) * (0.7 + 0.5 * rnd()) * (0.45 + 0.55 * (1 - t)) * (0.6 + 0.5 * Math.min(1, L / 1.5));
-        for (const sd of [-1, 1]) cards.push([px, py, pz, ph + sd * (0.9 + 0.35 * rnd()), (rnd() - 0.5) * 0.7, s, slope * 0.5 - 0.1 - (broad ? 0 : 0.5 * rnd()), t]);
-        // rametti che pendono sotto il ramo, tipici dell'abete rosso
-        if (!broad) cards.push([px, py, pz, ph + (rnd() < 0.5 ? 1 : -1) * (0.6 + 0.8 * rnd()), (rnd() - 0.5) * 1.5, s * 0.8, -1.2 - rnd(), t * 0.8]);
-        cards.push([px, py, pz, ph + (rnd() - 0.5) * 0.3, (rnd() - 0.5) * 0.4, s * 0.9, slope, t]);
-      }
-    }
+  treeG.add(trunk, stubMesh(P, flexible(new THREE.MeshStandardMaterial({ color: 0x8a7862, roughness: 0.95 }))),
+    branchMesh(P, flexible(new THREE.MeshPhysicalMaterial({ color: branchColor(kind), roughness: 1, specularIntensity: 0.3 }), false, flat ? 0 : 0.45)),
+    cardMesh(P, flexible(new THREE.MeshPhysicalMaterial({ map: sprayTexture(kind), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1, specularIntensity: 0 }), true)));
+  for (const m of treeG.children) if (m !== trunk) m.frustumCulled = false;
+}
+// ---------------------------------------------------------------- bosco: piante attorno fra cui scegliere (bosco.js)
+let bosco = null, woodOn = false, woodK = 0, woodPick = null, moving = false, foot = null;
+const SPECIE = [...$('#species').options].map((o) => o.textContent);
+// chiamata a ogni reset: prepara il bosco la prima volta e aggiorna la pianta da tagliare
+function forest() {
+  if (bosco) bosco.root.visible = LOG.vertical;
+  if (foot) foot.visible = LOG.vertical;
+  if (!LOG.vertical) { showWood(false); return; }
+  if (!bosco) {
+    bosco = new Bosco({ tex, mobile, rand, bark: (k) => ({ map: tex1(`tex/${NAMES[k]}_col.jpg`, true), normalMap: tex1(`tex/${NAMES[k]}_nor.jpg`), roughnessMap: tex1(`tex/${NAMES[k]}_rgh.jpg`), aoMap: tex1(`tex/${NAMES[k]}_ao.jpg`),
+      normalScale: barkMat[k].normalScale, color: barkMat[k].color }), look: (k) => BARK_LOOK[k], rep: barkRep, tileV: (k) => BARK[k].tileV, relief: (k) => BARK[k].relief });
+    scene.add(bosco.root);
+    loadFern(tex).then((f) => { bosco.fern = f; bosco.scatter(); }).catch(() => {});
+    plant({ kind, d: diameter, lean: leanV });
   }
-  const brGeo = new THREE.CylinderGeometry(0.25, 1, 1, 5, 7).rotateZ(-Math.PI / 2).translate(0.5, 0, 0);
-  const brM = new THREE.InstancedMesh(brGeo, flexible(new THREE.MeshPhysicalMaterial({ color: pine ? 0x8a5a38 : kind === 7 ? 0x8f8a78 : 0x5d5042, roughness: 1, specularIntensity: 0.3 }), false, broad || pine ? 0 : 0.45), branches.length);
-  branches.forEach(([h, ph, slope, L, rr], i) => {
-    e.set(0, -Math.atan(slope), ph, 'ZYX'); q.setFromEuler(e);
-    m4.compose(v.set(Math.cos(ph) * rr * 0.9, Math.sin(ph) * rr * 0.9, h), q, sc.set(L * Math.hypot(1, slope), 0.012 + 0.01 * L / 2.6, 0.012 + 0.01 * L / 2.6));
-    brM.setMatrixAt(i, m4);
+  Object.assign(bosco.active, { kind, d: diameter, lean: [...leanV] });
+  if (foot) { frameG.remove(foot); foot.geometry.dispose(); }
+  frameG.add(foot = bosco.flare(kind, rad, barkMat[kind]));
+  foot.castShadow = foot.receiveShadow = true; foot.renderOrder = 3;
+}
+// bosco nuovo attorno a questa pianta: la sua specie più altre due o tre
+function plant(first) {
+  const k = [first.kind], n = 3 + (rand() < 0.5 ? 1 : 0);
+  while (k.length < n) { const c = Math.floor(rand() * NAMES.length); if (!k.includes(c)) k.push(c); }
+  bosco.create(first, k);
+  bosco.go(bosco.trees[0]);
+  const B = bosco, trees = B.trees, ok = (q) => !!barkMat[q];
+  B.fill(ok);
+  // le altre specie arrivano un po' alla volta, mentre si lavora
+  (async () => { for (const q of k) { if (ok(q)) continue; try { await loadSpecies(q); } catch { continue; } if (B.trees === trees) B.fill(ok); } })();
+}
+const leanOf = (t) => Math.hypot(...t.lean) * 180 / Math.PI;
+// valore di LATO dalla parte in cui pende la pianta che si taglia
+const leanSide = () => Math.round((Math.atan2(-leanV[0], leanV[1]) * 180 / Math.PI + 360) % 360);
+function leanText() {
+  const g = Math.hypot(...leanV) * 180 / Math.PI;
+  return g < 1.5 ? 'Pianta quasi dritta: scegli tu con LATO dove farla cadere' : 'La pianta pende di ' + Math.round(g) + '\u00B0 dalla parte di LATO ' + leanSide() + '\u00B0: ' + (g > 7 ? 'l\u00EC il fusto pu\u00F2 spaccarsi, dalla parte opposta serve il cuneo' : 'da quella parte cade pi\u00F9 facilmente');
+}
+const treeText = (t) => Math.round(heightOf(t.d)) + ' m di altezza \u00B7 ' + (leanOf(t) < 1.5 ? 'quasi dritta' : 'pende di ' + Math.round(leanOf(t)) + '\u00B0');
+function pickTree(t) {
+  woodPick = t;
+  $('#wcard').hidden = !t;
+  if (!t) return;
+  $('#wcard strong').textContent = SPECIE[t.kind] + ' \u00B7 ' + t.d + ' cm';
+  $('#wcard span').textContent = treeText(t);
+}
+function showWood(on) {
+  if (woodOn === on) return;
+  woodOn = on;
+  document.body.classList.toggle('wood', on);
+  $('#wbar').hidden = !on;
+  if (!on) $('#tags').replaceChildren();
+  else {
+    stop();
+    $('#tags').replaceChildren(...bosco.trees.filter((t) => t.state === 'su').map((t) => {
+      const b = document.createElement('button');
+      b.textContent = SPECIE[t.kind] + ' ' + t.d; b.className = t === bosco.active ? 'on' : '';
+      b.onclick = () => t === bosco.active ? showWood(false) : pickTree(t);
+      b.tree = t;
+      return b;
+    }));
+    hintHold = 0;
+  }
+  pickTree(null);
+  onResize();
+}
+// etichette sopra le piante, nella vista del bosco
+const tagV = new THREE.Vector3();
+function woodTags() {
+  if (!woodOn) return;
+  camera.updateMatrixWorld();
+  const free = woodK > 0.9, rows = [];
+  // le più vicine per prime; se due etichette si coprono, quella dietro sale di una riga
+  for (const b of [...$('#tags').children].sort((p, q) => (p.dist || 0) - (q.dist || 0))) {
+    const t = b.tree, w = sweep(3.2);
+    tagV.set(t.x + bosco.g.position.x + t.lean[0] * w, 3.2, t.z + bosco.g.position.z - t.lean[1] * w).project(camera);
+    b.hidden = !free || t.state !== 'su' || tagV.z > 1 || Math.abs(tagV.x) > 1.1;
+    b.dist = tagV.z;
+    if (b.hidden) continue;
+    const w2 = (b.w2 = b.w2 || b.offsetWidth / 2) + 3, x = clamp2((tagV.x + 1) / 2 * innerWidth, w2, innerWidth - w2);
+    let n = 0;
+    while (rows[n] && rows[n].some(([x2, w3]) => Math.abs(x - x2) < w2 + w3)) n++;
+    (rows[n] = rows[n] || []).push([x, w2]);
+    b.style.transform = `translate(-50%,-50%) translate(${x.toFixed(1)}px,${((1 - tagV.y) / 2 * innerHeight - n * 31).toFixed(1)}px)`;
+  }
+}
+// vista del bosco: dal bordo, a 3 m da terra, verso il centro
+const woodP = new THREE.Vector3(), woodL = new THREE.Vector3();
+function woodCam(dt, center) {
+  woodK += ((woodOn ? 1 : 0) - woodK) * Math.min(1, dt * 3.5);
+  if (woodK < 0.002) woodK = 0;
+  if (!bosco || !LOG.vertical) { sky.position.x = sky.position.z = 0; return; }
+  const k = woodK * woodK * (3 - 2 * woodK), g = bosco.g.position;
+  // la foto a 360° è giusta vista dal suo centro: nella vista del bosco il centro si sposta verso la telecamera
+  if (k) {
+    const R = (camera.aspect < 1 ? 17 : 15) * (0.7 + 0.3 * zoom);
+    woodP.set(g.x + R * Math.sin(yaw), 3.2 + 3 * Math.max(0, pitch - 0.3), g.z + R * Math.cos(yaw)); woodL.set(g.x, 3.4, g.z);
+    camera.position.lerp(woodP, k);
+    camera.lookAt(center.lerp(woodL, k));
+  }
+  sky.position.x = bosco.mid.value.x = woodP.x * 0.55 * k + g.x * 0.45 * k; sky.position.z = bosco.mid.value.y = woodP.z * 0.55 * k + g.z * 0.45 * k;
+}
+// una pianta intaccata non si lascia in piedi
+const halfCut = () => tree ? tree.phase !== 'fermo' : rig.voids.length > 0 || rig.cuts.some((c) => c.p > 0.03);
+async function goTree(t) {
+  if (!t || moving) return;
+  if (t === bosco.active) { showWood(false); return; }
+  if (halfCut()) { showWood(false); doneMsg = 'Una pianta gi\u00E0 intaccata non si lascia in piedi: abbattila, o tocca Ricomincia'; status(doneMsg); hintHold = 5; return; }
+  moving = true;
+  stop();
+  $('#fade').classList.add('on');
+  await new Promise((ok) => setTimeout(ok, 270));
+  try { await loadSpecies(t.kind); } catch { $('#fade').classList.remove('on'); moving = false; status('Non riesco a scaricare questo albero: controlla la connessione'); hintHold = 4; return; }
+  if (tree && tree.phase === 'fermo') bosco.leave(freezeTree());
+  bosco.go(t);
+  kind = t.kind; $('#species').selectedIndex = kind;
+  pickDiameter(t.d);
+  leanSel = 4;
+  showWood(false); woodK = 0;
+  reset();
+  $('#leanOwn').hidden = false; $('#leanOwn').textContent = leanOf(t) < 1.5 ? 'Quasi dritta' : 'Sua: ' + Math.round(leanOf(t)) + '\u00B0'; $('#lean').selectedIndex = 4;
+  bosco.fill((q) => !!barkMat[q]);
+  hintHold = 0; status(leanText());
+  $('#fade').classList.remove('on');
+  moving = false;
+}
+// La pianta abbattuta resta com'è: ceppo, fusto, chioma, cunei della tacca. Passano al bosco le mesh vere con i loro
+// materiali; per la prossima pianta si fanno materiali e mappe dei tagli nuovi
+function freezeTree() {
+  const root = new THREE.Group(), a = new THREE.Group(), st = new THREE.Group(), fl = new THREE.Group();
+  a.rotation.x = -Math.PI / 2; root.add(a);
+  st.add(...logs.children);
+  if (foot) { st.add(foot); foot = null; }
+  if (slabG.visible) st.add(...slabG.children);
+  fl.matrixAutoUpdate = false; fl.matrix.copy(fallG.matrix);
+  fl.add(...treeG.children, ...fallLog.children);
+  a.add(st, fl);
+  // da lontano basta meno: un anello del fusto ogni 5, una foglia ogni 3 ma più grande
+  for (const o of fl.children) {
+    if (!o.isMesh) continue;
+    if (o.isInstancedMesh && o.count > 1500) {
+      const n = Math.floor(o.count / 3), M = new THREE.Matrix4(), S = new THREE.Vector3(1.6, 1.6, 1.6), C = new THREE.Color();
+      for (let i = 0; i < n; i++) { o.getMatrixAt(3 * i, M); o.setMatrixAt(i, M.scale(S)); o.getColorAt(3 * i, C); o.setColorAt(i, C); }
+      o.count = n; o.instanceMatrix.needsUpdate = o.instanceColor.needsUpdate = true;
+    }
+    const g = o.geometry, N = 48, rows = g.attributes.lz && g.index ? g.attributes.lz.count / 49 : 0;
+    if (rows > 100 && g.index.count === (rows - 1) * N * 6) {
+      const ix = [];
+      for (let j = 0; j < rows - 1; j += 5) for (let i = 0; i < N; i++) { const p = j * 49 + i, q = Math.min(rows - 1, j + 5) * 49 + i; ix.push(p, p + 1, q, q, p + 1, q + 1); }
+      g.setIndex(ix);
+    }
+    if (o.isInstancedMesh) o.computeBoundingSphere(); else g.computeBoundingSphere();
+    // la curva di una pianta che pende la fa lo shader: la sfera per l'inquadratura va allargata
+    (o.isInstancedMesh ? o : g).boundingSphere.radius += Math.hypot(...leanV) * TREE.H + 1;
+    o.frustumCulled = true;
+  }
+  if (shade.visible) { const m = new THREE.Mesh(shade.geometry.clone(), shade.material); m.renderOrder = 0; m.frustumCulled = false; a.add(m); }
+  for (const p of pieces) root.add(p.group);
+  pieces = [];
+  if (tree.phase === 'fermo') lagU.value.set(0, 0, 0);
+  // schegge della cerniera: si vedono solo da vicino. Corteccia intera: metà dei punti nei due sensi
+  root.userData.near = [];
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.isInstancedMesh && (o.geometry === toothGeo || o.geometry === splinterGeo)) return root.userData.near.push(o);
+    const g = o.geometry, N = mobile ? 128 : 208, rows = g.attributes.lz && g.index ? g.attributes.lz.count / (N + 1) : 0;
+    if (rows < 8 || rows % 1 || g.index.count !== (rows - 1) * N * 6) return;
+    const ix = [];
+    for (let j = 0; j < rows - 1; j += 2) for (let i = 0; i < N; i += 2) { const p = j * (N + 1) + i, q = Math.min(rows - 1, j + 2) * (N + 1) + i; ix.push(p, p + 2, q, q, p + 2, q + 2); }
+    g.setIndex(ix);
   });
-  treeG.add(brM);
-  // il rametto è disegnato col suo asse lungo y: lo si stende quasi in piano lungo la sua direzione
-  const cardGeo = new THREE.PlaneGeometry(0.7, 1).translate(0, 0.5, 0);
-  const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1), qr = new THREE.Quaternion(), ax = new THREE.Vector3();
-  const cardMat = flexible(new THREE.MeshPhysicalMaterial({ map: sprayTexture(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1, specularIntensity: 0 }), true);
-  const cardM = new THREE.InstancedMesh(cardGeo, cardMat, cards.length);
-  const cc = new THREE.Color();
-  cards.forEach(([px, py, pz, ph, roll, s, tilt, t], i) => {
-    // verso il fusto c'è meno luce; colore un po' diverso da un rametto all'altro
-    const kk = (0.4 + 0.75 * t) * (0.85 + 0.3 * rnd()); cardM.setColorAt(i, cc.setRGB(kk * (0.95 + 0.15 * rnd()), kk, kk * 0.95));
-    // asse del rametto (y della carta) verso fuori lungo ph, normale in su (piano orizzontale); poi rollio attorno al
-    // suo asse e inclinazione in su o in giù
-    Y.set(Math.cos(ph), Math.sin(ph), 0); X.set(Math.sin(ph), -Math.cos(ph), 0);
-    m4.makeBasis(X, Y, Z); q.setFromRotationMatrix(m4);
-    q.multiply(qr.setFromAxisAngle(ax.set(0, 1, 0), roll)).multiply(qr.setFromAxisAngle(ax.set(1, 0, 0), Math.atan(tilt || 0)));
-    m4.compose(v.set(px, py, pz), q, sc.set(s, s, s));
-    cardM.setMatrixAt(i, m4);
+  // segatura attorno al ceppo: il mucchio di trucioli vero si azzera con la pianta nuova
+  root.add(sawdustPatch(rad));
+  const oldTex = maskTex;
+  root.userData.free = () => oldTex && oldTex.dispose();
+  maskTex = null; maskData = null; maskN = 0;
+  maskU = newMaskU(); knotU = newKnotU(); upU = { value: new THREE.Vector4(1, 1, 1, 99) }; lagU = { value: new THREE.Vector3() };
+  slabBark.length = wedgeBark.length = 0;
+  barkMat.forEach((m, k) => { if (m) barkMat[k] = makeBark(k); });
+  return root;
+}
+let patchMat = null;
+function sawdustPatch(r) {
+  if (!patchMat) {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const g = c.getContext('2d'), d = g.createImageData(256, 256);
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+      const l = Math.hypot(x - 128, y - 128) / 128, k = Math.max(0, 1 - l) ** 1.6 * 1.7, o = (y * 256 + x) * 4;
+      { const b = 0.75 + 0.3 * rand(); d.data[o] = 205 * b; d.data[o + 1] = 166 * b; d.data[o + 2] = 108 * b; } d.data[o + 3] = rand() < k * 0.8 ? 255 * Math.min(1, 0.35 + rand()) : 0;
+    }
+    g.putImageData(d, 0, 0);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    patchMat = new THREE.MeshPhysicalMaterial({ map: t, transparent: true, depthWrite: false, roughness: 1, specularIntensity: 0.1 });
+  }
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), patchMat);
+  m.scale.setScalar(2 * r + 1.1); m.position.y = 0.002; m.rotation.y = rand() * 6.283; m.renderOrder = 1;
+  return m;
+}
+$('#wood').onclick = () => { if (!moving) showWood(true); };
+$('#wclose').onclick = () => showWood(false);
+$('#wno').onclick = () => pickTree(null);
+$('#wgo').onclick = () => { const t = woodPick; pickTree(null); goTree(t); };
+$('#wnew').onclick = async () => {
+  if (moving) return;
+  moving = true; $('#fade').classList.add('on');
+  await new Promise((ok) => setTimeout(ok, 270));
+  // si riparte da una pianta di specie già scaricata
+  const ks = barkMat.map((m, k) => m ? k : -1).filter((k) => k >= 0), f = bosco.pick(ks, [20, 25, 30, 35, 40, 45, 50]);
+  plant(f);
+  kind = f.kind; $('#species').selectedIndex = kind; pickDiameter(f.d); leanSel = 4;
+  showWood(false); reset();
+  $('#leanOwn').hidden = false; $('#leanOwn').textContent = leanOf(f) < 1.5 ? 'Quasi dritta' : 'Sua: ' + Math.round(leanOf(f)) + '\u00B0'; $('#lean').selectedIndex = 4;
+  $('#fade').classList.remove('on'); moving = false;
+  showWood(true); woodK = 0.95;
+};
+// si può toccare una pianta anche dalla vista normale
+{
+  const cv = renderer.domElement, ray = new THREE.Raycaster(), p = new THREE.Vector2();
+  let d0 = null;
+  cv.addEventListener('pointerdown', (e) => { d0 = [e.clientX, e.clientY, performance.now()]; });
+  cv.addEventListener('pointerup', (e) => {
+    if (!d0 || !bosco || !LOG.vertical || moving || Math.hypot(e.clientX - d0[0], e.clientY - d0[1]) > 10 || performance.now() - d0[2] > 500) return;
+    ray.setFromCamera(p.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), camera);
+    pickTree(bosco.hit(ray.ray));
   });
-  cardM.castShadow = false;
-  cardM.frustumCulled = brM.frustumCulled = stubM.frustumCulled = false;
-  treeG.add(cardM);
 }
 // Scorrimento del tronco sul cavalletto, come quando lo si tira in avanti a mano: avanza della lunghezza del pezzo
 // caduto, così la motosega, rimasta al suo posto, taglia un altro pezzo uguale. Lo fa solo con la barra fuori dal legno.
@@ -1640,8 +1721,11 @@ function reset() {
   {
     const a = rand() * 6.283, b = rand() * Math.PI / 180, D = Math.PI / 180, sd = rand() < 0.5 ? -1 : 1;
     const m = [[0, 0], [0, 17], [0, -5], [12 * sd, 0]][leanSel];
-    setLean(m[0] * D + Math.cos(a) * b, m[1] * D + Math.sin(a) * b);
+    // 4: la pendenza che la pianta ha nel bosco
+    if (leanSel === 4 && bosco && LOG.vertical) setLean(...bosco.active.lean);
+    else setLean(m ? m[0] * D + Math.cos(a) * b : 0, m ? m[1] * D + Math.sin(a) * b : 0);
   }
+  forest();
   slabG.visible = false; maskU.splB.value.set(0, 0, 0, 0); maskU.spl.value.set(0, 0, 0, 0); rig.treeN = 0;
   fallG.matrix.identity(); fallG.matrixWorldNeedsUpdate = true;
   fibres.visible = false; wedgeG.visible = false; shade.visible = false; lagU.value.set(0, 0, 0);
@@ -1651,12 +1735,12 @@ function reset() {
   if ($('#psi')) { $('#psi').value = 0; $('#sideLbl').textContent = '0\u00B0'; }
   revision++;
   maskAtlas(rig.N, rig.G);
-  maskU.rad.value = rad;
+  maskU.rad.value = rad; maskU.footU.value = LOG.vertical ? 1 : 0;
   sky.geometry = LOG.vertical ? skyNear : skyFar;
   sawbuck.visible = sceneName === 'cavalletto';
   sleepers.visible = sceneName === 'terra';
   buildTree();
-  $('#side').hidden = $('#leanL').hidden = !LOG.vertical;
+  $('#side').hidden = $('#leanL').hidden = $('#wood').hidden = !LOG.vertical;
   document.querySelector('footer section').classList.toggle('vert', LOG.vertical);
   $('#drive small').firstChild.textContent = LOG.vertical ? 'ALTEZZA ' : 'POSIZIONE ';
   $('#stickR').previousElementSibling.textContent = LOG.vertical ? 'GIRA LA BARRA' : 'INCLINA';
@@ -2132,7 +2216,7 @@ function moveTree(dt) {
   if (was !== 'fermo' && T.phase === 'fermo') {
     const from = T.notch || T.d0, a = angOf(from, T.d), deg = Math.abs(a), kg = Math.round(T.m) + ' kg';
     const dir = deg < 1 ? 'nella direzione della tacca' : 'a ' + decimal(deg) + '\u00B0 ' + sideName(a) + ' della direzione della tacca';
-    doneMsg = 'Pianta a terra ' + dir + ' in ' + decimal(fallTime) + ' s \u00B7 ' + kg + (deg > 6 ? ' \u00B7 Pendeva di lato: serve una cerniera intera, pi\u00F9 spessa dalla parte opposta' : '') + ' \u00B7 Ricomincia per una pianta nuova';
+    doneMsg = 'Pianta a terra ' + dir + ' in ' + decimal(fallTime) + ' s \u00B7 ' + kg + (deg > 6 ? ' \u00B7 Pendeva di lato: serve una cerniera intera, pi\u00F9 spessa dalla parte opposta' : '') + ' \u00B7 Tocca un\u2019altra pianta o Ricomincia';
     if (T.blind === 'tacca') doneMsg = 'Senza tacca la pianta \u00E8 caduta dove pendeva: serve la tacca per decidere la direzione \u00B7 Ricomincia';
     if (T.blind === 'cerniera') doneMsg = 'Senza cerniera niente guida la pianta: \u00E8 caduta a ' + Math.round(deg) + '\u00B0 dalla tacca, dove pendeva \u00B7 Lascia sempre 1/10 del diametro \u00B7 Ricomincia';
     if (T.chair) doneMsg = 'Fusto spaccato per ' + decimal(T.c) + ' m (\u00ABbarber chair\u00BB): il piede \u00E8 scattato indietro a ' + decimal(T.kick || 0) + ' m/s, ora \u00E8 a ' + decimal(T.at(-rad, 0)[1]) + ' m da terra \u00B7 Se pende in avanti entra di punta e lascia un lembo dietro \u00B7 Ricomincia';
@@ -2199,6 +2283,7 @@ function tornTexture() {
   return tornTex;
 }
 function makeSlab() {
+  const MU = maskU;
   const T = tree, d = T.d, z0 = T.hb, z1 = T.hb + T.stop, qs = T.qs;
   slabG.traverse((o) => o.geometry && o.geometry.dispose()); slabG.clear();
   for (const o of [...fallLog.children]) if (o.userData.split) { o.geometry.dispose(); fallLog.remove(o); }
@@ -2227,7 +2312,7 @@ function makeSlab() {
     const m = new THREE.MeshPhysicalMaterial({ map: tornTexture(), bumpMap: tornTexture(), bumpScale: 2, color: col, roughness: 1, specularIntensity: 0.2, side: THREE.DoubleSide });
     if (slab) m.defines.SLAB = '';
     m.onBeforeCompile = (sh) => {
-      sh.uniforms.leanU = maskU.leanU; sh.uniforms.spl = maskU.spl; sh.uniforms.splB = maskU.splB;
+      sh.uniforms.leanU = MU.leanU; sh.uniforms.spl = MU.spl; sh.uniforms.splB = MU.splB;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float lz; varying float vLz;' + SWEEP_GLSL)
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLz = lz; transformed.xy += leanU * sweepAt(lz);\n#ifdef SLAB\ntransformed = slabBend(transformed);\n#endif');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 spl; varying float vLz;' + RAG_GLSL)
@@ -2607,13 +2692,14 @@ $('#cam').onclick = () => { camWant = false; angle = (angle + 1) % views.length;
 }
 function onResize() {
   $('#degrees').style.top = Math.round($('#stats').getBoundingClientRect().bottom + 8) + 'px';
+  $('#wood').style.top = Math.round($('#stats').getBoundingClientRect().bottom + 3) + 'px';
   // joystick appena sopra la riga dei messaggi e il pad della visuale (in orizzontale, se lo spazio manca, ai lati in basso)
   const hintTop = () => { const h = $('#hint').getBoundingClientRect(); return h.height && h.top > innerHeight / 2 ? h.top : $('#viewpad').getBoundingClientRect().top; };
   // in verticale i messaggi stanno in alto, sotto i dati: accanto ai joystick resterebbero coperti
   document.documentElement.style.setProperty('--hint-top', Math.round($('#stats').getBoundingClientRect().bottom + 32) + 'px');
   const vpTop = hintTop();
   $('#pads').style.bottom = (innerHeight <= 520 ? 8 : Math.round(innerHeight - vpTop + 4)) + 'px';
-  renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.3 : 1.75));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.3 : 1.75) * [1, 0.8, 0.65][quality]);
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   // obiettivo da telefono: campo orizzontale di almeno 60° anche in verticale
@@ -2633,6 +2719,14 @@ function onResize() {
   camera.updateProjectionMatrix();
 }
 let fitDist = 2.1, pivotV = 0.09;
+// se il telefono non sta dietro (meno di ~26 immagini al secondo per 3 s) si disegnano meno punti, in due scatti
+let quality = 0, frameMs = 16, slowT = 0;
+function watchSpeed(ms) {
+  if (ms > 400 || navigator.webdriver) return;
+  frameMs += (ms - frameMs) * 0.05;
+  slowT = frameMs > 38 ? slowT + ms : 0;
+  if (slowT > 3000 && quality < 2) { quality++; slowT = 0; frameMs = 16; onResize(); }
+}
 onresize = onResize;
 
 // messaggi della tacca: profondità, quanto manca all'incontro dei due tagli, cerniera
@@ -2652,6 +2746,7 @@ function nextHint() {
   if (tree && tree.phase !== 'su') return doneMsg;
   if (canWedge()) return tree.wedge ? 'Cuneo dentro: la pianta \u00E8 sollevata di ' + decimal(tree.th * 180 / Math.PI) + '\u00B0' + (tree.wedge >= 0.045 ? ' \u00B7 Non parte: assottiglia un po\u2019 la cerniera' : ' \u00B7 Batti ancora') : 'Cerniera di ' + decimal(tree.t * 100) + ' cm: ora batti il cuneo per far partire la pianta';
   const v = notchOf(), b = baseCut();
+  if (!rig.cuts.length && leanSel === 4) return leanText();
   if (!rig.cuts.length && leanSel) return ['', 'La pianta pende dalla parte di LATO 0\u00B0: con la tacca l\u00EC, tagliando da dietro il fusto pu\u00F2 spaccarsi', 'La pianta pende dalla parte opposta a LATO 0\u00B0: per farla cadere di qua servir\u00E0 il cuneo', 'La pianta pende di lato: la cerniera deve restare intera'][leanSel];
   if (tree && tree.strapA) return 'Il lembo dietro tiene la pianta: controlla la cerniera (' + decimal(tree.t * 100) + ' cm), poi taglia il lembo da dietro';
   if (v) { const d = sideDir(); return v.d[0] * d[0] + v.d[1] * d[1] < -0.7 ? 'Dietro la tacca: ALTEZZA 2 cm sopra il fondo, poi taglia fino alla cerniera' : 'Tacca fatta: porta LATO dalla parte opposta e INCLINA in piano per il taglio di abbattimento'; }
@@ -2665,6 +2760,7 @@ let last = performance.now(), ready = false, camFix = null;
 function frame(now) {
   requestAnimationFrame(frame);
   if (!ready) return;
+  watchSpeed(now - last);
   const dt = Math.min(0.1, (now - last) / 1e3);
   last = now;
   // tastiera: W/S su e giù, A/D indietro e avanti, Q/E (o frecce su/giù) punta su e giù, Z/X (o frecce) lungo il tronco
@@ -2808,6 +2904,7 @@ function frame(now) {
   else if (LOG.vertical && rig.contact && rig.kd <= 0.03) status(treeHint());
   else if (rig.contact) status(rig.kd > 0.03 ? 'Il puntale tende a salire: tieni salda la motosega' : 'Taglio in corso \u00B7 spinta ' + Math.round(rig.push / 5) * 5 + ' N');
   else if (doneMsg && slot && slot.sep) status(doneMsg);
+  else if (woodOn) status('Tocca una pianta per vedere com\u2019\u00E8 e andarci \u00B7 pad: gira attorno al bosco');
   else if (hintHold > 0) hintHold -= dt;
   else if (LOG.vertical && nextHint()) status(nextHint());
   else status(LOG.vertical ? 'Joystick sinistro: su avanti, gi\u00F9 indietro, destra e sinistra di lato \u00B7 destro: gira la punta \u00B7 LATO: giri attorno al fusto' : 'Joystick sinistro: muovi e dai gas \u00B7 destro: inclina \u00B7 pad sotto: visuale');
@@ -2904,7 +3001,9 @@ function frame(now) {
     camera.position.lerp(cp, k);
     camera.lookAt(center.lerp(look, k));
   }
+  woodCam(dt, center);
   if (camFix) { camera.position.fromArray(camFix, 0); camera.lookAt(camFix[3], camFix[4], camFix[5]); }
+  if (bosco && LOG.vertical) { bosco.unblock(camera.position, center); woodTags(); }
   renderContactShadow();
   renderer.render(scene, camera);
 }
@@ -2934,6 +3033,10 @@ window.__hap = () => haptics;
 window.__sx = () => screenX();
 window.__cam = (...v) => { camFix = v.length ? v : null; };
 window.__dust = dust;
+window.__wood = () => bosco;
+window.__go = (i) => goTree(bosco.trees[i]);
+window.__tags = () => [woodK, woodOn, [...$('#tags').children].map((b) => [b.textContent, b.hidden, b.style.transform])];
+window.__info = () => renderer.info.render;
 window.__scene = (n) => { sceneName = n; reset(); };
 window.__rig = () => rig;
 window.__slide = () => ({ stallT, held, logOff, slidePending: slidePending && slidePending.t, slide, start: LOG.start, end: LOG.end, cuts: rig.cuts.map((c) => +c.z.toFixed(3)) });
