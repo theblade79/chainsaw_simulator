@@ -3,13 +3,13 @@ import * as THREE from 'three';
 import { GroundedSkybox } from 'three/addons/objects/GroundedSkybox.js';
 import { HorizontalBlurShader } from 'three/addons/shaders/HorizontalBlurShader.js';
 import { VerticalBlurShader } from 'three/addons/shaders/VerticalBlurShader.js';
-import { planeBasis, inVoid, SAW, species, KH, LOG, Saw, SCENES, setScene, setBar, segMass, segmentAt } from './physics.js';
+import { clearBody, planeBasis, inVoid, SAW, species, KH, LOG, Saw, SCENES, setScene, setBar, segMass, segmentAt } from './physics.js';
 import { wedgeBody, Body } from './body.js';
 import { Sawdust } from './sawdust.js';
 import { TreeFall, section, sweep } from './fall.js';
 import { Haptics, Gyro, framed } from './sensori.js';
 import { SHAPE, heightOf, trunkAt, crownAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor, breakBranch } from './chioma.js';
-import { Bosco, loadFern } from './bosco.js';
+import { Bosco, loadFern, noiseMap, NORTH, BARK_GLSL, barkMap, barkNormal } from './bosco.js';
 import { Urti, neighbour } from './urti.js';
 
 const $ = (s) => document.querySelector(s);
@@ -325,6 +325,7 @@ const barkMat = [], treeTex = new Map();
 const tex1 = (url, srgb) => { if (!treeTex.has(url)) treeTex.set(url, tex(url, srgb)); return treeTex.get(url); };
 function makeBark(i) {
   const n = NAMES[i], MU = maskU, KU = knotU, UU = upU;
+  const tv = { value: BARK[i].tileV }, nzU = { value: noiseMap() }, northU = { value: new THREE.Vector2(...NORTH) };
   const m = new THREE.MeshStandardMaterial({
     map: tex1(`tex/${n}_col.jpg`, true), normalMap: tex1(`tex/${n}_nor.jpg`), roughnessMap: tex1(`tex/${n}_rgh.jpg`),
     aoMap: tex1(`tex/${n}_ao.jpg`), roughness: 1, aoMapIntensity: 1, normalScale: new THREE.Vector2(1, 1)
@@ -336,7 +337,7 @@ function makeBark(i) {
   const knotCol = { value: new THREE.Color() };
   m.userData.knotCol = knotCol;
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, MU, { inner, chipW, knotCol, knots: KU.k, nKnots: KU.n, lichenAmt: { value: look.lichen }, mossAmt: { value: look.moss }, resin: { value: i === 0 ? 0.7 : look.resin || 0 }, upU: UU });
+    Object.assign(sh.uniforms, MU, { nz: nzU, north: northU, tileV: tv, inner, chipW, knotCol, knots: KU.k, nKnots: KU.n, lichenAmt: { value: look.lichen }, mossAmt: { value: look.moss }, resin: { value: i === 0 ? 0.7 : look.resin || 0 }, upU: UU });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float lz; varying float vLz; varying vec2 vXY;' + SWEEP_GLSL)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -345,7 +346,7 @@ vLz = lz; vXY = position.xy; transformed.xy += leanU * sweepAt(lz);
 transformed = slabBend(transformed);
 #endif`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float rad, chipW, lichenAmt, mossAmt, resin, footU; uniform vec4 upU; uniform vec3 inner, knotCol; uniform vec4 knots[48]; uniform int nKnots; varying float vLz; varying vec2 vXY;' + NOISE_GLSL + MASK_GLSL + `
+      .replace('#include <common>', '#include <common>\nuniform float rad, chipW, lichenAmt, mossAmt, resin, footU; uniform vec4 upU; uniform vec3 inner, knotCol; uniform vec4 knots[48]; uniform int nKnots; varying float vLz; varying vec2 vXY; uniform vec2 north; uniform float tileV;' + BARK_GLSL + NOISE_GLSL + MASK_GLSL + `
 float fbm2(vec2 p) { return 0.5 * vn2(p) + 0.25 * vn2(p * 2.03 + 7.1) + 0.125 * vn2(p * 4.01 + 3.3) + 0.125 * vn2(p * 8.1 + 1.7); }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
   float chip = 0.0, rim = 0.0, th = atan(vXY.y, vXY.x);
@@ -369,7 +370,8 @@ float fbm2(vec2 p) { return 0.5 * vn2(p) + 0.25 * vn2(p * 2.03 + 7.1) + 0.125 * 
     float c = (1.0 - smoothstep(w - 0.001, w, d)) * step(0.0008, w);
     if (c > chip) { chip = c; rim = smoothstep(w - 0.003, w - 0.001, d); }
   }`)
-      .replace('#include <map_fragment>', `#include <map_fragment>
+      .replace('#include <map_fragment>', `
+  vec3 BP = vec3(vXY, vLz); vec2 BUV = vMapUv * tileV;` + barkMap + `
   // superficie in metri (arco, lungo il tronco)
   vec2 sp = vec2(th * rad, vLz);
   float lum = dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15));
@@ -380,13 +382,18 @@ float fbm2(vec2 p) { return 0.5 * vn2(p) + 0.25 * vn2(p * 2.03 + 7.1) + 0.125 * 
   float crev = 1.0 - smoothstep(0.08, 0.3, lum);
   float moss = mossAmt * smoothstep(0.5, 0.72, fbm2(sp * 4.0 + 3.0)) * crev;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.105, 0.026) * (0.7 + 0.6 * vn2(sp * 900.0)), clamp(moss * 1.4, 0.0, 1.0));
+  if (footU > 0.5) {
+    float ms;
+    diffuseColor.rgb = mossOn(diffuseColor.rgb, BP, BUV, barkMoss(BP, north, vLz) * (0.45 + 2.0 * mossAmt), ms);
+    moss = max(moss, ms);
+  }
   float lich = lichenAmt * smoothstep(0.6, 0.66, fbm2(sp * 9.0 + 5.0)) * smoothstep(0.35, 0.6, vn2(sp * 160.0 + 2.0));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.37, 0.39, 0.29) * (0.8 + 0.4 * vn2(sp * 1300.0)), lich * 0.85);
   // terra sul lato di sotto (il tronco è stato trascinato)
   float dirt = smoothstep(-0.55, -0.95, sin(th)) * smoothstep(0.35, 0.65, fbm2(sp * 6.0 + 9.0));
   diffuseColor.rgb *= 1.0 - 0.45 * dirt * (1.0 - footU);
   // piede della pianta: verso terra più scuro, umido e verde
-  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.42, 0.5, 0.33), footU * (1.0 - smoothstep(-0.02, 0.26, vLz + 0.12 * (fbm2(sp * 7.0 + 4.0) - 0.5))));
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.34, 0.39, 0.26), footU * (1.0 - smoothstep(-0.02, 0.26, vLz + 0.12 * (fbm2(sp * 7.0 + 4.0) - 0.5))));
   // cicatrici dei nodi: legno di testa del ramo (anelli, midollo scuro) con il colletto di corteccia attorno
   float knot = 0.0, collar = 0.0;
   for (int i = 0; i < 48; i++) {
@@ -413,7 +420,7 @@ float fbm2(vec2 p) { return 0.5 * vn2(p) + 0.25 * vn2(p * 2.03 + 7.1) + 0.125 * 
   // dentro: corteccia interna; sul bordo il gradino della corteccia fa ombra
   diffuseColor.rgb = mix(diffuseColor.rgb, inner * (0.82 + 0.3 * vn2(vec2(th * rad, vLz) * 700.0)) * (1.0 - 0.45 * rim), chip);`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.55, chip);\n  roughnessFactor = max(roughnessFactor, moss);')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  normal = normalize(mix(normal, nonPerturbedNormal, max(chip * 0.85, knot * 0.7)));');
+      .replace('#include <normal_fragment_maps>', barkNormal() + '\n  normal = normalize(mix(normal, nonPerturbedNormal, max(chip * 0.85, knot * 0.7)));');
   };
   return m;
 }
@@ -1343,6 +1350,7 @@ function buildTree() {
   for (const m of treeG.children) if (m !== trunk) m.frustumCulled = false;
 }
 // ---------------------------------------------------------------- bosco: piante attorno fra cui scegliere (bosco.js)
+const PADTXT = [$('#viewpad small').textContent, $('#viewpad span').textContent];
 let bosco = null, woodOn = false, woodK = 0, woodPick = null, moving = false, foot = null;
 const SPECIE = [...$('#species').options].map((o) => o.textContent);
 // chiamata a ogni reset: prepara il bosco la prima volta e aggiorna la pianta da tagliare
@@ -1352,12 +1360,12 @@ function forest() {
   if (!LOG.vertical) { showWood(false); return; }
   if (!bosco) {
     bosco = new Bosco({ tex, mobile, rand, bark: (k) => ({ map: tex1(`tex/${NAMES[k]}_col.jpg`, true), normalMap: tex1(`tex/${NAMES[k]}_nor.jpg`), roughnessMap: tex1(`tex/${NAMES[k]}_rgh.jpg`), aoMap: tex1(`tex/${NAMES[k]}_ao.jpg`),
-      normalScale: barkMat[k].normalScale, color: barkMat[k].color }), look: (k) => BARK_LOOK[k], rep: barkRep, tileV: (k) => BARK[k].tileV, relief: (k) => BARK[k].relief });
+      normalScale: barkMat[k].normalScale, color: barkMat[k].color }), look: (k) => BARK_LOOK[k], rep: barkRep, tileV: (k) => BARK[k].tileV, relief: (k) => BARK[k].relief, disp: sampleDisp });
     scene.add(bosco.root);
     loadFern(tex).then((f) => { bosco.fern = f; bosco.scatter(); }).catch(() => {});
     plant({ kind, d: diameter, lean: leanV });
   }
-  Object.assign(bosco.active, { kind, d: diameter, lean: [...leanV] });
+  Object.assign(bosco.active, { kind, d: diameter, lean: [...leanV], down: null });
   cable.visible = false;
   startScout();
   // le vicine che oscillavano tornano dritte
@@ -1388,18 +1396,25 @@ const treeText = (t) => Math.round(heightOf(t.d)) + ' m di altezza \u00B7 ' + (l
 function pickTree(t) {
   woodPick = t;
   $('#wcard').hidden = !t;
+  walk.far = !!t && t !== walk.near;
   if (!t) return;
+  $('#wgo').textContent = woodOn && t === walk.near ? 'Taglia questa' : t === bosco.active ? 'Taglia questa' : 'Vai a questa pianta';
+  $('#wno').style.display = woodOn && t === walk.near ? 'none' : '';
   $('#wcard strong').textContent = SPECIE[t.kind] + ' \u00B7 ' + t.d + ' cm';
   $('#wcard span').textContent = treeText(t);
 }
 function showWood(on) {
   if (woodOn === on) return;
   woodOn = on;
+  dropSticks();
+  $('#viewpad small').textContent = on ? 'GUARDATI ATTORNO' : PADTXT[0]; $('#viewpad span').textContent = on ? 'trascina il dito qui o sull\u2019immagine' : PADTXT[1];
+  $('#stickL').previousElementSibling.textContent = on ? 'CAMMINA' : 'MUOVI \u00B7 GAS';
   document.body.classList.toggle('wood', on);
   $('#wbar').hidden = !on;
   if (!on) $('#tags').replaceChildren();
   else {
     stop();
+    walk.near = null; startWalk();
     $('#tags').replaceChildren(...bosco.trees.filter((t) => t.state === 'su').map((t) => {
       const b = document.createElement('button');
       b.textContent = SPECIE[t.kind] + ' ' + t.d; b.className = t === bosco.active ? 'on' : '';
@@ -1417,36 +1432,63 @@ const tagV = new THREE.Vector3();
 function woodTags() {
   if (!woodOn) return;
   camera.updateMatrixWorld();
-  const free = woodK > 0.9, rows = [];
+  const free = woodK > 0.9, rows = [], hr = $('#hint').getBoundingClientRect(), tagTop = (hr.top < innerHeight / 2 ? hr.bottom : $('#stats').getBoundingClientRect().bottom) + 15;
   // le più vicine per prime; se due etichette si coprono, quella dietro sale di una riga
   for (const b of [...$('#tags').children].sort((p, q) => (p.dist || 0) - (q.dist || 0))) {
     const t = b.tree, w = sweep(3.2);
     tagV.set(t.x + bosco.g.position.x + t.lean[0] * w, 3.2, t.z + bosco.g.position.z - t.lean[1] * w).project(camera);
-    b.hidden = !free || t.state !== 'su' || tagV.z > 1 || Math.abs(tagV.x) > 1.1;
+    b.hidden = !free || t.state !== 'su' || t.down || t === walk.near || (1 - tagV.y) / 2 * innerHeight < tagTop || tagV.z > 1 || Math.abs(tagV.x) > 1.1;
     b.dist = tagV.z;
     if (b.hidden) continue;
     const w2 = (b.w2 = b.w2 || b.offsetWidth / 2) + 3, x = clamp2((tagV.x + 1) / 2 * innerWidth, w2, innerWidth - w2);
-    let n = 0;
-    while (rows[n] && rows[n].some(([x2, w3]) => Math.abs(x - x2) < w2 + w3)) n++;
-    (rows[n] = rows[n] || []).push([x, w2]);
-    b.style.transform = `translate(-50%,-50%) translate(${x.toFixed(1)}px,${((1 - tagV.y) / 2 * innerHeight - n * 31).toFixed(1)}px)`;
+    let y = (1 - tagV.y) / 2 * innerHeight, n = 0, h;
+    while (n++ < 12 && (h = rows.find(([x2, w3, y2]) => Math.abs(x - x2) < w2 + w3 && Math.abs(y - y2) < 30))) y = h[2] - 30.5;
+    rows.push([x, w2, y]);
+    b.style.transform = `translate(-50%,-50%) translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
   }
 }
-// vista del bosco: dal bordo, a 3 m da terra, verso il centro
-const woodP = new THREE.Vector3(), woodL = new THREE.Vector3();
+// Vista del bosco: si cammina fra le piante con gli occhi a 1,65 m da terra. Joystick sinistro: avanti, indietro e di lato
+// rispetto a dove si guarda, fino a 2 m/s (passo svelto); pad della visuale (o un dito sull'immagine): ci si guarda attorno
+const woodP = new THREE.Vector3(), woodL = new THREE.Vector3(), walk = { p: [0, 0], yaw: 0, pitch: 0, v: [0, 0], step: 0 };
+const lookBy = (dx, dy) => { walk.yaw += dx * 0.0062; walk.pitch = clamp2(walk.pitch - dy * 0.0048, -0.75, 1.25); };
+function startWalk() {
+  // si parte da dove sta chi taglia, qualche passo indietro, guardando la pianta
+  bosco.active.down = tree && tree.phase !== 'su' ? logsOf(tree) : null;
+  const a = bosco.active, dx = camera.position.x, dz = camera.position.z, l = Math.hypot(dx, dz) || 1;
+  walk.p = bosco.block([a.x + dx / l * 4.2, a.z + dz / l * 4.2]); walk.v = [0, 0];
+  walk.yaw = Math.atan2(a.x - walk.p[0], walk.p[1] - a.z); walk.pitch = 0.1;
+}
+function walkTick(dt) {
+  const L = sticks.stickL, kx = keyAxis('D', 'A') + Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft')), ky = keyAxis('W', 'S') + Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown'));
+  let x = clamp2(curve(L.x) + kx, -1, 1), y = clamp2(curve(L.y) + ky, -1, 1);
+  const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; }
+  // avanti = verso dove si guarda
+  const f = [Math.sin(walk.yaw), -Math.cos(walk.yaw)], V = 2, vx = V * (f[0] * y - f[1] * x), vz = V * (f[1] * y + f[0] * x), k = Math.min(1, dt * 7);
+  walk.v[0] += (vx - walk.v[0]) * k; walk.v[1] += (vz - walk.v[1]) * k;
+  walk.p[0] += walk.v[0] * dt; walk.p[1] += walk.v[1] * dt;
+  bosco.block(walk.p);
+  walk.step += Math.hypot(...walk.v) * dt;
+  // scheda della pianta che si ha davanti; una scelta con l'etichetta resta finché ci si muove verso un'altra
+  const t = bosco.facing(walk.p, f);
+  if (t !== walk.near) { walk.near = t; if (t) pickTree(t); else if (!walk.far) pickTree(null); }
+}
 function woodCam(dt, center) {
   woodK += ((woodOn ? 1 : 0) - woodK) * Math.min(1, dt * 3.5);
   if (woodK < 0.002) woodK = 0;
-  if (!bosco || !LOG.vertical) { sky.position.x = sky.position.z = 0; return; }
+  if (!bosco || !LOG.vertical) { sky.position.x = sky.position.z = 0; saw.visible = true; return; }
   const k = woodK * woodK * (3 - 2 * woodK), g = bosco.g.position;
-  // la foto a 360° è giusta vista dal suo centro: nella vista del bosco il centro si sposta verso la telecamera
+  if (woodOn && !moving) walkTick(dt);
+  // la motosega la si porta con sé: nella vista del bosco non resta appesa in aria accanto alla pianta
+  saw.visible = woodK < 0.5;
   if (k) {
-    const R = (camera.aspect < 1 ? 17 : 15) * (0.7 + 0.3 * zoom);
-    woodP.set(g.x + R * Math.sin(yaw), 3.2 + 3 * Math.max(0, pitch - 0.3), g.z + R * Math.cos(yaw)); woodL.set(g.x, 3.4, g.z);
+    const c = Math.cos(walk.pitch);
+    woodP.set(walk.p[0] + g.x, 1.65 + 0.018 * Math.sin(walk.step * 8.4), walk.p[1] + g.z);
+    woodL.set(Math.sin(walk.yaw) * c, Math.sin(walk.pitch), -Math.cos(walk.yaw) * c).add(woodP);
     camera.position.lerp(woodP, k);
     camera.lookAt(center.lerp(woodL, k));
   }
-  sky.position.x = bosco.mid.value.x = woodP.x * 0.55 * k + g.x * 0.45 * k; sky.position.z = bosco.mid.value.y = woodP.z * 0.55 * k + g.z * 0.45 * k;
+  // la foto a 360° è giusta vista dal suo centro: in gran parte segue chi cammina, così gli alberi lontani non si deformano
+  sky.position.x = bosco.mid.value.x = woodP.x * 0.75 * k + g.x * 0.25 * k; sky.position.z = bosco.mid.value.y = woodP.z * 0.75 * k + g.z * 0.25 * k;
 }
 // una pianta intaccata non si lascia in piedi
 const halfCut = () => tree ? tree.phase !== 'fermo' || tree.lodged : rig.voids.length > 0 || rig.cuts.some((c) => c.p > 0.03);
@@ -1566,6 +1608,11 @@ $('#wnew').onclick = async () => {
   const cv = renderer.domElement, ray = new THREE.Raycaster(), p = new THREE.Vector2();
   let d0 = null;
   cv.addEventListener('pointerdown', (e) => { d0 = [e.clientX, e.clientY, performance.now()]; });
+  // nella vista del bosco ci si guarda attorno anche trascinando il dito sull'immagine
+  let q = null;
+  cv.addEventListener('pointerdown', (e) => { if (woodOn && !q) q = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+  addEventListener('pointermove', (e) => { if (!q || e.pointerId !== q.id || !woodOn) return; lookBy(e.clientX - q.x, e.clientY - q.y); q.x = e.clientX; q.y = e.clientY; });
+  for (const n of ['pointerup', 'pointercancel']) addEventListener(n, (e) => { if (q && e.pointerId === q.id) q = null; });
   cv.addEventListener('pointerup', (e) => {
     if (!d0 || !bosco || !LOG.vertical || moving || Math.hypot(e.clientX - d0[0], e.clientY - d0[1]) > 10 || performance.now() - d0[2] > 500) return;
     ray.setFromCamera(p.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), camera);
@@ -1926,6 +1973,7 @@ function sensUI() {
   vi.textContent = haptics.idle ? 'S\u00EC' : 'No'; vi.classList.toggle('on', haptics.idle && haptics.on); vi.disabled = !haptics.on;
   g.textContent = gyro.on ? 'S\u00EC' : 'No'; g.classList.toggle('on', gyro.on); g.disabled = !gyro.ok;
   z.disabled = !gyro.on;
+  $('#sharp').textContent = sharp ? 'Alta' : 'Auto'; $('#sharp').classList.toggle('on', sharp);
   $('#sensNote').textContent = framed
     ? 'Dentro la pagina di Claude il browser blocca vibrazione e sensori di movimento: funzionano aprendo il simulatore da solo (per esempio da GitHub Pages) o nell\u2019app.'
     : (!haptics.ok ? 'Questo browser non ha la vibrazione (Safari su iPhone non la supporta): arriver\u00E0 con l\u2019app. ' : '') + (!gyro.ok ? 'Questo browser non d\u00E0 l\u2019orientamento del telefono. ' : '') + gyroMsg;
@@ -1941,6 +1989,7 @@ function sensState() {
 $('#sens').onclick = () => { const p = $('#sensp'); p.hidden = !p.hidden; $('#sens').classList.toggle('on', !p.hidden); sensUI(); };
 $('#vibOn').onclick = () => { haptics.set(!haptics.on); if (haptics.on) navigator.vibrate(40); sensUI(); };
 $('#vibIdle').onclick = () => { haptics.setIdle(!haptics.idle); sensUI(); };
+$('#sharp').onclick = () => { sharp = !sharp; try { localStorage.setItem('nitidezza', sharp ? 'alta' : 'auto'); } catch {} sharpBg(); onResize(); sensUI(); };
 $('#gyroOn').onclick = async () => {
   gyroMsg = '';
   if (gyro.on) gyro.disable();
@@ -1964,7 +2013,9 @@ $('#gyroZero').onclick = () => gyro.recenter();
 const keys = new Set();
 const ARC = 60 * Math.PI / 180;
 // stato dei due joystick: dito che li tiene, uscita da -1 a 1 (x verso destra dello schermo, y verso l'alto)
-const sticks = {};
+const sticks = {}, NOSTICK = { id: null, x: 0, y: 0 };
+// lascia i joystick anche se il dito è ancora sopra (quando cambia quello che comandano)
+function dropSticks() { for (const st of Object.values(sticks)) { st.id = null; st.x = st.y = 0; st.el.classList.remove('on'); st.knob.style.transform = ''; } }
 for (const [id, vert] of [['stickL', false], ['stickR', true]]) {
   const el = $('#' + id), knob = el.querySelector('i');
   // vert: solo su e giù; horz: solo destra e sinistra (joystick destro con la pianta in piedi)
@@ -2798,7 +2849,7 @@ $('#cam').onclick = () => { camWant = false; angle = (angle + 1) % views.length;
     vp.classList.add('on');
     two = pts.size === 2 ? pair() : null;
     const now = performance.now();
-    if (pts.size === 1 && now - lastTap < 300) { [yaw, pitch, zoom] = views[angle]; panX = panY = 0; }
+    if (pts.size === 1 && now - lastTap < 300 && !woodOn) { [yaw, pitch, zoom] = views[angle]; panX = panY = 0; }
     lastTap = now;
     e.preventDefault();
   };
@@ -2809,9 +2860,10 @@ $('#cam').onclick = () => { camWant = false; angle = (angle + 1) % views.length;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     p.x = e.clientX; p.y = e.clientY;
     if (pts.size === 1) {
-      if (p.pan) panBy(dx, dy);
+      if (woodOn) lookBy(dx, dy);
+      else if (p.pan) panBy(dx, dy);
       else { yaw -= dx * 0.008; pitch = clamp2(pitch + dy * 0.006, 0.02, 1.3); }
-    } else if (pts.size === 2 && two) {
+    } else if (pts.size === 2 && two && !woodOn) {
       // due dita: la distanza ingrandisce, il centro sposta
       const n = pair();
       zoom = clamp2(zoom * two.d / n.d, 0.45, 1.8);
@@ -2835,7 +2887,10 @@ function onResize() {
   document.documentElement.style.setProperty('--hint-top', Math.round($('#stats').getBoundingClientRect().bottom + 32) + 'px');
   const vpTop = hintTop();
   $('#pads').style.bottom = (innerHeight <= 520 ? 8 : Math.round(innerHeight - vpTop + 4)) + 'px';
-  renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.3 : 1.75) * [1, 0.8, 0.65][quality]);
+  // vista del bosco in verticale: la scheda della pianta sta accanto al joystick, senza coprirlo
+  { const c = $('#wcard'), j = $('#stickL').getBoundingClientRect(), on = woodOn && camera && innerWidth < innerHeight && innerWidth < 700;
+    c.classList.toggle('side', on); c.style.left = on ? Math.round(j.right + 12) + 'px' : ''; c.style.bottom = on ? Math.round(innerHeight - j.bottom) + 'px' : ''; }
+  renderer.setPixelRatio(Math.min(devicePixelRatio, sharp ? (mobile ? 2.6 : 2.5) : DENS[dens]));
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   // obiettivo da telefono: campo orizzontale di almeno 60° anche in verticale
@@ -2855,13 +2910,32 @@ function onResize() {
   camera.updateProjectionMatrix();
 }
 let fitDist = 2.1, pivotV = 0.09;
-// se il telefono non sta dietro (meno di ~26 immagini al secondo per 3 s) si disegnano meno punti, in due scatti
-let quality = 0, frameMs = 16, slowT = 0;
+// Nitidezza: punti disegnati per punto della pagina. Automatica: si parte da 1,6 sul telefono (1,75 sul computer); se per
+// 4 s le immagini arrivano tutte in tempo si sale, se rallentano (meno di ~26 al secondo per 3 s; ~36 sopra la densità
+// di partenza) si scende, e a un livello che è andato lento non si torna più. Alta: sempre quella dello schermo (fino a 2,6)
+const DENS = [0.85, 1.05, 1.3, 1.6, 1.75, 2.1, 2.6];
+let dens = mobile ? 3 : 4, densTop = mobile ? 6 : 5, sharp = false, frameMs = 25, slowT = 0, fastT = 0;
+const dens0 = dens;
+try { sharp = localStorage.getItem('nitidezza') === 'alta'; } catch {}
 function watchSpeed(ms) {
-  if (ms > 400 || navigator.webdriver) return;
+  if (ms > 400 || navigator.webdriver || sharp) return;
   frameMs += (ms - frameMs) * 0.05;
-  slowT = frameMs > 38 ? slowT + ms : 0;
-  if (slowT > 3000 && quality < 2) { quality++; slowT = 0; frameMs = 16; onResize(); }
+  slowT = frameMs > (dens > dens0 ? 28 : 38) ? slowT + ms : 0;
+  fastT = frameMs < 17.6 ? fastT + ms : 0;
+  const d = slowT > (dens > dens0 ? 1500 : 3000) ? -1 : fastT > 4000 && dens < densTop && DENS[dens] < devicePixelRatio ? 1 : 0;
+  if (!d || dens + d < 0) return;
+  if (d < 0) densTop = dens - 1;
+  dens += d; slowT = fastT = 0; frameMs = 25; onResize();
+}
+// sfondo a 360° più definito (6K): solo con la nitidezza alta, perché occupa il doppio della memoria della scheda grafica
+let bg6 = !mobile;
+function sharpBg() {
+  if (bg6 || !sharp || renderer.capabilities.maxTextureSize < 8192) return;
+  bg6 = true;
+  texLoader.load('tex/bg6k.jpg', (t) => {
+    t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter;
+    const m = sky.material, old = m.map; m.map = t; old.dispose();
+  }, undefined, () => { bg6 = false; });
 }
 onresize = onResize;
 
@@ -2900,16 +2974,17 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1e3);
   last = now;
   // tastiera: W/S su e giù, A/D indietro e avanti, Q/E (o frecce su/giù) punta su e giù, Z/X (o frecce) lungo il tronco
-  const kx = keyAxis('D', 'A'), ky = keyAxis('W', 'S');
-  const ta = clamp2(keyAxis('Q', 'E') + Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown')), -1, 1);
-  const tz = clamp2(keyAxis('X', 'Z') + Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft')), -1, 1);
+  // mentre si cammina nel bosco i comandi non muovono la motosega
+  const kx = woodOn ? 0 : keyAxis('D', 'A'), ky = woodOn ? 0 : keyAxis('W', 'S');
+  const ta = woodOn ? 0 : clamp2(keyAxis('Q', 'E') + Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown')), -1, 1);
+  const tz = woodOn ? 0 : clamp2(keyAxis('X', 'Z') + Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft')), -1, 1);
   const relA = rig.a - (LOG.psi || 0);
   if (ta) aTarget = clamp2(clamp2(aTarget + ta * dt * 0.9, relA - 0.08, relA + 0.08), -ARC, ARC);
   if (tz) {
     const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
     setDepth(zTarget + tz * dt * 0.3 * (right.z >= 0 ? 1 : -1));
   }
-  const L = sticks.stickL, R = sticks.stickR, held2 = L.id != null, tilt = R.id == null ? 0
+  const L = woodOn ? NOSTICK : sticks.stickL, R = woodOn ? NOSTICK : sticks.stickR, held2 = L.id != null, tilt = R.id == null ? 0
     // pianta: destra gira la punta a destra (come la si vede); in piano, girarla a destra vuol dire abbassare l'angolo
     : LOG.vertical ? curve(R.x) * (quarter === 2 ? 1 : -1) : curve(R.y);
   // giroscopio (se attivo): il telefono inclinato in avanti o indietro dà l'inclinazione voluta della barra; il
@@ -2960,7 +3035,8 @@ function frame(now) {
   u.th = throttle;
   // taglio della pianta spingendo solo di lato: la catena tira i ramponi contro il fusto e il taglio si fermerebbe lì;
   // chi taglia trattiene la motosega senza pensarci. Per far leva sui ramponi basta spingere anche in avanti
-  if (LOG.vertical && !auto && rig.contactBody && jy && Math.abs(jx) < 0.1) u.jx = -0.4;
+  // E se il corpo della motosega è di fianco al fusto (barra tutta di là), prima la tira indietro da sola
+  if (LOG.vertical && !auto && Math.abs(jx) < 0.35) clearBody(rig, u);
   if (window.__u) Object.assign(u, window.__u); // solo per le prove automatiche
   if (auto && (kx || ky || ta || held2 || tilt)) stop();
   // taglio automatico: barra dritta e giù appena la catena è a pieni giri. Come fa chi taglia di mestiere, la spinta
@@ -3039,8 +3115,8 @@ function frame(now) {
   else if (rig.bog) status('Motore sotto sforzo (' + Math.round(rig.ne / 100) * 100 + ' giri/min) \u00B7 Spingi meno');
   else if (LOG.vertical && rig.contact && rig.kd <= 0.03) status(treeHint());
   else if (rig.contact) status(rig.kd > 0.03 ? 'Il puntale tende a salire: tieni salda la motosega' : 'Taglio in corso \u00B7 spinta ' + Math.round(rig.push / 5) * 5 + ' N');
+  else if (woodOn) status('Joystick: cammina \u00B7 pad: guardati attorno \u00B7 avvicinati a una pianta, o tocca la sua etichetta');
   else if (doneMsg && slot && slot.sep) status(doneMsg);
-  else if (woodOn) status('Tocca una pianta per vedere com\u2019\u00E8 e andarci \u00B7 pad: gira attorno al bosco');
   else if (hintHold > 0) hintHold -= dt;
   else if (LOG.vertical && nextHint()) status(nextHint());
   else status(LOG.vertical ? 'Joystick sinistro: su avanti, gi\u00F9 indietro, destra e sinistra di lato \u00B7 destro: gira la punta \u00B7 LATO: giri attorno al fusto' : 'Joystick sinistro: muovi e dai gas \u00B7 destro: inclina \u00B7 pad sotto: visuale');
@@ -3143,7 +3219,7 @@ function frame(now) {
   }
   woodCam(dt, center);
   if (camFix) { camera.position.fromArray(camFix, 0); camera.lookAt(camFix[3], camFix[4], camFix[5]); }
-  if (bosco && LOG.vertical) { bosco.unblock(camera.position, center); woodTags(); }
+  if (bosco && LOG.vertical) { bosco.unblock(camera.position, center); bosco.near(camera.position); woodTags(); }
   renderContactShadow();
   renderer.render(scene, camera);
 }
@@ -3160,6 +3236,7 @@ Promise.all([loadSpecies(0), loadSpecies(saved.kind || 0), bodyData]).then(() =>
   window.claude?.hot?.snapshot?.(() => ({ kind, diameter, scene: sceneName, zTarget }));
   reset();
   hintHold = 0;
+  sharpBg();
   onResize();
   const go = () => { ready = true; $('#loading').classList.add('done'); };
   if (scene.environment) go(); else { const t = setInterval(() => { if (scene.environment) { clearInterval(t); go(); } }, 50); }
@@ -3182,6 +3259,8 @@ window.__scene = (n) => { sceneName = n; reset(); };
 window.__rig = () => rig;
 window.__slide = () => ({ stallT, held, logOff, slidePending: slidePending && slidePending.t, slide, start: LOG.start, end: LOG.end, cuts: rig.cuts.map((c) => +c.z.toFixed(3)) });
 window.__audio = () => ({ actx, master, engine, cutMix });
+window.__walk = (raw) => raw ? walk : { p: walk.p.map((v) => +v.toFixed(2)), yaw: +walk.yaw.toFixed(2), a: [bosco.active.x, bosco.active.z, bosco.active.d], near: walk.near && bosco.trees.indexOf(walk.near) };
+window.__pads = () => sticks;
 window.__pad = () => ({ L: [sticks.stickL.x, sticks.stickL.y], R: sticks.stickR.y, aTarget, throttle, zTarget, yaw, pitch, zoom, panX, panY });
 window.__sawScreen = () => { const v = new THREE.Vector3(rig.x + 0.2, cy + rig.y + 0.04, rig.z).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; };
 window.__knots = () => logShape.knots;

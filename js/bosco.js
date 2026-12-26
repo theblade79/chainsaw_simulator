@@ -22,6 +22,47 @@ function noiseTexture() {
   const t = new THREE.DataTexture(d, S, S); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
   return t;
 }
+let nzT = null;
+export const noiseMap = () => nzT || (nzT = noiseTexture());
+// Corteccia, in comune fra la pianta che si taglia e quelle attorno. P: punto del fusto in metri (z verso l'alto).
+// - la foto si alterna a chiazze con sé stessa spostata: non si vede più il motivo che si ripete;
+// - grana di pochi mm, per quando si guarda da vicino e i punti della foto diventano grandi;
+// - muschio dal lato in ombra, più fitto verso terra (come sui tronchi della foto a 360°).
+// nzc legge il disturbo lungo x e lungo y e fa la media: continuo tutto attorno al fusto, senza cucitura
+export const BARK_GLSL = `
+uniform sampler2D nz;
+float nzc(vec3 p, float k) { return 0.5 * (texture2D(nz, vec2(p.x * k, p.z * k * 0.7)).r + texture2D(nz, vec2(p.y * k + 0.37, p.z * k * 0.7 + 0.2)).g); }
+const vec2 BSH = vec2(0.37, 0.53);
+vec2 bGx, bGy, bUV; float bFine;
+vec3 barkGrain(vec3 c, vec3 P, vec2 uvm) {
+  float l = dot(c, vec3(0.3, 0.55, 0.15));
+  // fessure più scure e creste più chiare: in un bosco la luce arriva poco in fondo alle fessure
+  c *= mix(0.62, 1.16, smoothstep(0.015, 0.16, l));
+  return c * (0.62 + 0.5 * bFine + 0.26 * texture2D(nz, uvm * vec2(17.0, 11.0)).g);
+}
+// quantità di muschio (0-1): lato in ombra sh (direzione), altezza h da terra
+float barkMoss(vec3 P, vec2 sh, float h) {
+  float side = dot(normalize(P.xy + 1e-5), sh), low = 1.0 - smoothstep(0.3, 4.5, h);
+  float k = smoothstep(-0.25, 0.95, side) * (0.25 + 0.75 * low) + 0.55 * (1.0 - smoothstep(0.0, 0.5, h));
+  return clamp(k, 0.0, 1.0);
+}
+// colore con il muschio: a cuscinetti, prima nelle fessure; w torna la copertura
+vec3 mossOn(vec3 c, vec3 P, vec2 uvm, float amt, out float w) {
+  float a = bFine, b = texture2D(nz, uvm * vec2(11.0, 9.0)).g, l = dot(c, vec3(0.3, 0.55, 0.15));
+  w = smoothstep(0.5, 0.78, amt * 0.62 + 0.9 * (nzc(P.yxz + 0.3, 3.1) - 0.5) + 0.7 * (a - 0.5) + 0.45 * (b - 0.5) + 0.16 * (1.0 - smoothstep(0.02, 0.14, l)));
+  vec3 m = mix(vec3(0.05, 0.062, 0.016), vec3(0.15, 0.165, 0.04), smoothstep(0.3, 0.7, b)) * (0.7 + 0.6 * a);
+  w *= 0.9;
+  return mix(c, m, w);
+}`;
+export const barkMap = `
+  bFine = texture2D(nz, BUV * vec2(5.3, 2.9)).r; bGx = dFdx(vMapUv); bGy = dFdy(vMapUv);
+  // confine frastagliato fra le due letture, così ne basta una per punto
+  bUV = vMapUv + BSH * step(0.5, nzc(BP, 0.8) + 0.35 * (bFine - 0.5));
+  diffuseColor *= textureGrad(map, bUV, bGx, bGy);
+  diffuseColor.rgb = barkGrain(diffuseColor.rgb, BP, BUV);`;
+export const barkNormal = () => THREE.ShaderChunk.normal_fragment_maps.replaceAll('texture2D( normalMap, vNormalMapUv )', 'textureGrad(normalMap, bUV, bGx, bGy)');
+// lato in ombra della pianta: nord, uguale per tutto il bosco (la foto a 360° ha il muschio soprattutto da una parte)
+export const NORTH = [-0.5, 0.866];
 export const COUNT = 10, RADIUS = 9.5, GAP = 4;
 export class Bosco {
   // o: tex(url, srgb), image, mobile, bark(k) -> materiale della corteccia (foto), look(k), rep(k, r), tileV(k), relief(k), rand
@@ -48,7 +89,7 @@ export class Bosco {
     const { tex } = this.o, U = this.gU = {
       mA: { value: tex('tex/suolo_muschio_col.jpg', true) }, nA: { value: tex('tex/suolo_muschio_nor.jpg') },
       mB: { value: tex('tex/suolo_aghi_col.jpg', true) }, nB: { value: tex('tex/suolo_aghi_nor.jpg') },
-      nz: { value: noiseTexture() }, off: this.off, mid: this.mid, tA: { value: new THREE.Color(0.62, 0.74, 0.42) }, tB: { value: new THREE.Color(0.42, 0.36, 0.27) }
+      nz: { value: noiseMap() }, off: this.off, mid: this.mid, tA: { value: new THREE.Color(0.62, 0.74, 0.42) }, tB: { value: new THREE.Color(0.42, 0.36, 0.27) }
     };
     const m = new THREE.MeshPhysicalMaterial({ roughness: 1, specularIntensity: 0.25, transparent: true, depthWrite: false });
     m.onBeforeCompile = (sh) => {
@@ -95,8 +136,24 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   // ---------------------------------------------------------------- materiali delle piante attorno
   bark(k) {
     if (this.barkMats[k]) return this.barkMats[k];
-    const s = this.o.bark(k), m = new THREE.MeshStandardMaterial({ map: s.map, normalMap: s.normalMap, roughnessMap: s.roughnessMap, aoMap: s.aoMap, roughness: 1, vertexColors: true });
-    m.normalScale.copy(s.normalScale); m.color.copy(s.color);
+    const s = this.o.bark(k), L = this.o.look(k), m = new THREE.MeshStandardMaterial({ map: s.map, normalMap: s.normalMap, roughnessMap: s.roughnessMap, aoMap: s.aoMap, roughness: 1, vertexColors: true });
+    m.normalScale.copy(s.normalScale).multiplyScalar(1.2); m.color.copy(s.color);
+    const tv = this.o.tileV(k), U = { nz: { value: noiseMap() }, north: { value: new THREE.Vector2(...NORTH) }, look: { value: new THREE.Vector3(L.moss, L.lichen, tv) } };
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 ax; varying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = ax;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vP; uniform vec2 north; uniform vec3 look;' + BARK_GLSL)
+        .replace('#include <map_fragment>', `
+  vec3 BP = vP; vec2 BUV = vMapUv * look.z;` + barkMap + `
+  float n1 = nzc(BP, 1.9), n3 = texture2D(nz, BUV * vec2(7.0, 6.0)).r;
+  diffuseColor.rgb *= mix(vec3(0.78, 0.8, 0.83), vec3(1.2, 1.13, 1.04), smoothstep(0.3, 0.7, n1));
+  float mk = barkMoss(BP, north, BP.z) * (0.45 + 2.0 * look.x), ms;
+  diffuseColor.rgb = mossOn(diffuseColor.rgb, BP, BUV, mk, ms);
+  float li = look.y * smoothstep(0.56, 0.62, nzc(BP + 1.7, 6.0)) * smoothstep(0.4, 0.6, n3);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33, 0.35, 0.26), li * 0.8);`)
+        .replace('#include <normal_fragment_maps>', barkNormal());
+    };
     return (this.barkMats[k] = m);
   }
   leaf(k) {
@@ -113,21 +170,30 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   // piede del fusto che si allarga nelle radici, negli ultimi 22 cm (sotto la quota più bassa a cui si taglia): 4-6
   // contrafforti larghi, più scuri e muschiosi verso terra
   // live: materiale della pianta che si taglia (la stessa corteccia, con muschio e licheni, senza salti di colore)
-  flare(k, r, live) {
-    const N = 48, M = 8, pos = [], uv = [], col = [], lz = [], ix = [], R = this.rand, { rep, tileV } = this.o, n = 4 + Math.floor(R() * 3), ph = R() * 6.283, lob = Array.from({ length: n }, (_, i) => [ph + 6.283 * i / n + (R() - 0.5) * 0.7, 0.5 + R(), 0.22 + 0.16 * R()]);
+  // In cima coincide con il fusto (stessa foto, stesso rilievo); più giù la foto segue la superficie, così non si stira
+  flare(k, r, live, tone = 1) {
+    const N = live ? 128 : 96, M = live ? 30 : 22, T = 0.21, pos = [], uv = [], col = [], lz = [], ax = [], ix = [], R = this.rand, { rep, tileV, disp, relief } = this.o, n = 5 + Math.floor(R() * 4), ph = R() * 6.283;
+    const lob = Array.from({ length: n }, (_, i) => [ph + 6.283 * i / n + (R() - 0.5) * 0.9, 0.25 + 0.5 * R(), 0.24 + 0.22 * R()]), rl = relief(k), rp = rep(k, r), tv = tileV(k), arc = new Float32Array(N + 1), old = new Float32Array(N + 1);
     for (let j = 0; j <= M; j++) for (let i = 0; i <= N; i++) {
-      const h = 0.24 * (1 - j / M) - 0.02, a = 6.283185 * (i % N) / N, f = Math.max(0, 1 - h / 0.21) ** 2.2;
-      let b = 0.25; for (const [p, w, s] of lob) { const d = Math.atan2(Math.sin(a - p), Math.cos(a - p)); b += w * Math.exp(-d * d / (2 * s * s)); }
-      const q = (r - 0.0045) * (1 + 0.42 * f * b) + 0.02 * f, m = Math.min(1, f * (0.6 + 0.6 * Math.sin(a * 3 + ph) ** 2));
-      pos.push(q * Math.cos(a), q * Math.sin(a), h); uv.push(i / N * rep(k, r), (h + 5) / tileV(k)); lz.push(h);
-      col.push((1 - 0.5 * f) * (1 - 0.35 * m), (1 - 0.5 * f) * (1 - 0.1 * m), (1 - 0.5 * f) * (1 - 0.55 * m));
-      if (j && i < N) { const c = j * (N + 1) + i, z = c - N - 1; ix.push(z, c, z + 1, c, c + 1, z + 1); }
+      const h = T + 0.02 - (T + 0.04) * j / M, a = 6.283185 * (i % N) / N, f = Math.max(0, 1 - h / T);
+      let b = 0.3, c = 0; for (const [p, w, s] of lob) { const d = Math.atan2(Math.sin(a - p), Math.cos(a - p)), e = w * Math.exp(-d * d / (2 * s * s)); b += e; c += e * e; }
+      const g0 = r * (0.3 * f ** 1.7 * b + 0.22 * f ** 4 * c), q0 = r + g0, dl = j ? Math.hypot(q0 - old[i], (T + 0.04) / M) : 0;
+      arc[i] += dl; old[i] = q0;
+      const u = i / N * rp, v = (T + 0.02 - arc[i] + 5) / tv, q = q0 + rl * ((disp(k, u, v) - 0.75) * (1 + f)) - 0.0012 * (1 - Math.min(1, 6 * f)) - (live ? 0 : 0.25 * rl * (1 - f));
+      pos.push(q * Math.cos(a), q * Math.sin(a), h); uv.push(u, v); lz.push(h); ax.push(r * Math.cos(a), r * Math.sin(a), h);
+      const w = tone * (0.62 + 0.38 * h / 0.8) * 0.96 * (1 - 0.3 * f); col.push(w, w, w);
+      if (j && i < N) { const c2 = j * (N + 1) + i, z = c2 - N - 1; ix.push(z, c2, z + 1, c2, c2 + 1, z + 1); }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    if (live) g.setAttribute('lz', new THREE.Float32BufferAttribute(lz, 1));
-    g.setIndex(ix); g.computeVertexNormals();
+    g.setAttribute(live ? 'lz' : 'ax', live ? new THREE.Float32BufferAttribute(lz, 1) : new THREE.Float32BufferAttribute(ax, 3));
+    g.setIndex(ix); g.computeVertexNormals(); this.seam(g, N, M + 1);
     return new THREE.Mesh(g, live || this.bark(k));
+  }
+  // la cucitura fra il primo e l'ultimo lato: stesse normali
+  seam(g, N, rows) {
+    const nr = g.attributes.normal, v = new THREE.Vector3();
+    for (let j = 0; j < rows; j++) { const a = j * (N + 1), b = a + N; v.set(nr.getX(a) + nr.getX(b), nr.getY(a) + nr.getY(b), nr.getZ(a) + nr.getZ(b)).normalize(); nr.setXYZ(a, v.x, v.y, v.z); nr.setXYZ(b, v.x, v.y, v.z); }
   }
   // ---------------------------------------------------------------- una pianta in piedi (non quella che si taglia)
   build(t) {
@@ -136,13 +202,13 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     inner.rotation.x = -Math.PI / 2;
     G.position.set(t.x, 0, t.z);
     // fusto: anelli fitti in basso, dove la curva di quelle che pendono è più stretta
-    const N = 20, hs = [0, 0.8, 1.6]; for (let h = 2.1; h < 5; h += 0.5) hs.push(h); for (let h = 5; h < H; h += 0.9) hs.push(h); hs.push(H);
-    const pos = [], uv = [], col = [], ix = [], R = rep(k, r), up = look(k).up, u0 = up ? up[3] * H : 99, ph = this.rand() * 6.283, tone = 0.88 + 0.24 * this.rand();
+    const N = 32, hs = [0, 0.8, 1.6]; for (let h = 2.1; h < 5; h += 0.5) hs.push(h); for (let h = 5; h < H; h += 0.9) hs.push(h); hs.push(H);
+    const pos = [], uv = [], col = [], ax = [], ix = [], R = rep(k, r), up = look(k).up, u0 = up ? up[3] * H : 99, ph = this.rand() * 6.283, tone = 0.88 + 0.24 * this.rand();
     hs.forEach((h, j) => {
       const s = shift(h), rr = trunkAt(o, h) - 0.25 * relief(k), f = Math.max(0, Math.min(1, (h - u0) / 4)), dark = h < 0.8 ? 0.62 + 0.38 * h / 0.8 : 1;
       for (let i = 0; i <= N; i++) {
         const a = 6.283185 * i / N, q = rr * (1 + 0.012 * Math.cos(2 * a + ph)), n = tone * dark * (0.94 + 0.1 * Math.sin(h * 1.7 + a + ph));
-        pos.push(q * Math.cos(a) + s[0], q * Math.sin(a) + s[1], h); uv.push(i / N * R, (h + 5) / tileV(k));
+        pos.push(q * Math.cos(a) + s[0], q * Math.sin(a) + s[1], h); uv.push(i / N * R, (h + 5) / tileV(k)); ax.push(q * Math.cos(a), q * Math.sin(a), h);
         for (let c = 0; c < 3; c++) col.push(n * (up ? 1 + (up[c] - 1) * f : 1));
         if (j && i < N) { const b = j * (N + 1) + i, z = b - N - 1; ix.push(z, z + 1, b, b, z + 1, b + 1); }
       }
@@ -151,15 +217,52 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(ix); g.computeVertexNormals();
     // la cucitura fra il primo e l'ultimo lato
-    const nr = g.attributes.normal;
-    for (let j = 0; j < hs.length; j++) { const a = j * (N + 1), b = a + N, v = new THREE.Vector3(nr.getX(a) + nr.getX(b), nr.getY(a) + nr.getY(b), nr.getZ(a) + nr.getZ(b)).normalize(); nr.setXYZ(a, v.x, v.y, v.z); nr.setXYZ(b, v.x, v.y, v.z); }
+    g.setAttribute('ax', new THREE.Float32BufferAttribute(ax, 3)); this.seam(g, N, hs.length);
+    t.tone = tone; t.ph = ph;
     const P = treeParts(o, t.seed), broad = isBroad(k), ev = broad ? 3 : 4;
-    inner.add(new THREE.Mesh(g, this.bark(k)), this.flare(k, r), stubMesh(P, this.stubMat, shift), branchMesh(P, this.wood(k), shift, true), cardMesh(P, this.leaf(k), shift, ev, Math.sqrt(ev) * 0.92));
+    inner.add(new THREE.Mesh(g, this.bark(k)), this.flare(k, r, null, tone), stubMesh(P, this.stubMat, shift), branchMesh(P, this.wood(k), shift, true), cardMesh(P, this.leaf(k), shift, ev, Math.sqrt(ev) * 0.92));
     G.add(inner, this.shadowAt(r * 2 + 0.75));
     t.g = G; t.r = r; t.H = H;
     this.g.add(G);
   }
+  // Pianta vicina a chi guarda: fino a 3 m da terra il fusto ha il rilievo vero della corteccia (un punto ogni ~1,5 cm).
+  // Ce n'è una sola alla volta, quella più vicina; se ne prepara un pezzetto per immagine, per non dare scatti
+  near(p) {
+    let best = null, bd = 6;
+    for (const t of this.trees) if (t.g && t.state === 'su') { const d = Math.hypot(t.x + this.g.position.x - p.x, t.z + this.g.position.z - p.z); if (d < bd - (t === this.nearT ? 0.5 : 0)) { bd = d; best = t; } }
+    if (best !== this.nearT) {
+      this.unnear();
+      if (!best) return;
+      const N = 112, M = 190, n = (N + 1) * (M + 1);
+      this.nearT = best;
+      this.job = { t: best, j: 0, N, M, pos: new Float32Array(n * 3), uv: new Float32Array(n * 2), col: new Float32Array(n * 3), ax: new Float32Array(n * 3) };
+    }
+    const J = this.job; if (!J) return;
+    const { t, N, M } = J, k = t.kind, { rep, tileV, relief, disp } = this.o, o = { kind: k, r: t.r, H: t.H, c0: SHAPE[k].c0 * t.H }, R = rep(k, t.r), rl = relief(k), tv = tileV(k), t0 = performance.now();
+    for (; J.j <= M && performance.now() - t0 < 3; J.j++) {
+      const h = 3 * J.j / M, s = sweep(h), rr = trunkAt(o, h), dark = h < 0.8 ? 0.62 + 0.38 * h / 0.8 : 1, e = Math.min(1, (3 - h) / 0.25);
+      for (let i = 0, c = J.j * (N + 1); i <= N; i++, c++) {
+        const a = 6.283185 * i / N, u = i / N * R, v = (h + 5) / tv, q = rr * (1 + 0.012 * Math.cos(2 * a + t.ph)) + rl * (disp(k, u, v) - 0.75) * e - 0.25 * rl * (1 - e) + 0.0004 * e, w = t.tone * dark * (0.94 + 0.1 * Math.sin(h * 1.7 + a + t.ph)), x = q * Math.cos(a), y = q * Math.sin(a);
+        J.pos.set([x + t.lean[0] * s, y + t.lean[1] * s, h], 3 * c); J.ax.set([x, y, h], 3 * c); J.uv[2 * c] = u; J.uv[2 * c + 1] = v; J.col.fill(w, 3 * c, 3 * c + 3);
+      }
+    }
+    if (J.j <= M) return;
+    this.job = null;
+    if (!this.nearIx) { const ix = []; for (let j = 0; j < M; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + N + 1; ix.push(a, a + 1, b, b, a + 1, b + 1); } this.nearIx = new THREE.Uint16BufferAttribute(ix, 1); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(J.pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(J.uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(J.col, 3)); g.setAttribute('ax', new THREE.BufferAttribute(J.ax, 3)); g.setIndex(this.nearIx);
+    g.computeVertexNormals(); this.seam(g, N, M + 1);
+    this.nearM = new THREE.Mesh(g, this.bark(k)); t.g.children[0].add(this.nearM);
+    // il fusto semplice comincia sotto la cima del pezzo dettagliato (anelli 0; 0,8; 1,6; 2,1; 2,6 m...)
+    t.g.children[0].children[0].geometry.setDrawRange(4 * 32 * 6, Infinity);
+  }
+  unnear() {
+    const t = this.nearT; this.job = this.nearT = null;
+    if (!this.nearM) return;
+    this.nearM.removeFromParent(); this.nearM.geometry.dispose(); this.nearM = null;
+    if (t && t.g) t.g.children[0].children[0].geometry.setDrawRange(0, Infinity);
+  }
   drop(t) {
+    if (t === this.nearT) this.unnear();
     for (const g of [t.g, t.relic]) if (g) { this.g.remove(g); g.traverse((o) => { if (o.geometry && o.geometry !== this.blobGeo) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); }
     if (t.relic && t.relic.userData.free) t.relic.userData.free();
     t.g = t.relic = null;
@@ -276,6 +379,32 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
       m.compose(p.set(Math.cos(an) * l, r * 0.6, Math.sin(an) * l), q.setFromEuler(e.set(0, R() * 6.283, (R() - 0.5) * 0.03)), s.set(0.25 + 0.9 * R(), r, r)); T.setMatrixAt(i, m); T.setColorAt(i, c.setScalar(0.5 + 0.8 * R()));
     }
     P.add(T);
+  }
+  // chi cammina (raggio 28 cm) non passa attraverso fusti, ceppi e tronchi a terra; dove il tronco a terra è sottile
+  // (meno di 14 cm) o sta più in alto di 1,9 m passa. p: posizione nel bosco [x, z], corretta sul posto
+  block(p) {
+    const R = 0.28;
+    for (let q = 0; q < 3; q++) for (const t of this.trees) {
+      const push = (x, z, m) => { const dx = p[0] - x, dz = p[1] - z, d = Math.hypot(dx, dz); if (d < m) { const k = d > 1e-6 ? m / d : 0; p[0] = k ? x + dx * k : x + m; p[1] = k ? z + dz * k : z; } };
+      push(t.x, t.z, t.d / 200 * 1.2 + R);
+      const G = t.state === 'su' ? t.down : t.logs, L = G && G[1]; if (!L) continue;
+      const [a, b] = [L.a, L.b], ux = b[0] - a[0], uz = b[1] - a[1], l2 = ux * ux + uz * uz || 1, k = Math.max(0, Math.min(1, ((p[0] - a[0]) * ux + (p[1] - a[1]) * uz) / l2)), w = L.r * (1 - 0.9 * k), y = a[2] + (b[2] - a[2]) * k;
+      if (w > 0.07 && y - w < 1.9) push(a[0] + ux * k, a[1] + uz * k, w + R);
+    }
+    const l = Math.hypot(p[0], p[1]), M = RADIUS + 5; // oltre comincia la foto
+    if (l > M) { p[0] *= M / l; p[1] *= M / l; }
+    return p;
+  }
+  // pianta in piedi più vicina e davanti a chi cammina (d: direzione dello sguardo), entro 2,6 m dalla corteccia
+  facing(p, d) {
+    let best = null, bs = 1e9;
+    for (const t of this.trees) {
+      if (t.state !== 'su' || t.down) continue;
+      const x = t.x - p[0], z = t.z - p[1], l = Math.hypot(x, z), c = (x * d[0] + z * d[1]) / l;
+      if (l - t.d / 200 > 2.6 || c < 0.55) continue;
+      const s = l * (2 - c); if (s < bs) { bs = s; best = t; }
+    }
+    return best;
   }
   // pianta toccata sullo schermo: il fusto più vicino al raggio (fino a 40 cm fuori dal bordo, per il dito)
   hit(ray) {

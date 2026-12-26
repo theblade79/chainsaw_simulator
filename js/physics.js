@@ -149,6 +149,16 @@ SAW.aNose = -0.2;
 // massimo 120 N); la leva sposta quel punto fino a 0,35 m/s e intanto spinge nella sua direzione, a leva tutta spostata
 // con 120 N (una spinta decisa: con tutta la barra nel legno il motore si siede già oltre ~90 N). Inclinazione: fino
 // a 40 N m verso l'angolo voluto. Stime.
+// Corpo della motosega di fianco al fusto (barra tutta oltre la pianta): tornando di lato sbatterebbe contro il legno.
+// Come farebbe chi taglia, prima si scosta e si tira indietro la motosega finché il corpo è libero, poi si torna di lato con la barra
+export function clearBody(rig, u) {
+  const f = -rig.x * Math.cos(rig.a) + (LOG.cy - rig.y) * Math.sin(rig.a), beside = LOG.vertical && f < rig.r && f > -rig.r - 0.45;
+  if (!u.jy || !rig.cl && !rig.contactBody) { rig.cl = false; return u; }
+  rig.cl = beside;
+  if (rig.cl) { u.jy = rig.contactBody ? -0.6 * Math.sign(u.jy) : 0; u.jx = -0.7; }
+  else if (rig.contactBody && Math.abs(u.jx) < 0.1) u.jx = -0.4;
+  return u;
+}
 export var OP = { Fmax: 120, Vmax: 0.5, Tmax: 40, kh: 5000, kr: 800, Tlev: 30, Lr: 0.1 };
 // Massa che si muove: motosega con barra e catena (~8 kg) più gli avambracci (~2 kg); inerzia attorno ai ramponi
 // 0,5 kg m². Le braccia smorzano: 300 N s/m e 28 N m s/rad (circa 0,7 dello smorzamento critico con quella presa).
@@ -161,6 +171,9 @@ OP.Lf = 0.12;
 // 400 N): la segue a pochi centesimi di secondo.
 OP.Fair = 400;
 OP.Fhold = 150;
+// Quando taglia la parte di sopra della barra la catena spinge la motosega verso chi taglia. Ci si mette dietro col corpo
+// (fino a 220 N, stima) e si preme solo quanto basta perché quella spinta resti sotto i tre quarti di quanto si tiene
+OP.Fbody = 220;
 OP.I = 0.5;
 OP.ch = 300;
 OP.cr = 28;
@@ -914,7 +927,7 @@ export class Saw {
       this.A[1] += jy * OP.Vmax * dt;
     }
     if (this.stuck) this.A = [this.x, this.y];
-    let Lx = this.A[0] - this.x, Ly = this.A[1] - this.y;
+    let Lx = this.A[0] - this.x, Ly = this.A[1] - this.y, brace = false;
     if (!u.A && jm > 1e-3) {
       const ux = jx / jm, uy = jy / jm, along = Lx * ux + Ly * uy;
       if (along > 0) { Lx -= along * ux; Ly -= along * uy; }
@@ -924,12 +937,15 @@ export class Saw {
       let top = 0, bot = 0;
       for (let i = 0; i < this.W.length; i++) if (this.W[i].con) { if (SAMPLES[i].kind === 0) top++; else if (SAMPLES[i].kind === 2) bot++; }
       if (u.jx <= 0 && top <= bot) { const fw = Lx * ca + Ly * sa; if (fw > 0) { Lx -= fw * ca; Ly -= fw * sa; } }
-      Px = OP.Fmax * jx;
-      Py = OP.Fmax * jy;
+      brace = top > bot && u.jx > -0.1;
+      const back = Math.max(0, Lx * ca + Ly * sa) * this.kHand;
+      this.ease = brace ? clamp((this.ease ?? 0.45) + (0.75 - back / OP.Fbody) * 5 * dt, 0.12, 1) : top + bot ? 1 : 0.45;
+      Px = OP.Fmax * jx * (brace ? this.ease : 1);
+      Py = OP.Fmax * jy * (brace ? this.ease : 1);
     }
     // le mani spingono al massimo con 120 N, ma per trattenere (per esempio la catena che tira la motosega verso il
     // tronco) tengono un po' di più, fino a 150 N: quando la catena tira più forte la motosega arriva ai ramponi (stima)
-    const Lm = Math.hypot(Lx, Ly), lmax = (u.A ? OP.Fair : jm > 1e-3 ? OP.Fhold : OP.Fmax) / this.kHand;
+    const Lm = Math.hypot(Lx, Ly), lmax = (u.A ? OP.Fair : brace ? OP.Fbody : jm > 1e-3 ? OP.Fhold : OP.Fmax) / this.kHand;
     if ((!u.A || air) && Lm > lmax) { Lx *= lmax / Lm; Ly *= lmax / Lm; }
     if (!u.A) this.A = [this.x + Lx, this.y + Ly];
     // spinta delle mani verso il dito (per il messaggio)
