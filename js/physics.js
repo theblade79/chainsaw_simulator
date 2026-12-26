@@ -479,6 +479,7 @@ export class Saw {
     this.kind = kind2;
     this.sp = species[kind2];
     this.r = d2 / 200;
+    this.st = 0;
     this.prof = prof || (() => this.r);
     // pianta: la sezione inclinata fino a 60° è un'ellisse lunga il doppio del diametro
     this.G = this.r * 1.04 * (LOG.vertical ? 2 : 1) + 0.014;
@@ -907,7 +908,7 @@ export class Saw {
     // in diagonale la spinta delle mani resta al massimo 120 N (e la velocità 0,5 m/s) in qualunque direzione
     // jy: per il tronco orizzontale in su; per la pianta in piedi di lato rispetto a chi taglia (che sta all'angolo psi
     // attorno al fusto: il suo "di lato" nel piano è (-sin psi, cos psi))
-    const ca = Math.cos(this.a), sa = Math.sin(this.a), sp0 = Math.sin(LOG.psi || 0), cp0 = Math.cos(LOG.psi || 0);
+    const ca = Math.cos(this.a), sa = Math.sin(this.a), s0 = (LOG.psi || 0) + this.st, sp0 = Math.sin(s0), cp0 = Math.cos(s0);
     const jx0 = u.jx * ca - u.jy * sp0, jy0 = u.jx * sa + u.jy * cp0, jm0 = Math.hypot(jx0, jy0), js = jm0 > 1 ? 1 / jm0 : 1;
     const jx = jx0 * js, jy = jy0 * js, jm = Math.hypot(jx, jy);
     let Px = 0, Py = 0;
@@ -973,7 +974,14 @@ export class Saw {
     this.x += q[0] * dt;
     this.y += q[1] * dt;
     // i polsi girano la barra al massimo di 60° per parte rispetto a chi taglia
-    const psi = LOG.psi || 0;
+    // Pianta in piedi: con la barra fuori dal legno chi taglia gira anche lui con i piedi (st: quanto si è girato rispetto
+    // al lato scelto), quindi la barra può puntare in qualunque direzione, anche di nuovo verso la pianta dopo averla
+    // attraversata. Nel legno i piedi restano fermi. Sotto i 60° torna a stare di fronte al lato scelto
+    if (LOG.vertical && !this.inLog()) {
+      const rel = this.a - (LOG.psi || 0), want = Math.abs(rel) <= 1.04 ? 0 : rel;
+      this.st = clamp(this.st + clamp(want - this.st, -2.5 * dt, 2.5 * dt), rel - 1.05, rel + 1.05);
+    }
+    const psi = (LOG.psi || 0) + this.st;
     this.a = clamp(this.a + q[2] * dt, psi - 1.05, psi + 1.05);
     if (Math.abs(this.a - psi) >= 1.05) this.q[2] = 0;
     // perno della rotazione voluta: con i ramponi sulla corteccia si ruota su di loro; con il puntale piantato nel legno
@@ -1021,7 +1029,7 @@ export class Saw {
     // accompagna nulla: le piccole oscillazioni della barra non devono trascinare via l'inclinazione.
     if (u.A && !air && u.aT != null && Math.abs(err) > 0.02) {
       const da = this.a - a0;
-      if (da * err > 0) this.aTgt = clamp(this.aTgt + da, (LOG.psi || 0) - 1.05, (LOG.psi || 0) + 1.05);
+      if (da * err > 0) this.aTgt = clamp(this.aTgt + da, psi - 1.05, psi + 1.05);
     }
     // taglio: il legno sotto l'inviluppo dei denti sparisce
     let removed = 0;
