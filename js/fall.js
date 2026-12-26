@@ -189,7 +189,9 @@ export class TreeFall {
     const M = Math.min(this.Mp * f, this.k * Math.max(this.th, 0)), a = this.load(this.th) - Math.sign(this.om) * this.D * this.om ** 2;
     const I = this.Ih + this.m * this.pivot ** 2, U = this.urti;
     if (U) U.step(h);
-    this.om = Math.max(0, this.om + (a - M + (U ? U.tTh : 0)) / I * h);
+    if (this.push > 0) { this.push -= h; if (this.th > this.pushTo) this.push = 0; }
+    const al = (a - M + (U ? U.tTh : 0) + (this.push > 0 ? this.pushM : 0)) / I;
+    this.om = Math.max(0, this.om + al * h);
     // di traverso: il peso fuori asse contro la larghezza della cerniera; col fusto che si abbassa il peso non spinge più
     const Ls = this.m * G * (this.Lc * Math.sin(this.sg) + this.yc * Math.cos(this.sg)) * Math.cos(this.th) + (U ? U.tSg : 0), Rs = this.Ms * f;
     if (this.os === 0 && Math.abs(Ls) <= Rs) this.os = 0;
@@ -207,6 +209,18 @@ export class TreeFall {
     const loose = this.t < 1.5e-3 ? this.th > 0.6 : f <= 0;
     // la cima tocca terra prima che la cerniera ceda (pendii, tacche molto aperte): comunque si passa al corpo libero
     if (loose || this.th > 1.45) return this.release();
+    // fusto tagliato tutto e appoggiato a una vicina: la faccia del taglio poggia sullo spigolo del ceppo e la tiene solo
+    // l'attrito (legno su legno umido ~0,45, stima). Se la spinta di traverso lo supera il piede scivola via
+    if (this.t < 1.5e-3 && this.th > 0.08 && U && U.grip > 0) {
+      const s = Math.sin(this.th), c = Math.cos(this.th), W = this.m * G - U.fz, Rt = this.m * al * this.Lc - U.fx * c - W * s, Rn = W * c - U.fx * s - this.m * this.om ** 2 * this.Lc;
+      this.slipN = Math.max(this.slipN || 0, Rn > 0 ? Math.abs(Rt) / Rn : 9);
+      this.slipT = Math.abs(Rt) > 0.45 * Rn ? (this.slipT || 0) + h : 0;
+      if (this.slipT > 0.03) { this.events.push(['scivola', 1]); return this.release(); }
+    }
+    // in bilico sul ceppo: il peso cade ancora dentro la base e niente la muove più. Si può spingere (shove)
+    this.calm = this.om === 0 && !(this.push > 0) ? (this.calm || 0) + h : 0;
+    if (this.calm > 1.5 && U && U.grip > 0.01 * this.m * G) { this.phase = 'fermo'; this.lodged = true; return; }
+    this.poised = this.calm > 1.5;
     // ferma contro una vicina con la cerniera ancora attaccata
     this.rest = U && U.grip > 0.01 * this.m * G && this.om < 0.004 && this.th - this.th0 > 0.03 && !U.moving ? (this.rest || 0) + h : 0;
     if (this.rest > 1.2) { this.phase = 'fermo'; this.lodged = true; }
@@ -221,6 +235,14 @@ export class TreeFall {
     const rx = p[0] - this.pivot, rz = p[1] - this.hb;
     this.vx = this.om * rz; this.vz = -this.om * rx;
     this.loose = true;
+  }
+  // pianta tagliata rimasta in bilico: una stanga spinge a ~4 m d'altezza con ~300 N (stima); se non basta per il suo peso,
+  // la alzano i cunei battuti dietro. Si smette appena il baricentro ha passato il bordo del ceppo
+  shove() {
+    const need = Math.max(0, -this.load(this.th)) + this.Mp * this.fib;
+    this.hard = 1.25 * need > 1200;
+    this.pushM = Math.max(1200, 1.25 * need); this.pushTo = this.th0 + Math.max(0, (this.pivot - this.qc) / this.Lc) + 0.02;
+    this.push = 12; this.calm = 0; this.poised = false;
   }
   // pianta impigliata: il verricello prende il piede, lo sposta di fianco al ceppo e lo tira indietro (fino a 30 kN)
   winch() {

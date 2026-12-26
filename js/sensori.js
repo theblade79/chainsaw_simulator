@@ -12,19 +12,25 @@ const lerp = (a, b, t) => a + (b - a) * t;
 // vibrazioni misurate alle impugnature. Per la prova DLG 4612 la 044 vibra di più a gas pieno fuori dal legno che
 // tagliando; ma qui il joystick sinistro dà gas pieno ogni volta che si sposta la motosega, e il taglio non si
 // distinguerebbe più.
-// Il vibratore del telefono si può solo accendere e spegnere, e per fermarsi e ripartire gli servono ~20 ms: con pause più
-// corte i colpi si fondono in un ronzio che nella mano sembra più debole, proprio quando dovrebbe essere più forte
-// (misurato sui comandi inviati: sotto sforzo le pause scendevano a 10 ms). Quindi le pause non scendono mai sotto i 20 ms e
-// lo sforzo allunga i colpi: al minimo colpetti radi, gas fuori dal legno colpetti fitti, nel taglio colpi pieni che
-// diventano più lunghi e più lenti quando il motore fatica (coppia / coppia massima), come la motosega che cala di giri.
-// Gli scatti (urti, contraccolpo: accelerazione dell'impugnatura posteriore) allungano il colpo per ~80 ms.
-// Ogni voce: [ms acceso, ms spento]
-const LV = { idle: [9, 61], air0: [11, 45], air1: [16, 34], cut0: [24, 26], cut1: [84, 22], nIdle: 2800, nFree: 13500, Tpk: 4.35, body: 30 };
-export function beat(ne, Te, state, idle = true) {
-  const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t)];
-  if (state === 2) return mix(LV.cut0, LV.cut1, clamp(Te / (0.75 * LV.Tpk), 0, 1));
-  if (state === 1) return mix(LV.air0, LV.air1, clamp((ne - LV.nIdle) / (LV.nFree - LV.nIdle), 0, 1));
-  return idle ? LV.idle : [0, 60];
+// Livelli (frazione accesa di ogni periodo; il vibratore del telefono si può solo accendere e spegnere): minimo 15% (0 con
+// "Vibra al minimo" su No), gas fuori dal legno fino al 30% coi giri, taglio dal 60% al 100% con lo sforzo del motore (coppia /
+// coppia massima). In più gli scatti: l'accelerazione dell'impugnatura posteriore nel moto calcolato della motosega (urti,
+// contraccolpo), tenuta per ~80 ms (30 m/s² = sempre acceso).
+// Il periodo è di 50 ms. Al vibratore servono ~20 ms per fermarsi e ripartire: con pause più corte i colpi si fondono e nella
+// mano la vibrazione cala proprio sotto sforzo. Quindi sopra il 60% la pausa resta di 20 ms e si allunga il colpo, tenendo la
+// stessa frazione; dal 92% in su è continua.
+const LV = { idle: 0.15, air: 0.3, cut0: 0.6, cut1: 1, nIdle: 2800, nFree: 13500, Tpk: 4.35, body: 30 };
+const PERIOD = 50, PAUSE = 20;
+export function level(ne, Te, state, idle = true) {
+  if (state === 2) return lerp(LV.cut0, LV.cut1, clamp(Te / LV.Tpk, 0, 1));
+  if (state === 1) return lerp(LV.idle, LV.air, clamp((ne - LV.nIdle) / (LV.nFree - LV.nIdle), 0, 1));
+  return idle ? LV.idle : 0;
+}
+// frazione accesa -> [ms acceso, ms spento]
+export function beat(d) {
+  if (d > 0.92) return [300, 0];
+  const off = Math.max(PAUSE, PERIOD * (1 - d));
+  return [Math.round(off * d / (1 - d)), Math.round(off)];
 }
 export class Haptics {
   constructor() {
@@ -33,7 +39,7 @@ export class Haptics {
     try { pref = localStorage.getItem('taglio3d.vib') !== '0'; idle = localStorage.getItem('taglio3d.vibIdle') !== '0'; } catch (e) { /* niente memoria */ }
     this.on = this.ok && pref;
     this.idle = idle;
-    this.p = null; this.v = null; this.aBody = 0; this.b = [0, 60]; this.next = 0; this.duty = 0;
+    this.p = null; this.v = null; this.aBody = 0; this.level = 0; this.duty = 0; this.sent = -1; this.next = 0;
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.silence(); });
   }
   set(on) {
@@ -60,23 +66,24 @@ export class Haptics {
       this.v = [vx, vy];
     }
     this.p = [hx, hy];
-    const T = beat(ne, Te, state, this.idle), k = Math.min(1, dt / 0.08), jolt = clamp(this.aBody / LV.body, 0, 1);
-    this.b = [this.b[0] + (T[0] - this.b[0]) * k, this.b[1] + (T[1] - this.b[1]) * k];
-    let [on, off] = this.b;
-    if (jolt > 0.25) { on = Math.max(on, 110 * jolt); off = 22; }
-    this.duty = on / (on + off);
+    // passaggi morbidi (~0,1 s)
+    this.level += (level(ne, Te, state, this.idle) - this.level) * Math.min(1, dt / 0.1);
+    this.duty = clamp(Math.hypot(this.level, this.aBody / LV.body), 0, 1);
     if (!this.on || document.hidden) return;
-    // lo schema nuovo parte alla fine di un colpo intero, mai a metà; solo gli scatti entrano subito
-    if (now < this.next - 8 && !(jolt > 0.6 && !this.hit)) return;
-    this.hit = jolt > 0.6;
-    on = Math.round(on); off = Math.max(20, Math.round(off));
-    if (on < 5) { navigator.vibrate(0); this.next = now + 60; return; }
-    // colpi interi per almeno 140 ms; lo schema ne contiene il doppio, così non resta mai scoperto
-    const n = Math.max(1, Math.ceil(140 / (on + off))), pat = [];
+    // lo schema nuovo parte alla fine di un colpo intero, subito se l'intensità sale di colpo
+    if (now < this.next && this.duty < this.sent + 0.2) return;
+    this.sent = this.duty;
+    const [on, off] = beat(this.duty);
+    if (on < 6) { navigator.vibrate(0); this.next = now + 150; return; }
+    if (!off) { navigator.vibrate(300); this.next = now + 150; return; }
+    // colpi interi per ~150 ms; lo schema ne contiene il doppio, così non resta mai scoperto
+    const n = Math.max(1, Math.round(150 / (on + off))), pat = [];
     this.next = now + n * (on + off);
     for (let q = 0; q < 2 * n; q++) pat.push(on, off);
     navigator.vibrate(pat);
   }
+  // tocco breve: una tacca dell'angolo
+  tick() { if (this.on && !document.hidden) { navigator.vibrate(25); this.next = performance.now() + 90; this.sent = 1; } }
 }
 
 // Giroscopio: il telefono tenuto in verticale si inclina in avanti (parte alta lontano da chi lo tiene) o indietro.
@@ -87,6 +94,7 @@ export class Haptics {
 export class Gyro {
   constructor() {
     this.ok = !framed && 'DeviceOrientationEvent' in window;
+    this.mode = 'angolo'; this.roll = 0; this.rollOk = false; this.so = null; this.soT = 0;
     this.on = false; this.valid = false; this.zero = null; this.theta = 0; this.raw = null; this.seen = 0; this.got = 0;
     this.h = (e) => this.read(e);
   }
@@ -97,7 +105,7 @@ export class Gyro {
       if (typeof D.requestPermission === 'function') { const r = await D.requestPermission(); if (r !== 'granted') return 'negato'; }
     } catch (e) { return 'negato'; }
     addEventListener('deviceorientation', this.h);
-    this.on = true; this.zero = null; this.valid = false; this.raw = null; this.seen = this.got = performance.now();
+    this.on = true; this.zero = null; this.so = null; this.rollOk = false; this.valid = false; this.raw = null; this.seen = this.got = performance.now();
     return 'ok';
   }
   disable() { removeEventListener('deviceorientation', this.h); this.on = false; this.valid = false; }
@@ -108,6 +116,7 @@ export class Gyro {
     const b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
     // verso dell'alto (contrario alla gravità) nel sistema del telefono: x a destra, y in alto, z fuori dallo schermo
     const dx = -Math.cos(b) * Math.sin(g), dy = Math.sin(b), uz = Math.cos(b) * Math.cos(g);
+    this.readRoll(dx, dy);
     // nel sistema dello schermo, se è girato in orizzontale
     const so = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * Math.PI / 180;
     const uy = dx * Math.sin(so) + dy * Math.cos(so);
@@ -122,6 +131,21 @@ export class Gyro {
     this.seen = performance.now();
     this.theta += ((t - this.zero) - this.theta) * Math.min(1, dt / 0.04);
     this.valid = true;
+  }
+  // Quanto il telefono è piegato di lato (rad, a destra positivo) rispetto alla verticale: la dà la gravità, non serve azzerare.
+  // Piegandolo molto il telefono può girare da solo lo schermo: finché non lo si tiene dritto nel verso nuovo, il
+  // riferimento resta quello di prima, così l'angolo non salta
+  readRoll(dx, dy) {
+    const so = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * Math.PI / 180, now = performance.now();
+    this.rollOk = Math.hypot(dx, dy) > 0.35;
+    if (!this.rollOk) return;
+    const at = (o) => Math.atan2(-(dx * Math.cos(o) - dy * Math.sin(o)), dx * Math.sin(o) + dy * Math.cos(o));
+    if (this.so == null) { this.so = so; this.roll = at(so); this.rollT = now; }
+    if (so !== this.so) { if (Math.abs(at(so)) > 0.26) this.soT = now; else if (now - this.soT > 700) this.so = so; } else this.soT = now;
+    const t = at(this.so), d = Math.atan2(Math.sin(t - this.roll), Math.cos(t - this.roll)), dt = Math.min(0.1, (now - (this.rollT || now)) / 1e3);
+    this.rollT = now;
+    // filtro di ~60 ms contro il tremolio della mano
+    this.roll += d * Math.min(1, dt / 0.06); this.roll = Math.atan2(Math.sin(this.roll), Math.cos(this.roll));
   }
   // inclinazione in avanti dall'azzeramento (rad)
   get fwd() { return this.theta; }

@@ -873,6 +873,12 @@ export class Saw {
     for (const w of this.W) if (this.radial(w.x, w.y) < R) return true;
     return false;
   }
+  // la barra è oltre la corteccia, nel legno o nel taglio?
+  deep() {
+    const R = this.r * 1.02 + 0.002;
+    for (const w of this.W) if (this.radial(w.x, w.y) < R) return true;
+    return false;
+  }
   // gira il piano della barra attorno alla sua direzione; la motosega resta alla stessa distanza dal fusto
   setPhi(phi) {
     const psi = LOG.psi || 0, k = Math.cos(this.phi) / Math.cos(phi), c = Math.cos(psi), s = Math.sin(psi);
@@ -891,7 +897,17 @@ export class Saw {
     this.zBlocked = false;
     if (LOG.vertical) {
       const want = u.phi || 0, off = Math.abs(want - this.phi) > 1e-4;
-      if (this.inLog()) this.zBlocked = off || (u.zT != null && Math.abs(u.zT - this.z) > 3 * KH);
+      if (this.inLog()) {
+        // a un dito dalla corteccia, ma non ancora dentro, l'inclinazione si può cambiare finché la barra non tocca il fusto
+        let ok = false;
+        if (off && !this.deep()) {
+          const was = this.phi;
+          this.setPhi(was + clamp(want - was, -1.5 * dt, 1.5 * dt));
+          F = this.frame(); this.place(F);
+          if (this.deep()) { this.setPhi(was); F = this.frame(); this.place(F); } else ok = true;
+        }
+        this.zBlocked = (off && !ok) || (u.zT != null && Math.abs(u.zT - this.z) > 3 * KH && !ok);
+      }
       else {
         if (off) this.setPhi(this.phi + clamp(want - this.phi, -1.5 * dt, 1.5 * dt));
         else if (this.phi) this.E = planeBasis(LOG.psi || 0, this.phi);
@@ -984,6 +1000,12 @@ export class Saw {
       La = clamp(err, -(u.Tm || OP.Tmax) / OP.kr, (u.Tm || OP.Tmax) / OP.kr);
     }
     let q = this.stuck ? [0, 0, 0] : this.solve(F, Lx, Ly, La, run, veff, dt, Px, Py);
+    // nel legno chi taglia accompagna la punta alla stessa velocità dai due lati: verso il taglio già aperto non c'è niente
+    // che la freni e scatterebbe via al doppio della velocità con cui taglia dall'altra parte (u.wMax, rad/s)
+    if (u.wMax && !this.stuck && q[2] * La > 0 && Math.abs(q[2]) > u.wMax) {
+      q = this.solve(F, Lx, Ly, La * u.wMax / Math.abs(q[2]), run, veff, dt, Px, Py);
+      q[2] = clamp(q[2], -u.wMax, u.wMax);
+    }
     if (this.stuck) for (const w of this.W) w.act = false;
     this.q = q;
     const x0 = this.x, y0 = this.y, a0 = this.a;

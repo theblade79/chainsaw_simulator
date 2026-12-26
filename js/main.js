@@ -1189,16 +1189,28 @@ frameG.add(logs);
 const cut = $('#cut'), hint = $('#hint'), tip = hint.textContent;
 // Messaggi: una riga in alto. Uno nuovo si vede per qualche secondo, poi resta solo la "i"; quelli che seguono il taglio
 // (cambiano solo i numeri) restano finché servono, quelli di pericolo sempre. Toccandolo si legge per intero
+let incWas = false; // l'angolo lo comanda il telefono
 let hintKey = '', hintT = 0, hintWarn = false, hintLive = false;
 const status = (m, warn = false) => {
   // col telefono in mano gli stessi consigli, ma detti con i suoi movimenti
   if (arm.on) m = /^Joystick sinistro/.test(m) ? (hand.kind === 'ar' ? 'Tieni premuto GAS e muovi il telefono come la motosega' + (LOG.vertical ? ' \u00B7 piegalo di lato per inclinare la barra' : '') : 'Gira il telefono per girare la punta \u00B7 joystick: sposta la motosega')
     : m.replace(/porta INCLINA a 60\u00B0/, 'piega il telefono di lato di 60\u00B0').replace('INCLINA in piano', 'il telefono dritto').replace('porta LATO dalla parte opposta', 'passa dalla parte opposta').replace('porta LATO', 'girati').replace(/ALTEZZA 2 cm/, 'alzati 2 cm');
+  else if (incWas) m = m.replace(/porta INCLINA a 60\u00B0/, 'piega il telefono a destra di 60\u00B0').replace('INCLINA in piano', 'il telefono dritto');
   if (hint.textContent !== m) hint.textContent = m;
   const k = m.replace(/[\d,]+/g, '#');
   if (k !== hintKey) { hintKey = k; hintT = 0; hint.classList.remove('min', 'full'); }
   if (warn !== hintWarn) { hintWarn = warn; hint.classList.toggle('warn', warn); if (warn) hint.classList.add('full'); else hint.classList.remove('full'); }
 };
+// pianta tagliata che non cade: il messaggio resta finché non la si tira giù
+function treeStop() {
+  const T = tree;
+  if (!T || woodOn || !LOG.vertical) return '';
+  if (T.pull && T.phase !== 'fermo') return 'Il verricello tira via il piede: stai lontano';
+  if (T.poised) return 'In bilico sul ceppo: tocca Spingi la pianta';
+  if (!T.lodged) return '';
+  const hd = T.urti && T.urti.holder;
+  return 'Impigliata' + (hd ? ' in ' + SPECIE[hd.tree.kind].toLowerCase() + ' a ' + Math.round(hd.dist) + ' m' : '') + ': tocca Usa il verricello';
+}
 function hintTick(dt, live) {
   if (hintLive && !live) hintT = Math.max(0, hintT - 2);
   hintLive = live;
@@ -2390,8 +2402,9 @@ function sensUI() {
   v.textContent = haptics.on ? 'S\u00EC' : 'No'; v.classList.toggle('on', haptics.on); v.disabled = !haptics.ok;
   const vi = $('#vibIdle');
   vi.textContent = haptics.idle ? 'S\u00EC' : 'No'; vi.classList.toggle('on', haptics.idle && haptics.on); vi.disabled = !haptics.on;
-  g.textContent = gyro.on ? 'S\u00EC' : 'No'; g.classList.toggle('on', gyro.on); g.disabled = !gyro.ok;
-  z.disabled = !gyro.on; $('#gyroRow').hidden = !gyro.on;
+  g.textContent = !gyro.on ? 'No' : gyro.mode === 'punta' ? 'Punta' : 'Angolo'; g.classList.toggle('on', gyro.on); g.disabled = !gyro.ok;
+  $('#gyroInfo').textContent = !gyro.on ? 'coi joystick: il telefono muove la punta oppure l\u2019angolo della tacca. Tocca per cambiare' : gyro.mode === 'punta' ? 'inclina il telefono in avanti o indietro per muovere la punta' : 'pianta in piedi: telefono dritto = taglio in piano, piegalo a destra per aumentare l\u2019angolo. Nel legno resta bloccato';
+  z.hidden = gyro.mode === 'angolo'; $('#gyroRow').hidden = !gyro.on;
   $('#armInfo').textContent = framed ? 'funziona aprendo il simulatore da solo, in Chrome: qui il browser blocca fotocamera e sensori' : hand.ar ? 'muovi e gira il telefono come se avessi in mano la motosega. Usa la fotocamera per capire dove si trova: serve luce e un po\u2019 di spazio' : hand.rot ? 'qui si possono seguire solo le rotazioni; gli spostamenti restano sul joystick. Per averli tutti apri la pagina in Chrome' : 'questo dispositivo non ha i sensori adatti';
   $('#armOn').disabled = !hand.ar && !hand.rot;
   $('#sharp').textContent = sharp ? 'Alta' : 'Auto'; $('#sharp').classList.toggle('on', sharp);
@@ -2403,6 +2416,7 @@ function sensUI() {
 function sensState() {
   const el = $('#gyroState');
   if (!gyro.on) { el.textContent = 'tieni il telefono come preferisci e tocca Azzera'; return; }
+  if (gyro.mode === 'angolo') { el.textContent = performance.now() - gyro.got > 1500 ? 'nessun dato dal sensore di orientamento' : !gyro.rollOk ? 'telefono troppo piatto: tienilo pi\u00F9 dritto' : 'telefono a ' + Math.round(gyro.roll * 180 / Math.PI) + '\u00B0' + (LOG.vertical ? ' \u00B7 motosega a ' + Math.round(rig.phi * 180 / Math.PI) + '\u00B0' : ' \u00B7 serve la pianta in piedi'); return; }
   if (!gyro.valid) { el.textContent = performance.now() - gyro.got > 1500 ? 'nessun dato dal sensore di orientamento' : 'telefono troppo piatto: tienilo pi\u00F9 dritto'; return; }
   const d = Math.round(gyro.fwd * 180 / Math.PI);
   el.textContent = 'telefono ' + (d > 0 ? 'in avanti ' + d + '\u00B0' : d < 0 ? 'indietro ' + -d + '\u00B0' : 'dritto') + ' \u00B7 punta ' + (rig.a >= 0 ? '+' : '') + Math.round(rig.a * 180 / Math.PI) + '\u00B0';
@@ -2411,15 +2425,24 @@ $('#menuB').onclick = () => { if (arm.on) return stopArm(); const p = $('#sensp'
 $('#vibOn').onclick = () => { haptics.set(!haptics.on); if (haptics.on) navigator.vibrate(40); sensUI(); };
 $('#vibIdle').onclick = () => { haptics.setIdle(!haptics.idle); sensUI(); };
 $('#sharp').onclick = () => { sharp = !sharp; try { localStorage.setItem('nitidezza', sharp ? 'alta' : 'auto'); } catch {} sharpBg(); onResize(); sensUI(); };
-$('#gyroOn').onclick = async () => {
+async function setGyro(mode) {
   gyroMsg = '';
-  if (gyro.on) gyro.disable();
+  if (mode === 'no') gyro.disable();
   else {
-    const r = await gyro.enable();
-    if (r === 'negato') gyroMsg = 'Permesso per i sensori di movimento negato: si pu\u00F2 riattivare dalle impostazioni del browser.';
+    if (!gyro.on) {
+      const k = await gyro.enable();
+      if (k === 'negato') { gyroMsg = 'Permesso per i sensori di movimento negato: si pu\u00F2 riattivare dalle impostazioni del browser.'; return sensUI(); }
+      if (k !== 'ok') return sensUI();
+    }
+    gyro.mode = mode; gyro.recenter(); gyro.seen = gyro.got = performance.now();
   }
+  try { localStorage.setItem('taglio3d.giro', mode); } catch { /* niente memoria */ }
   sensUI();
-};
+}
+// No, Angolo, Punta: a giro
+$('#gyroOn').onclick = () => setGyro(!gyro.on ? 'angolo' : gyro.mode === 'angolo' ? 'punta' : 'no');
+// la scelta resta la volta dopo (su iPhone no: lì il permesso si dà solo con un tocco)
+try { const m = localStorage.getItem('taglio3d.giro'); if (m && m !== 'no' && gyro.ok) setTimeout(() => setGyro(m).then(() => { gyroMsg = ''; }), 0); } catch { /* niente memoria */ }
 $('#gyroZero').onclick = () => gyro.recenter();
 
 // ---------------------------------------------------------------- il telefono come motosega (mano.js)
@@ -2448,6 +2471,7 @@ async function startArm() {
   status(doneMsg); hintHold = 4;
 }
 function stopArm() {
+  if (arm.on) try { const m = localStorage.getItem('taglio3d.giro'); if (m && m !== 'no') setGyro(m); } catch { /* niente memoria */ }
   if (!arm.on) return;
   arm.on = arm.gas = arm.free = false;
   hand.stop();
@@ -2622,6 +2646,9 @@ for (const [id, vert] of [['stickL', false], ['stickR', true]]) {
   };
 }
 // risposta dei joystick: più fine vicino al centro (metà corsa = 38% della spinta o della velocità)
+// velocità con cui la punta gira dentro il legno a joystick pieno, uguale dai due lati (rad/s: ~29°/s, quella con cui l'abete si
+// lascia tagliare a piena leva)
+const TURN = 0.5;
 const curve = (v) => Math.sign(v) * Math.pow(Math.max(0, Math.abs(v) - 0.06) / 0.94, 1.4);
 // joystick sinistro (spinta): più dolce nella prima metà, così le spinte leggere (tuffo, ~20-50 N) si dosano bene:
 // a metà corsa ~26 N, a tre quarti ~62 N, a fondo 120 N
@@ -2677,8 +2704,32 @@ function showDepth() {
 // fusto abbattuto: il cursore dà la lunghezza del pezzo a partire dall'estremità libera, più fine per i pezzi corti
 const pzEnd = () => { const S = segmentsOf(); return S.length ? S.reduce((a, s) => Math.max(a, s.z1), -99) - 0.02 : LOG.end - 0.02; };
 $('#pos').oninput = (e) => { const v = e.target.value / 1000; if (pz) pz.next = null; zTarget = pz ? pzEnd() - v * v * (pzEnd() - zMin()) : zMin() + (zMax() - zMin()) * v; showDepth(); };
-$('#inc').oninput = (e) => { if (auto) stop(); setInc(e.target.value * Math.PI / 180); };
+$('#inc').oninput = (e) => { if (auto) stop(); if (incWas) { setGyro('no'); doneMsg = 'Angolo dal cursore: per tornare al telefono, Menu, Giroscopio'; status(doneMsg); hintHold = 3; } setInc(e.target.value * Math.PI / 180); };
 $('#psi').oninput = (e) => { psiTarget = e.target.value * Math.PI / 180; $('#sideLbl').textContent = e.target.value + '\u00B0'; };
+// Angolo col telefono (menu, Giroscopio: Angolo): il telefono dritto è il taglio in piano, piegato a destra l'angolo cresce
+// grado per grado fino a 60°, a sinistra si chiude. A 0, 30, 45 e 60° c'è una tacca che lo trattiene. Con la barra nel legno
+// l'angolo resta quello; quando esce la motosega raggiunge il telefono con calma, senza salti
+const SNAP = [0, 30, 45, 60];
+let snapAt = null, incFree = 0;
+function gyroInc(dt, inWood) {
+  const on = gyro.on && gyro.mode === 'angolo' && LOG.vertical && !arm.on && !woodOn && !moving, small = $('#incl small');
+  const lock = on && inWood;
+  if (on !== incWas || lock !== gyroInc.lock) { incWas = on; gyroInc.lock = lock; small.textContent = lock ? 'BLOCCATO' : on ? 'TELEFONO' : 'INCLINA'; }
+  if (!on) { snapAt = null; return; }
+  if (inWood) {
+    // entrando, vale l'angolo a cui si trova la barra
+    if (Math.abs(rig.phi - incTarget) > 0.004) setInc(rig.phi);
+    incFree = 0; return;
+  }
+  // appena fuori dal legno aspetta un attimo, per non ributtare la barra contro il fusto
+  if ((incFree += dt) < 0.35 || auto || autoLift || !gyro.rollOk || (tree && tree.phase !== 'su')) return;
+  const d = clamp2(gyro.roll * 180 / Math.PI, -60, 60), a = Math.abs(d), sg = d < 0 ? -1 : 1;
+  const hit = SNAP.find((v) => Math.abs(a - v) < (snapAt === v * sg || (v === 0 && snapAt === 0) ? 4.5 : 3));
+  const at = hit == null ? null : hit * sg || 0;
+  if (at !== snapAt) { if (at != null) haptics.tick(); snapAt = at; }
+  const want = (at ?? Math.round(d)) * Math.PI / 180;
+  if (Math.abs(want - incTarget) > 1e-4) setInc(incTarget + clamp2(want - incTarget, -1.4 * dt, 1.4 * dt));
+}
 function setInc(a) {
   incTarget = a;
   const d = Math.round(a * 180 / Math.PI);
@@ -2943,6 +2994,7 @@ function moveTree(dt) {
   if (!T.slot && (Math.abs(T.th) > 0.002 || T.phase !== 'su')) splitTree();
   for (const [e, k] of T.events) {
     if (e === 'cuneo') knock();
+    else if (e === 'scivola') { crack(0.6, 500); thud(0.8); doneMsg = 'Il piede scivola gi\u00F9 dal ceppo'; status(doneMsg); hintHold = 3; }
     else if (e === 'lembo') crack(0.8, 900);
     else if (e === 'parte' || e === 'spacco') {
       camWant = true; camSide = Math.sin(LOG.psi) * T.d[0] * -1 + Math.cos(LOG.psi) * T.d[1] >= 0 ? 1 : -1;
@@ -3377,7 +3429,7 @@ function stop() {
   cut.classList.remove('active');
   cut.textContent = label();
 }
-const label = () => canPz() ? 'Fai a pezzi' : tree && tree.lodged ? 'Usa il verricello' : rig.brake ? 'Sblocca freno' : rig.stuck ? (!LOG.vertical ? 'Usa la leva' : canWedge() ? 'Batti il cuneo' : 'Spingi la pianta') : auto ? 'Ferma' : canWedge() ? 'Batti il cuneo' : 'Taglio auto';
+const label = () => canPz() ? 'Fai a pezzi' : tree && tree.poised ? 'Spingi la pianta' : tree && tree.lodged ? 'Usa il verricello' : rig.brake ? 'Sblocca freno' : rig.stuck ? (!LOG.vertical ? 'Usa la leva' : canWedge() ? 'Batti il cuneo' : 'Spingi la pianta') : auto ? 'Ferma' : canWedge() ? 'Batti il cuneo' : 'Taglio auto';
 $('#lean').onchange = (e) => { leanSel = e.target.selectedIndex; reset(); };
 $('#species').onchange = async (e) => {
   const k = e.target.selectedIndex;
@@ -3404,6 +3456,7 @@ cut.onclick = () => {
   if (rig.stuck && LOG.vertical) { if (canWedge()) hitWedge(); else { tree.help = 4; knock(); } return stop(); }
   if (rig.stuck) { rig.lever = true; return stop(); }
   if (tree && tree.lodged) { tree.winch(); camWant = true; doneMsg = 'Il verricello sposta il piede di lato e lo tira indietro: stai lontano, fuori dalla linea del cavo'; status(doneMsg); hintHold = 4; return stop(); }
+  if (tree && tree.poised) { tree.shove(); camWant = true; knock(); doneMsg = tree.hard ? 'Troppo pesante per la stanga: la alzo coi cunei da dietro' : 'La spingo con la stanga, da dietro'; status(doneMsg); hintHold = 4; return stop(); }
   if (!auto && canWedge()) { hitWedge(); return; }
   if (!auto && tree && tree.phase !== 'su') return;
   auto = !auto;
@@ -3619,7 +3672,8 @@ function step(now) {
     : LOG.vertical ? curve(R.x) * turnSign() : curve(R.y);
   // giroscopio (se attivo): il telefono inclinato in avanti o indietro dà l'inclinazione voluta della barra; il
   // joystick destro e i tasti hanno la precedenza
-  const gyroTilt = gyro.on && gyro.valid && !tilt && !ta;
+  const gyroTilt = gyro.on && gyro.mode === 'punta' && gyro.valid && !tilt && !ta, inWood = rig.inLog();
+  gyroInc(dt, inWood && rig.deep());
   if (tiltWas && !ta && !tilt && !gyroTilt) aTarget = relA;
   tiltWas = !!(ta || tilt);
   // joystick sinistro: in coordinate del piano di taglio (x avanti o indietro come appare sullo schermo, y su)
@@ -3632,7 +3686,7 @@ function step(now) {
   } else { jx = clamp2(kx + L.x * cL * screenX(), -1, 1); jy = clamp2(ky + L.y * cL, -1, 1); }
   // joystick destro: in aria la punta gira fino a ~50°/s; nel legno la corsa del joystick è la leva (fino a 30 N m)
   if (tilt) {
-    if (rig.touch || rig.contactBody) aTarget = clamp2(relA + tilt * 0.15, aLo, aHi);
+    if (rig.touch || rig.contactBody || inWood) aTarget = clamp2(relA + tilt * 0.15, aLo, aHi);
     else aTarget = clamp2(clamp2(aTarget + tilt * dt * 0.9, relA - 0.15, relA + 0.15), aLo, aHi);
   } else if (gyroTilt) {
     // in avanti la punta scende, indietro sale. In aria la barra segue l'angolo; nel legno la differenza fra telefono
@@ -3658,7 +3712,7 @@ function step(now) {
     }
   }
   // l'inclinazione voluta è rispetto a chi taglia; la fisica la vuole nel sistema del tronco
-  const u = { jx, jy, aT: aTarget + (LOG.psi || 0), zT: LOG.vertical ? axisHeight() : zTarget, phi: incTarget, th: throttle, soft: true };
+  const u = { jx, jy, aT: aTarget + (LOG.psi || 0), zT: LOG.vertical ? axisHeight() : zTarget, phi: incTarget, th: throttle, soft: true, wMax: inWood && (tilt || ta) ? TURN * Math.tanh(1.5 * Math.abs(tilt || ta)) / Math.tanh(1.5) : 0 };
   // gas automatico: pieno mentre si tiene il joystick sinistro (o la muovi coi tasti), minimo quando lo lasci
   const holding = held2 || kx || ky || ta || auto || autoLift;
   if ((holding || (arm.on && arm.gas)) && !pz && document.querySelector('#drawer.open,.chip.open,#sensp:not([hidden])')) closePanels();
@@ -3758,12 +3812,13 @@ function step(now) {
   else if (LOG.vertical && rig.contact && rig.kd <= 0.03) status(treeHint());
   else if (rig.contact) status(rig.kd > 0.03 ? 'Il puntale tende a salire: tieni salda la motosega' : 'Taglio in corso \u00B7 spinta ' + Math.round(rig.push / 5) * 5 + ' N');
   else if (woodOn) status('Joystick: cammina \u00B7 trascina l\u2019immagine: guardati attorno \u00B7 avvicinati a una pianta, o tocca la sua etichetta');
+  else if (treeStop() && (hintHold = Math.max(0, hintHold - dt)) <= 0) status(treeStop());
   else if (doneMsg && slot && slot.sep) status(doneMsg);
   else if (hintHold > 0) hintHold -= dt;
   else if (LOG.vertical && nextHint()) status(nextHint());
   else status(LOG.vertical ? 'Joystick sinistro: su avanti, gi\u00F9 indietro, destra e sinistra di lato \u00B7 destro: gira la punta \u00B7 LATO: giri attorno al fusto \u00B7 trascina l\u2019immagine: visuale' : 'Joystick sinistro: muovi e dai gas \u00B7 destro: inclina \u00B7 trascina l\u2019immagine: visuale');
-  hintTick(dt, rig.contact || rig.touch);
-  $('#degrees').textContent = (Math.sin(relA) > 0.004 ? '+' : '') + Math.round(Math.atan2(Math.sin(relA), Math.cos(relA)) * 180 / Math.PI) + '\u00B0' + (LOG.vertical && Math.abs(rig.phi) > 0.01 ? ' \u00B7 piano ' + Math.round(rig.phi * 180 / Math.PI) + '\u00B0' : '');
+  hintTick(dt, rig.contact || rig.touch || (hintHold <= 0 && !!treeStop()));
+  $('#degrees').textContent = (Math.sin(relA) > 0.004 ? '+' : '') + Math.round(Math.atan2(Math.sin(relA), Math.cos(relA)) * 180 / Math.PI) + '\u00B0';
   $('#load').style.color = rig.zBlocked ? '#ff785a' : '#ffb453';
   $('#rate').textContent = decimal(rig.v);
   $('#time').textContent = decimal(elapsed);
