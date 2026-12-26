@@ -584,7 +584,7 @@ export class Saw {
     if (this.phi) { const E = this.E, X = E[0] * x + E[3] * y, Y = E[1] * x + E[4] * y; z += E[2] * x + E[5] * y; x = X; y = Y; }
     const r2 = x * x + y * y;
     if (r2 > this.rOut2) return false;
-    if (LOG.vertical && (z < LOG.start || z > LOG.end)) return false;
+    if (LOG.vertical && (z < LOG.start || z > LOG.end || (this.above && over(this.above, x, y, z) > 0))) return false;
     if (r2 >= this.rIn2) {
       let t = Math.atan2(y, x);
       if (t < 0) t += 2 * Math.PI;
@@ -601,13 +601,14 @@ export class Saw {
   }
   // Due tagli che si incontrano chiudono un cuneo: il legno sopra un piano e sotto l'altro. Si stacca quando le sue due
   // facce sono tagliate fino alla linea d'incontro (meno di 1,5 cm² ancora attaccati: li strappa la catena).
-  // Restituisce il cuneo staccato; altrimenti this.gap = quanti metri mancano all'incontro (o null).
+  // Restituisce il cuneo staccato; altrimenti this.gap = quanti metri mancano all'incontro (o null) e this.near = il cuneo
+  // più vicino a staccarsi, con la forza sul suo bordo che spezza il legno rimasto.
   wedge() {
-    this.gap = null;
+    this.gap = null; this.near = null;
     const C = this.cuts;
     for (let i = 0; i < C.length; i++) for (let j = 0; j < C.length; j++) {
       const a = C[i], b = C[j];
-      if (i === j || a.sep || b.sep || !(a.tilted || b.tilted)) continue;
+      if (i === j || a.split || b.split || !(a.tilted || b.tilted)) continue;
       const v = { A: a.plane, B: b.plane };
       // la stessa coppia ha già dato il suo cuneo; un taglio già usato può invece staccare un'altra fetta con uno nuovo
       // (tacca allargata o approfondita). Al massimo 4 vuoti diversi: di più il disegno non ne tiene
@@ -618,22 +619,26 @@ export class Saw {
       const d = [sx / sl, sy / sl], t0 = (v.A[3] / v.A[2] - v.B[3] / v.B[2]) / sl;
       // la linea d'incontro deve cadere nel fusto
       if (t0 < -0.9 * this.r || t0 > 0.97 * this.r) continue;
-      let left = 0, reach = -1e9, open = true;
+      let left = 0, reach = -1e9, open = true; const near = { a, b, d, t0, A: v.A, B: v.B, M: 0, done: 1, rest: [] };
       for (const [s, o, up] of [[a, v.B, false], [b, v.A, true]]) {
         const cell = s.hc * s.hc;
-        let n = 0, un = 0;
+        let n = 0, un = 0, far = -1e9; const by = 5 * s.hc, m = Math.ceil(s.G / by) * 2, strip = new Float64Array(m), cells = [];
         for (let k = 0; k < s.inside.length; k++) {
           if (!s.inside[k]) continue;
           const p = s.at(k), h = over(o, p[0], p[1], p[2]);
           if (up ? h < KH : h > -KH) continue;
           n++;
-          if (!s.cut[k]) { un++; reach = Math.max(reach, p[0] * d[0] + p[1] * d[1]); }
+          if (!s.cut[k]) { const q = p[0] * d[0] + p[1] * d[1]; un++; far = Math.max(far, q); cells.push(k); strip[Math.max(0, Math.min(m - 1, Math.floor((p[1] * d[0] - p[0] * d[1]) / by + m / 2)))] += cell / by; }
         }
         if (n * cell < 5e-4 || s.cutIn === 0) open = false;
-        left += un * cell;
+        left += un * cell; reach = Math.max(reach, far);
+        // il legno rimasto lavora a flessione, come una striscia di spessore t: M = resistenza · larghezza · t² / 6
+        for (const t of strip) near.M += this.sp.mor * by * t * t / 6;
+        near.done = Math.min(near.done, 1 - un / Math.max(n, 1));
+        if (un) near.rest.push({ slot: s, cells, miss: far - t0 });
       }
       if (!open) continue;
-      if (left > 1.5e-4) { const g = reach - t0; if (this.gap == null || g < this.gap) this.gap = g; continue; }
+      if (left > 1.5e-4) { const g = reach - t0; if (this.gap == null || g < this.gap) this.gap = g; near.F = near.M / Math.max(0.02, this.r - t0); if (!this.near || near.F < this.near.F) this.near = near; continue; }
       Object.assign(v, { a, b, d, t0, h: (v.A[3] - v.A[0] * d[0] * t0 - v.A[1] * d[1] * t0) / v.A[2] });
       // vuoti più piccoli finiti dentro quello nuovo: si staccano solo le fette in più, sopra e sotto
       const old = this.voids.filter((w) => this.within(w, v));
@@ -660,6 +665,13 @@ export class Saw {
       return v;
     }
     return null;
+  }
+  // spezza il legno che tiene ancora il cuneo: fibre strappate; al prossimo controllo il cuneo si stacca
+  snap(near) {
+    for (const { slot, cells } of near.rest) {
+      for (const k of cells) if (!slot.cut[k]) { slot.cut[k] = 2; slot.cutIn++; slot.row[Math.floor(k / slot.N)]--; }
+      slot.p = slot.area0 ? slot.cutIn / slot.area0 : 0; slot.ver++;
+    }
   }
   // il vuoto w sta tutto dentro v (a meno dello spessore di un solco)?
   within(w, v) {
@@ -1122,7 +1134,10 @@ export class Saw {
         this.pinch(slot, M, lig);
         const c = M > 0 ? lig.yc - lig.bot : lig.top - lig.yc;
         const sigma = lig.A > 0 ? Math.abs(M) * c / Math.max(lig.I, 1e-18) : Infinity;
-        if (sigma >= this.sp.mor || lig.A <= 0) {
+        // pianta, taglio inclinato: il peso spinge il fusto giù lungo il piano, meno l'attrito (0,4). La striscia rimasta
+        // cede di taglio (~1/3 della resistenza a flessione, stima); sotto mezzo cm² si strappa comunque
+        const slip = LOG.vertical && slot.tilted && lig.A < Math.max(5e-5, (this.treeW || 0) * (Math.sin(Math.abs(slot.phi)) - 0.4 * Math.cos(slot.phi)) / (this.sp.mor / 3));
+        if (sigma >= this.sp.mor || lig.A <= 0 || slip) {
           this.torn = slot.torn = lig.A > 0 ? (lig.top - lig.bot) * 1e3 : 0;
           slot.tear();
           slot.breakM = M;
@@ -1141,10 +1156,10 @@ export class Saw {
     let best = 0, bx = 0, by = 0, nx = 0, ny = 0, hx = 0, hy = 0;
     for (let i = 0; i < H.length; i++) {
       const px = H[i][0], py = H[i][1], X = F.ox + px * c - py * s, Y = F.oy + px * s + py * c, d = Math.hypot(X, Y);
-      if (this.phi || this.voids.length) {
+      if (this.phi || this.voids.length || this.above) {
         // piano inclinato: distanza dalla corteccia nel piano (ellisse), lungo la discesa più ripida
         const E = this.E, xh = E[0] * X + E[3] * Y, yh = E[1] * X + E[4] * Y, zh = this.z + E[2] * X + E[5] * Y, rh = Math.hypot(xh, yh);
-        if (rh < 1e-9 || rh > this.r * 1.1 || this.voids.some((v) => inVoid(v, xh, yh, zh))) continue;
+        if (rh < 1e-9 || rh > this.r * 1.1 || (this.above && over(this.above, xh, yh, zh) > 0) || this.voids.some((v) => inVoid(v, xh, yh, zh))) continue;
         let th = Math.atan2(yh, xh);
         if (th < 0) th += 2 * Math.PI;
         const gx = (xh * E[0] + yh * E[1]) / rh, gy = (xh * E[3] + yh * E[4]) / rh, g = Math.hypot(gx, gy), pen = (this.prof(th, zh) - rh) / Math.max(g, 0.2);

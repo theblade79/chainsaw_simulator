@@ -1763,6 +1763,58 @@ function drawOrder(g) {
     else o.renderOrder = o.userData.air ? 2 : 1;
   });
 }
+// Fusto diviso da un taglio inclinato: ogni mesh si taglia davvero sul piano (nello spazio del fusto). keep 1: resta la
+// parte sopra (cade con la pianta), -1: quella sotto (ceppo)
+const cutM = new THREE.Matrix4();
+function clipMesh(o, root, P, keep) {
+  const g = o.geometry, names = Object.keys(g.attributes), A = names.map((n) => g.attributes[n]), pos = g.attributes.position;
+  if (!pos || o.isInstancedMesh) return;
+  o.updateWorldMatrix(true, false);
+  const M = cutM.copy(root.matrixWorld).invert().multiply(o.matrixWorld).elements, n = pos.count, D = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    D[i] = keep * (P[0] * (M[0] * x + M[4] * y + M[8] * z + M[12]) + P[1] * (M[1] * x + M[5] * y + M[9] * z + M[13]) + P[2] * (M[2] * x + M[6] * y + M[10] * z + M[14]) - P[3]);
+  }
+  const src = g.index ? g.index.array : null, m = src ? src.length : n, idx = [], add = names.map(() => []), at = new Map();
+  let extra = 0;
+  const mid = (i, j) => {
+    if (i > j) [i, j] = [j, i];
+    const key = i * n + j;
+    if (at.has(key)) return at.get(key);
+    const t = D[i] / (D[i] - D[j]);
+    A.forEach((a, q) => { for (let c = 0; c < a.itemSize; c++) { const u = a.array[i * a.itemSize + c]; add[q].push(u + (a.array[j * a.itemSize + c] - u) * t); } });
+    at.set(key, n + extra);
+    return n + extra++;
+  };
+  for (let k = 0; k < m; k += 3) {
+    const t = src ? [src[k], src[k + 1], src[k + 2]] : [k, k + 1, k + 2], out = [];
+    for (let q = 0; q < 3; q++) {
+      const a = t[q], b = t[(q + 1) % 3];
+      if (D[a] >= 0) out.push(a);
+      if (D[a] >= 0 !== D[b] >= 0) out.push(mid(a, b));
+    }
+    for (let q = 2; q < out.length; q++) idx.push(out[0], out[q - 1], out[q]);
+  }
+  const h = new THREE.BufferGeometry();
+  names.forEach((nm, q) => { const a = A[q], arr = new a.array.constructor(a.array.length + add[q].length); arr.set(a.array); arr.set(add[q], a.array.length); h.setAttribute(nm, new THREE.BufferAttribute(arr, a.itemSize, a.normalized)); });
+  h.setIndex(idx);
+  if (g !== splinterGeo && g !== toothGeo) g.dispose();
+  o.geometry = h;
+}
+const slantCut = () => tree && tree.slot && tree.slot.tilted ? tree.slot : null;
+function buildSlant(segs) {
+  const P = slantCut().plane;
+  // il tratto che contiene il piano si disegna due volte, una per parte. In cima ci sono anche tutti i tagli inclinati
+  const part = (root, keep) => {
+    for (const s of rig.cuts) s.floor = null;
+    for (const s of segs) buildSegment(s, root, cy, 0, true);
+    for (const s of rig.cuts) { kerfFloor(s); s.floor = null; }
+    const list = []; root.traverse((o) => o.isMesh && list.push(o));
+    for (const o of list) clipMesh(o, root, P, keep);
+  };
+  part(logs, -1);
+  if (!tree.felled) part(fallLog, 1);
+}
 function buildLog() {
   logs.traverse((o) => o.geometry && o.geometry !== splinterGeo && o.geometry !== toothGeo && o.geometry.dispose());
   logs.clear();
@@ -1773,7 +1825,8 @@ function buildLog() {
   syncMasks();
   if (pz) { pzBuild(); logs.traverse((o) => o.isMesh && (o.castShadow = o.receiveShadow = true)); drawOrder(logs); return; }
   const segs = segmentsOf(), ys = cy - rad;
-  for (const s of segs) {
+  if (slantCut()) buildSlant(segs);
+  else for (const s of segs) {
     const half = arch && (s === arch.left || (Math.abs(s.z0 - arch.left.z0) < 1e-6 && Math.abs(s.z1 - arch.left.z1) < 1e-6)) ? 0
       : arch && Math.abs(s.z0 - arch.right.z0) < 1e-6 && Math.abs(s.z1 - arch.right.z1) < 1e-6 ? 1 : -1;
     if (half < 0) { buildSegment(s, tree && tree.slot && s.z0 > tree.hb - 0.01 ? fallLog : logs, cy, 0); continue; }
@@ -1850,6 +1903,7 @@ function reset() {
     if (sceneName === 'pezzi') { sceneName = 'pianta'; zTarget = 0.4; }
     bosco.place(-bosco.active.x, -bosco.active.z); turnSky(0);
   } else if (vacant && !moving) { bosco.drop(bosco.active); bosco.active.state = 'su'; bosco.active.logs = null; }
+  clearMiss(); nearTried = false; halfWarn = null; alarmT = soilT = 0;
   vacant = false; logs.visible = fallG.visible = true; solidPrev = null; solidWas = 0;
   setScene(sceneName);
   logOff = 0; slidePending = slide = null; logs.position.z = 0;
@@ -2091,10 +2145,12 @@ async function startPz() {
   await new Promise((ok) => setTimeout(ok, 270));
   const T = tree, t = bosco.active, l = Math.hypot(T.d[0], T.d[1]) || 1, d = [T.d[0] / l, T.d[1] / l], H = TREE.H, MU = maskU, up = upU.value.clone();
   // il piede vero (faccia del taglio, fibre strappate, bordo della tacca) finisce poco sopra la tacca
-  let top = T.hb;
+  let top = T.slot && T.slot.tilted ? T.slot.z + rad * 1.05 * T.slant : T.hb;
   for (const v of rig.voids) for (let i = 0; i < 36; i++) { const x = rad * Math.cos(i * 0.1745), y = rad * Math.sin(i * 0.1745); if (x * v.d[0] + y * v.d[1] < v.t0) continue; top = Math.max(top, (v.A[3] - v.A[0] * x - v.A[1] * y) / v.A[2], (v.B[3] - v.B[0] * x - v.B[1] * y) / v.B[2]); }
-  const hE = Math.min(1.5, top + 0.05), hC = TREE.crown0 + 0.3 * (H - TREE.crown0), pC = T.at(0, hC - T.hb), pE = T.at(0, hE - T.hb);
-  const X = t.x + T.org[0] + d[0] * pE[0], Z = t.z - T.org[1] - d[1] * pE[0];
+  const hE = Math.min(1.55, top + 0.05), hC = TREE.crown0 + 0.3 * (H - TREE.crown0), pC = T.at(0, hC - T.hb), pE = T.at(0, hE - T.hb);
+  // se il piede è rimasto sopra il ceppo, il fusto si tira avanti quanto basta per posarlo a terra
+  const al = T.org[0] * d[0] + T.org[1] * d[1], tip = al + Math.min(T.at(-rad, T.foot(-rad))[0], T.at(rad, T.foot(rad))[0]), ahead = Math.abs(T.org[0] * d[1] - T.org[1] * d[0]) < 2.2 * rad ? Math.max(0, 1.15 * rad + 0.05 - tip) : 0;
+  const X = t.x + T.org[0] + d[0] * (pE[0] + ahead), Z = t.z - T.org[1] - d[1] * (pE[0] + ahead);
   const [trunkM, stubM, brM, cardM] = treeG.children, own = [...fallLog.children], parts = treeParts(cur(), 11 + kind);
   t.logs = logsOf(T);
   bosco.leave(freezeTree());
@@ -2215,6 +2271,9 @@ function deepest(S) {
   return { pen: best, n, what };
 }
 const poseOf = () => [rig.x, rig.y, rig.a, rig.z, rig.phi, rig.E, rig.st, LOG.psi];
+let soilT = 0, alarm = '', alarmT = 0;
+// avviso che si vede anche mentre si taglia
+const warn = (m, t) => { alarm = m; alarmT = t; };
 function keepOut() {
   const S = solids();
   let hit = S.length || LOG.vertical ? deepest(S) : { pen: 0 };
@@ -2245,6 +2304,9 @@ function keepOut() {
       if (doneMsg) { status(doneMsg); hintHold = 2; }
     }
   }
+  // taglio inclinato troppo basso: la barra arriva a terra prima di finire
+  soilT = LOG.vertical && rig.phi && first.what === 'terra' && throttle > 0.3 ? Math.min(60, soilT + 4) : Math.max(0, soilT - 1);
+  if (soilT > 40) warn('La motosega tocca terra: con questa inclinazione alza ALTEZZA o riduci l\u2019angolo', 1.5);
   solidWas = hit.pen;
   if (hit.pen < 0.004) solidPrev = poseOf();
 }
@@ -2271,11 +2333,12 @@ function spray(dt) {
   rig.chips.clear();
 }
 // ostacoli per i pezzi che cadono: tratti di tronco fermi, pali del cavalletto o tronchetti, altri pezzi
+const overP = (P, x, y, z) => P[0] * x + P[1] * y + P[2] * z - P[3];
 function world() {
   if (LOG.vertical) return { solid: ([wx, wy, wz]) => {
     // fusto (o ceppo) senza i cunei tolti: la via d'uscita più corta è il fondo della tacca, la faccia inclinata o la corteccia
     const x = wx, y = -wz, z = wy, h = Math.hypot(x, y);
-    if (h >= rad || z > (tree && tree.phase !== 'su' ? tree.hb : 3) || rig.voids.some((v) => inVoid(v, x, y, z))) return null;
+    if (h >= rad || (slantCut() ? overP(slantCut().plane, x, y, z) > 0 : z > (tree && tree.phase !== 'su' ? tree.hb : 3)) || rig.voids.some((v) => inVoid(v, x, y, z))) return null;
     let pen = rad - h, n = h > 1e-9 ? [x / h, 0, -y / h] : [1, 0, 0];
     for (const v of rig.voids) {
       const dA = v.A[3] - v.A[0] * x - v.A[1] * y - v.A[2] * z, dB = v.B[0] * x + v.B[1] * y + v.B[2] * z - v.B[3];
@@ -2704,7 +2767,7 @@ function showDepth() {
 // fusto abbattuto: il cursore dà la lunghezza del pezzo a partire dall'estremità libera, più fine per i pezzi corti
 const pzEnd = () => { const S = segmentsOf(); return S.length ? S.reduce((a, s) => Math.max(a, s.z1), -99) - 0.02 : LOG.end - 0.02; };
 $('#pos').oninput = (e) => { const v = e.target.value / 1000; if (pz) pz.next = null; zTarget = pz ? pzEnd() - v * v * (pzEnd() - zMin()) : zMin() + (zMax() - zMin()) * v; showDepth(); };
-$('#inc').oninput = (e) => { if (auto) stop(); if (incWas) { setGyro('no'); doneMsg = 'Angolo dal cursore: per tornare al telefono, Menu, Giroscopio'; status(doneMsg); hintHold = 3; } setInc(e.target.value * Math.PI / 180); };
+$('#inc').oninput = (e) => { if (auto) stop(); if (incWas) { setGyro('no'); doneMsg = 'Angolo dal cursore: per tornare al telefono, Menu, Giroscopio'; status(doneMsg); hintHold = 3; } setInc(Math.abs(e.target.value) < 8 ? 0 : e.target.value * Math.PI / 180); };
 $('#psi').oninput = (e) => { psiTarget = e.target.value * Math.PI / 180; $('#sideLbl').textContent = e.target.value + '\u00B0'; };
 // Angolo col telefono (menu, Giroscopio: Angolo): il telefono dritto è il taglio in piano, piegato a destra l'angolo cresce
 // grado per grado fino a 60°, a sinistra si chiude. A 0, 30, 45 e 60° c'è una tacca che lo trattiene. Con la barra nel legno
@@ -2724,7 +2787,8 @@ function gyroInc(dt, inWood) {
   // appena fuori dal legno aspetta un attimo, per non ributtare la barra contro il fusto
   if ((incFree += dt) < 0.35 || auto || autoLift || !gyro.rollOk || (tree && tree.phase !== 'su')) return;
   const d = clamp2(gyro.roll * 180 / Math.PI, -60, 60), a = Math.abs(d), sg = d < 0 ? -1 : 1;
-  const hit = SNAP.find((v) => Math.abs(a - v) < (snapAt === v * sg || (v === 0 && snapAt === 0) ? 4.5 : 3));
+  // vicino al piano la presa è larga: sotto gli 8° il taglio è in piano
+  const hit = SNAP.find((v) => Math.abs(a - v) < (v === 0 ? (snapAt === 0 ? 9 : 8) : snapAt === v * sg ? 4.5 : 3));
   const at = hit == null ? null : hit * sg || 0;
   if (at !== snapAt) { if (at != null) haptics.tick(); snapAt = at; }
   const want = (at ?? Math.round(d)) * Math.PI / 180;
@@ -2761,8 +2825,10 @@ function notchTick(dt) {
   const ver = rig.cuts.reduce((a, c) => a + c.ver, 0);
   if (ver === pivotN) return;
   pivotN = ver;
+  if (tree && tree.felled) { rig.near = null; return; }
   const v = rig.wedge();
-  if (!v) return;
+  nearTried = false;
+  if (!v) { cut.textContent = label(); return; }
   let kg = 0;
   for (const p of v.pieces) {
     const body = wedgeBody(p, profile(kind, rad), rad, species[kind].rho), group = new THREE.Group(), inner = wedgeMesh(p);
@@ -2784,6 +2850,79 @@ function notchTick(dt) {
   status(doneMsg);
   hintHold = 3;
 }
+// ---------------------------------------------------------------- togliere il cuneo rimasto attaccato
+// Nel fondo della tacca resta spesso una striscia di legno. Forza sul bordo del cuneo che la spezza: rig.near.F (flessione,
+// vedi physics.js). Un colpo d'accetta sul bordo vale ~3 kN; la barra infilata nel taglio a catena ferma fa da leva: ~300 N
+// sull'impugnatura con ~40 cm di braccio, 120 N m (stime)
+const KNOCK = 3000, PRY = 120;
+let nearTried = false, pryT = 0, missT = 0, halfWarn = null;
+const missG = new THREE.Group(), missMat = new THREE.MeshBasicMaterial({ color: 0xff8a1f, transparent: true, opacity: 0.6, depthTest: false, depthWrite: false });
+frameG.add(missG);
+const wedgeHeld = () => LOG.vertical && !pz && !woodOn && !moving && !(tree && tree.felled) && rig.near && rig.near.done > 0.55 ? rig.near : null;
+const canKnock = () => !auto && !nearTried && !!wedgeHeld() && !rig.deep();
+function pullWedge(how) {
+  const N = wedgeHeld();
+  if (!N) return;
+  if (how === 'barra' ? N.M <= PRY : N.F <= KNOCK) {
+    rig.snap(N); clearMiss();
+    crack(0.5, 1200); if (how !== 'barra') knock(); haptics.aBody = 25;
+    return;
+  }
+  // troppo legno: si vede dov'è
+  const w = N.rest.reduce((a, b) => b.miss > a.miss ? b : a), cm = decimal(Math.max(0.1, w.miss * 100)) + ' cm';
+  showMiss(N);
+  doneMsg = 'Ancora attaccato: ' + (w.slot.tilted ? 'al taglio inclinato' : 'al taglio in piano') + ' mancano ' + cm + ' (in arancione)' + (how === 'barra' && N.F <= KNOCK ? ' \u00B7 Con la barra non cede: esci e tocca Togli il cuneo' : ' \u00B7 Taglia ancora l\u00EC');
+  status(doneMsg); hintHold = 6;
+  if (how !== 'barra' || N.F > KNOCK) nearTried = true;
+  cut.textContent = label();
+}
+function clearMiss() { missG.traverse((o) => o.geometry && o.geometry.dispose()); missG.clear(); missT = 0; }
+// il legno ancora da tagliare, a strisce spesse 2 cm, visibile attraverso il fusto
+function showMiss(N) {
+  clearMiss(); missT = 6;
+  for (const { slot, cells } of N.rest) {
+    const { N: n, G, hc } = slot, pos = [], H = 0.01, has = new Set(cells);
+    for (const k of cells) {
+      if (k % n && has.has(k - 1)) continue;
+      let e = k; while ((e + 1) % n && has.has(e + 1)) e++;
+      const x0 = -G + (k % n) * hc, x1 = -G + (e % n + 1) * hc, y0 = -G + Math.floor(k / n) * hc, y1 = y0 + hc;
+      const q = (a, b, c, d) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+      q([x0, y0, H], [x1, y0, H], [x1, y1, H], [x0, y1, H]);
+      q([x0, y1, -H], [x0, y1, H], [x0, y0, H], [x0, y0, -H]); q([x1, y0, -H], [x1, y0, H], [x1, y1, H], [x1, y1, -H]);
+      if (!has.has(k - n)) q([x0, y0, -H], [x1, y0, -H], [x1, y0, H], [x0, y0, H]);
+      if (!has.has(k + n)) q([x1, y1, -H], [x0, y1, -H], [x0, y1, H], [x1, y1, H]);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const m = onPlane(new THREE.Mesh(g, missMat), slot); m.renderOrder = 50; m.frustumCulled = false; missG.add(m);
+  }
+}
+// il dito è sul cuneo? Primo punto della corteccia sotto il dito, nello spazio del fusto
+const wRay = new THREE.Raycaster(), wP = new THREE.Vector2(), wO = new THREE.Vector3(), wD = new THREE.Vector3();
+function onWedge(e) {
+  const N = wedgeHeld();
+  if (!N || rig.deep()) return false;
+  wRay.setFromCamera(wP.set(e.clientX / vw() * 2 - 1, 1 - e.clientY / vh() * 2), camera);
+  frameG.worldToLocal(wO.copy(wRay.ray.origin)); frameG.worldToLocal(wD.copy(wRay.ray.origin).add(wRay.ray.direction)).sub(wO);
+  const a = wD.x ** 2 + wD.y ** 2, b = wO.x * wD.x + wO.y * wD.y, c = wO.x ** 2 + wO.y ** 2 - rad * rad, q = b * b - a * c;
+  if (q < 0 || a < 1e-9) return false;
+  const t = (-b - Math.sqrt(q)) / a, x = wO.x + wD.x * t, y = wO.y + wD.y * t, z = wO.z + wD.z * t;
+  return t > 0 && x * N.d[0] + y * N.d[1] > N.t0 && inVoid(N, x, y, z);
+}
+function wedgeTick(dt, tilt) {
+  if (missT > 0) { missT -= dt; missMat.opacity = Math.min(1, missT) * (0.45 + 0.25 * Math.sin(missT * 7)); if (missT <= 0) clearMiss(); }
+  // leva con la barra: catena ferma, barra in uno dei due tagli, joystick destro tenuto di lato
+  const N = wedgeHeld(), pry = N && !auto && rig.deep() && (rig.slot === N.a || rig.slot === N.b) && rig.v < 1 && Math.abs(tilt) > 0.6;
+  if (!pry) pryT = 0;
+  else if (pryT >= 0 && (pryT += dt) > 0.5) { pryT = -1; pullWedge('barra'); }
+  // taglio inclinato quasi passante: il legno rimasto deve tenere il peso che spinge lungo il taglio (vedi physics.js)
+  if (LOG.vertical && !pz && !rig.treeW && rig.slot && rig.slot.tilted && rig.slot.p > 0.8) rig.treeW = makeTree({ h: rig.slot.z, t0: rad * 0.95, close: 0.02, d: [1, 0] }, rig.slot.z).m * 9.81;
+  // oltre metà fusto senza tacca
+  const sl = rig.slot;
+  if (LOG.vertical && !pz && !auto && !tree && sl && !sl.sep && sl.p > 0.5 && halfWarn !== sl && !rig.voids.length) {
+    halfWarn = sl; haptics.aBody = 25;
+    warn('Oltre met\u00E0 fusto: per la tacca bastavano ' + decimal(200 * rad * NOTCH) + ' cm \u00B7 Se continui la pianta cade dove pende', 4);
+  }
+}
 // Taglio di abbattimento: il taglio in piano vicino al fondo della tacca che lascia la cerniera più sottile
 function backCut() {
   const v = notchOf();
@@ -2800,21 +2939,22 @@ function backCut() {
 const hinge = () => tree && !tree.felled && rig.slot === tree.cut ? tree.t : null;
 // ---------------------------------------------------------------- caduta (fisica in fall.js)
 const closeOf = (v) => v.close ?? Math.atan(Math.abs(v.A[0] * v.d[0] + v.A[1] * v.d[1]) / v.A[2]) + Math.atan(Math.abs(v.B[0] * v.d[0] + v.B[1] * v.d[1]) / v.B[2]);
-function makeTree(v, z) {
+function makeTree(v, z, cutK = 0) {
   // la fessura si ferma ai nodi: a 2,5-4,5 m dal taglio, a caso (stima da foto di fusti spaccati)
-  return new TreeFall({ r: rad, H: TREE.H, hb: z, h: v.h, kind, sp: species[kind], rAt: trunkR, crown: crownL, kerf: 2 * KH, stop: 2.5 + 2 * rand(),
+  return new TreeFall({ r: rad, H: TREE.H, hb: z, h: v.h, kind, sp: species[kind], rAt: trunkR, crown: crownL, cutK, kerf: 2 * KH, stop: 2.5 + 2 * rand(),
     lean: leanV[0] * v.d[0] + leanV[1] * v.d[1], side: -leanV[0] * v.d[1] + leanV[1] * v.d[0], t0: v.t0, close: closeOf(v) });
 }
-function newTree(v, cutSlot) {
-  tree = makeTree(v, cutSlot.z);
+function newTree(v, cutSlot, cutK = 0) {
+  // piano inclinato: la quota è quella del taglio sotto il perno
+  tree = makeTree(v, cutSlot.z + cutK * v.t0, cutK);
   Object.assign(tree, { d: v.d, d0: v.d, cut: cutSlot, slot: null, felled: false, org: [0, 0], roll: new THREE.Quaternion() });
 }
 // la pianta si divide dal ceppo (solo nel disegno, finché la cerniera tiene)
 function splitTree() {
   tree.slot = tree.cut;
   tree.cut.split = true;
-  tree.cut.hinge = true;
-  makeFibres(tree.cut);
+  if (tree.cut.tilted) fib = [];
+  else { tree.cut.hinge = true; makeFibres(tree.cut); }
   buildLog();
 }
 // bordo posteriore della barra dentro il taglio di abbattimento, lungo la direzione della tacca (null se è fuori)
@@ -2966,14 +3106,39 @@ function treeTick(dt) {
   }
   if (tree) moveTree(dt);
 }
+// quota più bassa del taglio nel fusto
+function lowest(sl) {
+  let z = 9;
+  for (let k = 0; k < sl.inside.length; k += 3) if (sl.inside[k]) z = Math.min(z, sl.at(k)[2]);
+  return z;
+}
 // Tagliata tutta, senza cerniera (o senza tacca): la pianta va dove pende, senza niente che la guidi
 function dropTree(sl, why) {
+  alarmT = soilT = 0;
   let x = leanV[0], y = leanV[1];
   if (tree) { const k = tree.th * tree.Lc / tree.gc; x += k * tree.d0[0]; y += k * tree.d0[1]; }
   const l = Math.hypot(x, y) || 1e-9, d0 = tree ? tree.d0 : null, wedge = tree ? tree.wedge : 0, slot = tree ? tree.slot : null;
-  newTree({ h: sl.z, t0: rad * 0.95, close: 0.02, d: [x / l, y / l] }, sl);
-  Object.assign(tree, { blind: why, notch: d0, wedge, slot });
+  // taglio inclinato: pendenza del piano (verso monte). Se è ripido il fusto scivola giù lungo il taglio e la cima resta
+  // indietro, quindi di solito cade verso monte; quando pende molto a valle va di là. Lo dice una prova veloce
+  const E = sl.E, grad = sl.tilted ? [-E[6] / E[8], -E[7] / E[8]] : [0, 0], g = Math.hypot(...grad), base = { h: sl.z, t0: rad * 0.95, close: 0.02 };
+  let d1 = [x / l, y / l], k = grad[0] * d1[0] + grad[1] * d1[1];
+  if (g > 0.45) {
+    d1 = [grad[0] / g, grad[1] / g]; k = g;
+    const P = makeTree({ ...base, d: d1 }, sl.z + g * base.t0, g);
+    P.hinge(0, 0); P.th = P.th0 = P.lean * 0; P.release();
+    for (let i = 0; i < 480 && Math.abs(P.th) < 0.25; i++) P.step(1 / 60);
+    if (P.th < 0) { d1 = [-d1[0], -d1[1]]; k = -g; }
+  }
+  newTree({ ...base, d: d1 }, sl, k);
+  Object.assign(tree, { blind: why, notch: d0, wedge, slot, slant: g });
   tree.hinge(0, 0);
+  if (tree.slides()) {
+    tree.go(); tree.om = 0;
+    if (bosco) startUrti(tree);
+    splitTree(); tree.release();
+    crack(0.5, 500);
+    return;
+  }
   // col baricentro ancora sopra il ceppo resterebbe in bilico: la fa partire una spinta di vento, giusto quanto basta
   const T = tree, need = (T.pivot - T.qc) / T.Lc;
   if (need > 0) T.om = 1.1 * need * Math.sqrt(T.m * 9.81 * T.Lc / T.Ih);
@@ -2998,7 +3163,7 @@ function moveTree(dt) {
     else if (e === 'lembo') crack(0.8, 900);
     else if (e === 'parte' || e === 'spacco') {
       camWant = true; camSide = Math.sin(LOG.psi) * T.d[0] * -1 + Math.cos(LOG.psi) * T.d[1] >= 0 ? 1 : -1;
-      if (e === 'parte') { crack(0.5, 500); T.d = turned(T.d, T.turn || 0); doneMsg = T.blind === 'cerniera' ? 'Cerniera tagliata tutta: la pianta cade dove vuole lei' : 'La pianta parte: togli la barra e allontan\u00E0ti di lato'; }
+      if (e === 'parte') { crack(0.5, 500); T.d = turned(T.d, T.turn || 0); doneMsg = T.blind === 'cerniera' ? 'Cerniera tagliata tutta: la pianta cade dove vuole lei' : T.slides() ? 'Tagliata tutta in pendenza: il fusto scivola gi\u00F9 dal ceppo, stai lontano' : 'La pianta parte: togli la barra e allontan\u00E0ti di lato'; }
       else {
         crack(1.3, 600); crack(1.2, 1500); haptics.aBody = 40;
         doneMsg = 'Il fusto si spacca! La pianta tira in avanti e il legno rimasto (' + decimal(k * 100) + ' cm) \u00E8 troppo spesso per piegarsi';
@@ -3019,7 +3184,7 @@ function moveTree(dt) {
       if (!T.cut.sep) T.cut.tear();
       buildLog();
       T.felled = true;
-      rig.gone.push([T.hb + KH, LOG.end]);
+      if (T.slot && T.slot.tilted) rig.above = T.slot.plane; else rig.gone.push([T.hb + KH, LOG.end]);
     } else if (e === 'ramo') { if (rand() < 0.5) crack(0.25 + 0.1 * k, 1100 + 900 * rand()); }
     else if (e === 'terra') { boom(Math.min(1.6, k / 4)); haptics.aBody = 60; if (T.hung || T.th > 1.2) doneMsg = T.hung ? 'La cima tocca terra, il fusto resta appeso alla lamina' : 'La pianta \u00E8 a terra'; }
   }
@@ -3033,7 +3198,9 @@ function moveTree(dt) {
     doneMsg = 'Pianta a terra ' + dir + ' in ' + decimal(fallTime) + ' s \u00B7 ' + kg + (deg > 6 && T.urti && T.urti.broke > 3 ? ' \u00B7 Deviata dalle piante che ha toccato' : deg > 6 ? ' \u00B7 Pendeva di lato: serve una cerniera intera, pi\u00F9 spessa dalla parte opposta' : '') + ' \u00B7 Ora puoi farla a pezzi';
     const hd = T.urti && T.urti.holder;
     if (T.near && T.near.some((N) => N.phase !== 'su')) doneMsg += ' \u00B7 Ha sradicato una vicina';
+    if (T.slant > 0.1 && T.blind) doneMsg = 'Taglio inclinato di ' + Math.round(Math.atan(T.slant) * 180 / Math.PI) + '\u00B0 passato da parte a parte: ' + (T.slides() ? 'il fusto \u00E8 scivolato gi\u00F9 dal ceppo' : 'la pianta \u00E8 caduta dove pendeva') + ' \u00B7 Per la tacca fermati a 1/5 del diametro \u00B7 Ora puoi farla a pezzi';
     if (T.lodged) doneMsg = 'Impigliata' + (hd ? ' in ' + SPECIE[hd.tree.kind].toLowerCase() + ' ' + hd.tree.d + ' a ' + Math.round(hd.dist) + ' m' : '') + ', ferma a ' + Math.round(T.th * 180 / Math.PI) + '\u00B0 \u00B7 Non andarci sotto e non tagliare la pianta che la regge: tira via il piede col verricello';
+    else if (T.slant > 0.1 && T.blind) { /* gi\u00E0 detto */ }
     else if (T.blind === 'tacca') doneMsg = 'Senza tacca la pianta \u00E8 caduta dove pendeva: serve la tacca per decidere la direzione \u00B7 Ricomincia';
     else if (T.blind === 'cerniera') doneMsg = 'Senza cerniera niente guida la pianta: \u00E8 caduta a ' + Math.round(deg) + '\u00B0 dalla tacca, dove pendeva \u00B7 Lascia sempre 1/10 del diametro \u00B7 Ricomincia';
     if (T.chair) doneMsg = 'Fusto spaccato per ' + decimal(T.c) + ' m (\u00ABbarber chair\u00BB): il piede \u00E8 scattato indietro a ' + decimal(T.kick || 0) + ' m/s, ora \u00E8 a ' + decimal(T.at(-rad, 0)[1]) + ' m da terra \u00B7 Se pende in avanti entra di punta e lascia un lembo dietro \u00B7 Ricomincia';
@@ -3429,7 +3596,7 @@ function stop() {
   cut.classList.remove('active');
   cut.textContent = label();
 }
-const label = () => canPz() ? 'Fai a pezzi' : tree && tree.poised ? 'Spingi la pianta' : tree && tree.lodged ? 'Usa il verricello' : rig.brake ? 'Sblocca freno' : rig.stuck ? (!LOG.vertical ? 'Usa la leva' : canWedge() ? 'Batti il cuneo' : 'Spingi la pianta') : auto ? 'Ferma' : canWedge() ? 'Batti il cuneo' : 'Taglio auto';
+const label = () => canPz() ? 'Fai a pezzi' : tree && tree.poised ? 'Spingi la pianta' : tree && tree.lodged ? 'Usa il verricello' : rig.brake ? 'Sblocca freno' : rig.stuck ? (!LOG.vertical ? 'Usa la leva' : canWedge() ? 'Batti il cuneo' : 'Spingi la pianta') : auto ? 'Ferma' : canWedge() ? 'Batti il cuneo' : canKnock() ? 'Togli il cuneo' : 'Taglio auto';
 $('#lean').onchange = (e) => { leanSel = e.target.selectedIndex; reset(); };
 $('#species').onchange = async (e) => {
   const k = e.target.selectedIndex;
@@ -3458,6 +3625,7 @@ cut.onclick = () => {
   if (tree && tree.lodged) { tree.winch(); camWant = true; doneMsg = 'Il verricello sposta il piede di lato e lo tira indietro: stai lontano, fuori dalla linea del cavo'; status(doneMsg); hintHold = 4; return stop(); }
   if (tree && tree.poised) { tree.shove(); camWant = true; knock(); doneMsg = tree.hard ? 'Troppo pesante per la stanga: la alzo coi cunei da dietro' : 'La spingo con la stanga, da dietro'; status(doneMsg); hintHold = 4; return stop(); }
   if (!auto && canWedge()) { hitWedge(); return; }
+  if (canKnock()) return pullWedge('tasto');
   if (!auto && tree && tree.phase !== 'su') return;
   auto = !auto;
   cut.classList.toggle('active', auto);
@@ -3529,8 +3697,10 @@ $('#cam').onclick = () => { camWant = false; angle = (angle + 1) % views.length;
     panX = clamp2(panX - dx * k, -1.2, 1.2);
     panY = clamp2(panY + dy * k, -0.8, 0.8);
   };
+  let grab = null;
   vp.onpointerdown = (e) => {
     vp.setPointerCapture(e.pointerId);
+    if (!pts.size && onWedge(e)) { grab = { id: e.pointerId, x: e.clientX, y: e.clientY }; closePanels(); e.preventDefault(); return; }
     camWant = false;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey });
     closePanels();
@@ -3542,6 +3712,7 @@ $('#cam').onclick = () => { camWant = false; angle = (angle + 1) % views.length;
   };
   vp.oncontextmenu = (e) => e.preventDefault();
   vp.onpointermove = (e) => {
+    if (grab && grab.id === e.pointerId) { if (Math.hypot(e.clientX - grab.x, e.clientY - grab.y) > 24) { grab = null; pullWedge('dito'); } return; }
     const p = pts.get(e.pointerId);
     if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
@@ -3559,6 +3730,7 @@ $('#cam').onclick = () => { camWant = false; angle = (angle + 1) % views.length;
     }
   };
   vp.onpointerup = vp.onpointercancel = vp.onlostpointercapture = (e) => {
+    if (grab && grab.id === e.pointerId) { grab = null; if (e.type === 'pointerup') pullWedge('dito'); return; }
     if (!pts.delete(e.pointerId)) return;
     two = pts.size === 2 ? pair() : null;
   };
@@ -3637,6 +3809,7 @@ function nextHint() {
   if (!rig.cuts.length && leanSel) return ['', 'La pianta pende dalla parte di LATO 0\u00B0: con la tacca l\u00EC, tagliando da dietro il fusto pu\u00F2 spaccarsi', 'La pianta pende dalla parte opposta a LATO 0\u00B0: per farla cadere di qua servir\u00E0 il cuneo', 'La pianta pende di lato: la cerniera deve restare intera'][leanSel];
   if (tree && tree.strapA) return 'Il lembo dietro tiene la pianta: controlla la cerniera (' + decimal(tree.t * 100) + ' cm), poi taglia il lembo da dietro';
   if (v) { const d = sideDir(); return v.d[0] * d[0] + v.d[1] * d[1] < -0.7 ? 'Dietro la tacca: ALTEZZA 2 cm sopra il fondo, poi taglia fino alla cerniera' : 'Tacca fatta: porta LATO dalla parte opposta e INCLINA in piano per il taglio di abbattimento'; }
+  { const N = wedgeHeld(); if (N && N.F <= KNOCK) return 'Il cuneo \u00E8 attaccato per poco: trascinalo fuori col dito o tocca Togli il cuneo'; }
   if (b && rad - pivotT > rad * NOTCH) return Math.abs(incTarget) > 0.5 ? 'Ora il taglio inclinato: scendi finch\u00E9 incontra quello in piano' : 'Taglio in piano fatto: porta INCLINA a 60\u00B0 per chiudere la tacca';
   return null;
 }
@@ -3674,6 +3847,7 @@ function step(now) {
   // joystick destro e i tasti hanno la precedenza
   const gyroTilt = gyro.on && gyro.mode === 'punta' && gyro.valid && !tilt && !ta, inWood = rig.inLog();
   gyroInc(dt, inWood && rig.deep());
+  wedgeTick(dt, tilt);
   if (tiltWas && !ta && !tilt && !gyroTilt) aTarget = relA;
   tiltWas = !!(ta || tilt);
   // joystick sinistro: in coordinate del piano di taglio (x avanti o indietro come appare sullo schermo, y su)
@@ -3769,7 +3943,8 @@ function step(now) {
     // la pianta non è un pezzo che cade da solo: ci pensa la fisica della caduta (fall.js)
     if (LOG.vertical) {
       const sl = rig.slot;
-      if (sl && !sl.tilted && (!tree || tree.phase !== 'fermo') && !(tree && tree.felled)) {
+      // un taglio inclinato che finisce sotto terra non stacca la pianta
+      if (sl && (!sl.tilted || lowest(sl) > LOG.start + 0.03) && (!tree || tree.phase !== 'fermo') && !(tree && tree.felled)) {
         if (!tree || (tree.phase === 'su' && !notchOf())) dropTree(sl, 'tacca');
         else if (tree.phase === 'su') dropTree(sl, 'cerniera');
       }
@@ -3797,6 +3972,7 @@ function step(now) {
   const slot = rig.slot;
   stallT = held && rig.touch && rig.contactBody && rig.q && Math.abs(rig.q[1]) < 0.005 ? stallT + dt : 0;
   if (rig.brake) status('Contraccolpo: il quarto superiore del puntale ha morso il legno e la barra \u00E8 scattata in su di ' + Math.round(rig.kmax * 180 / Math.PI) + '\u00B0 \u00B7 Freno catena inserito \u00B7 Di punta si entra con la parte bassa del puntale, punta un po\u2019 in su, spingendo poco', true);
+  else if (alarmT > 0 && !rig.stuck) { alarmT -= dt; status(alarm); }
   else if (rig.stuck && LOG.vertical) status('Barra pizzicata: la pianta pende indietro e si \u00E8 seduta sul taglio con ' + Math.round(rig.pinchN) + ' N \u00B7 ' + (canWedge() ? 'Batti il cuneo dietro la barra' : 'Non c\u2019\u00E8 posto per il cuneo: spingi la pianta e togli la barra'), true);
   else if (rig.stuck) status('Barra pizzicata: il legno stringe la catena con ' + Math.round(rig.pinchN) + ' N \u00B7 La catena \u00E8 ferma e la barra non esce', true);
   else if (arch && slot === arch.slot && rig.lever) status('La leva solleva il tronco: il taglio si riapre e la barra esce');
@@ -3975,5 +4151,6 @@ window.__set = (o) => { if (o.gas != null) setGas(o.gas); if (o.aT != null) aTar
 window.__dbg = () => ({ scene: LOG.scene, kd: rig.kd, kmax: rig.kmax, brake: rig.brake, stuck: rig.stuck, pinchN: rig.pinchN, chips: dust.rest.count, air: dust.airborne, cy, ne: rig.ne, v: rig.v, p: rig.p, x: rig.x, y: rig.y, a: rig.a, z: rig.z, cuts: rig.cuts.length, pieces: pieces.map((p) => ({ z0: p.z0, z1: p.z1, x: p.body.x, asleep: p.body.asleep })), arch: !!arch, touch: rig.touch });
 window.__step = () => step3;
 window.__tree = () => tree;
+window.__onWedge = (e) => onWedge(e);
 window.__lean = (x, y) => setLean(x, y);
 window.__fallM = () => fallM.elements.slice();
