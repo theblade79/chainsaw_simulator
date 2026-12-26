@@ -153,10 +153,10 @@ SAW.aNose = -0.2;
 // Come farebbe chi taglia, prima si scosta e si tira indietro la motosega finché il corpo è libero, poi si torna di lato con la barra
 export function clearBody(rig, u) {
   const f = -rig.x * Math.cos(rig.a) + (LOG.cy - rig.y) * Math.sin(rig.a), beside = LOG.vertical && f < rig.r && f > -rig.r - 0.45;
-  if (!u.jy || !rig.cl && !rig.contactBody) { rig.cl = false; return u; }
+  if (!u.jy || !rig.cl && !(rig.bodyT > 0)) { rig.cl = false; return u; }
   rig.cl = beside;
   if (rig.cl) { u.jy = rig.contactBody ? -0.6 * Math.sign(u.jy) : 0; u.jx = -0.7; }
-  else if (rig.contactBody && Math.abs(u.jx) < 0.1) u.jx = -0.4;
+  else if (rig.bodyT > 0 && Math.abs(u.jx) < 0.1) u.jx = -0.4;
   return u;
 }
 export var OP = { Fmax: 120, Vmax: 0.5, Tmax: 40, kh: 5000, kr: 800, Tlev: 30, Lr: 0.1 };
@@ -223,11 +223,14 @@ export var SCENES = {
   // Pianta in piedi: il "tronco" della fisica è la base del fusto, da 10 cm sotto terra a 1,6 m; l'asse è verticale e il
   // piano di taglio orizzontale (y del piano = di lato rispetto a chi taglia). Nessun appoggio: il peso grava sull'asse
   pianta: { start: -0.1, end: 1.6, supports: [], keep: 0, vertical: true },
-  terra: { start: -1.5, end: 1.5, supports: [-1.2, 1.2], keep: 0.11, sleeper: 0.16 }
+  terra: { start: -1.5, end: 1.5, supports: [-1.2, 1.2], keep: 0.11, sleeper: 0.16 },
+  // fusto abbattuto da fare a pezzi: misure e appoggi li mette main.js (startPz). rAt(z): raggio (il fusto si assottiglia),
+  // lying(z): lì il fusto poggia per tutta la lunghezza e non si flette. dig: la catena affonda al massimo di 2 cm nel terreno
+  pezzi: { start: -10, end: 0.35, supports: [], keep: 0, dig: 0.02 }
 };
 export var LOG = { scene: 'cavalletto', cy: 0.9, ...SCENES.cavalletto };
 export function setScene(name) {
-  Object.assign(LOG, { vertical: false }, SCENES[name], { scene: name, psi: 0 });
+  Object.assign(LOG, { vertical: false, rAt: null, lying: null, dig: 0 }, SCENES[name], { scene: name, psi: 0 });
 }
 
 // ---------------------------------------------------------------- barra: inviluppo dei denti nel sistema della motosega
@@ -429,6 +432,7 @@ export function segmentAt(rig, z) {
 export function segMass(rig, z0, z1) {
   const area = Math.PI * rig.r * rig.r;
   let vol = area * (z1 - z0), mz = vol * (z0 + z1) / 2;
+  if (LOG.rAt) { vol = mz = 0; const n = 40, dz = (z1 - z0) / n; for (let i = 0; i < n; i++) { const z = z0 + (i + 0.5) * dz, v = Math.PI * LOG.rAt(z) ** 2 * dz; vol += v; mz += v * z; } }
   for (const s of rig.cuts) if (!s.sep && s.z > z0 && s.z < z1) {
     const dv = s.cutIn * s.hc * s.hc * SAW.kerf;
     vol -= dv;
@@ -443,6 +447,16 @@ export function momentAt(rig, z) {
   // con la caduta)
   if (LOG.vertical) return 0;
   const [zs, ze] = segmentAt(rig, z);
+  if (LOG.rAt) {
+    // fusto rastremato: peso e momento sommati lungo l'asse
+    if (LOG.lying(z)) return 0;
+    let W = 0, S = 0, M = 0; const n = 48, dz = (ze - zs) / n;
+    for (let i = 0; i < n; i++) { const t = zs + (i + 0.5) * dz, w = rig.sp.rho * Math.PI * LOG.rAt(t) ** 2 * GRAV * dz; W += w; S += w * t; if (t < z) M -= w * (z - t); }
+    const [A, B] = LOG.supports.filter((s) => s > zs && s < ze);
+    if (B == null) return A != null && z > A ? M + W * (z - A) : M;
+    const RB = (S - W * A) / (B - A), RA = W - RB;
+    return M + (z > A ? RA * (z - A) : 0) + (z > B ? RB * (z - B) : 0);
+  }
   const q = rig.sp.rho * Math.PI * rig.r * rig.r * GRAV, W = q * (ze - zs), zg = (zs + ze) / 2;
   const sup = LOG.supports.filter((s) => s > zs && s < ze);
   let M = -q * (z - zs) * (z - zs) / 2;
@@ -851,6 +865,8 @@ export class Saw {
     this.pinchF = Ff;
     this.stuck = Ff > PINCH.pull;
   }
+  // raggio del fusto nel punto in cui sta la motosega (fusto che si assottiglia)
+  setR(r) { this.r = r; this.rOut2 = (r * 1.08 + 0.025) ** 2; this.rIn2 = (r * 0.88 - 0.004) ** 2; }
   // la barra è (anche in parte) dentro il tronco?
   inLog() {
     const R = this.r * 1.05 + 0.012;
@@ -886,7 +902,7 @@ export class Saw {
     } else if (u.zT != null && Math.abs(u.zT - this.z) > 1e-4) {
       if (this.inLog()) this.zBlocked = true;
       else {
-        const dz = clamp(u.zT - this.z, -0.4 * dt, 0.4 * dt);
+        const far = LOG.rAt && Math.abs(u.zT - this.z) > 0.35 ? 1.3 : 0.4, dz = clamp(u.zT - this.z, -far * dt, far * dt); // lungo un fusto si cammina
         this.z += dz;
       }
     }
@@ -946,7 +962,7 @@ export class Saw {
     }
     // le mani spingono al massimo con 120 N, ma per trattenere (per esempio la catena che tira la motosega verso il
     // tronco) tengono un po' di più, fino a 150 N: quando la catena tira più forte la motosega arriva ai ramponi (stima)
-    const Lm = Math.hypot(Lx, Ly), lmax = (u.A ? OP.Fair : brace ? OP.Fbody : jm > 1e-3 ? OP.Fhold : OP.Fmax) / this.kHand;
+    const Lm = Math.hypot(Lx, Ly), lmax = (u.A ? u.Fa || OP.Fair : brace ? OP.Fbody : jm > 1e-3 ? OP.Fhold : OP.Fmax) / this.kHand;
     if ((!u.A || air) && Lm > lmax) { Lx *= lmax / Lm; Ly *= lmax / Lm; }
     if (!u.A) this.A = [this.x + Lx, this.y + Ly];
     // spinta delle mani verso il dito (per il messaggio)
@@ -965,7 +981,7 @@ export class Saw {
       La = err;
     } else {
       this.kRot = OP.kr;
-      La = clamp(err, -OP.Tmax / OP.kr, OP.Tmax / OP.kr);
+      La = clamp(err, -(u.Tm || OP.Tmax) / OP.kr, (u.Tm || OP.Tmax) / OP.kr);
     }
     let q = this.stuck ? [0, 0, 0] : this.solve(F, Lx, Ly, La, run, veff, dt, Px, Py);
     if (this.stuck) for (const w of this.W) w.act = false;
@@ -1001,13 +1017,16 @@ export class Saw {
     this.place(F);
     // vincoli: il corpo macchina (ramponi compresi) non entra nel tronco; la barra non entra nel terreno
     this.contactBody = this.bodyConstraint(F, dt);
+    // i ramponi toccano a tratti: chi trattiene la motosega non molla a ogni sobbalzo (altrimenti a immagini fitte il taglio si pianta)
+    this.bodyT = this.contactBody ? 0.35 : Math.max(0, (this.bodyT || 0) - dt);
     F = this.frame();
     this.place(F);
     let low = 1e9;
     for (const w of this.W) low = Math.min(low, w.y);
     for (const [bx, by] of [[SAW.box[0], SAW.box[2]], [SAW.box[1], SAW.box[2]]]) low = Math.min(low, F.oy + bx * F.s + by * F.c);
     // il terreno nel piano di taglio (solo per il tronco orizzontale: per la pianta in piedi il terreno è sotto il piano)
-    const ground = -LOG.cy + 0.012;
+    const ground = LOG.dig ? -LOG.cy - LOG.dig : -LOG.cy + 0.012;
+    this.soil = LOG.dig > 0 && low < -LOG.cy;
     if (!LOG.vertical && low < ground) { this.y += ground - low; this.q[1] = Math.max(0, this.q[1]); F = this.frame(); this.place(F); }
     // con la catena ferma la barra non entra nel legno intero, ma si può sempre tirare fuori: si annulla solo un
     // movimento che aumenta il legno intero sotto la barra
@@ -1034,7 +1053,7 @@ export class Saw {
     // taglio: il legno sotto l'inviluppo dei denti sparisce
     let removed = 0;
     if (run && !this.isGone && (this.phi || (this.z < LOG.end - 0.005 && this.z > LOG.start + 0.005))) {
-      if (!this.slot && this.cutsWood(F) && this.cuts.length < 16) {
+      if (!this.slot && this.cutsWood(F) && this.cuts.reduce((n, c) => n + (LOG.rAt && c.sep ? 0 : 1), 0) < (LOG.rAt ? 14 : 16)) {
         this.slot = new Slot(this, this.z);
         this.cuts.push(this.slot);
         this.cuts.sort((a, b) => a.z - b.z);

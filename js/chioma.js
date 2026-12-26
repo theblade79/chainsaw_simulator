@@ -137,7 +137,7 @@ export function treeParts(o, seed) {
 // shift(h): spostamento del fusto alla quota h, per le piante che pendono e non usano la curva nello shader
 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3(), NONE = () => [0, 0];
 export function stubMesh(P, mat, shift = NONE) {
-  const stubGeo = new THREE.ConeGeometry(1, 1, 6).rotateZ(-Math.PI / 2).translate(0.5, 0, 0);
+  const stubGeo = new THREE.CylinderGeometry(0.55, 1, 1, 8).rotateZ(-Math.PI / 2).translate(0.5, 0, 0);
   const stubM = new THREE.InstancedMesh(stubGeo, mat, P.stubs.length);
   P.stubs.forEach(([h, ph, L, w], i) => {
     const rr = P.rAt(h) * 0.97, d = shift(h);
@@ -188,4 +188,24 @@ export function breakBranch(br, card, i) {
   const b = card.userData.br; let on = false;
   for (let k = 0; k < b.length; k++) if (b[k] === i) { card.setMatrixAt(k, zero); on = true; } else if (on && b[k] > i) break;
   if (on) card.instanceMatrix.needsUpdate = true;
+}
+// toglie dalla pianta il ramo i (tagliato alla base): spariscono ramo e foglie
+export function dropBranch(br, card, i) {
+  br.setMatrixAt(i, zero); br.instanceMatrix.needsUpdate = true;
+  const b = card.userData.br; let on = false;
+  for (let k = 0; k < b.length; k++) if (b[k] === i) { card.setMatrixAt(k, zero); on = true; } else if (on && b[k] > i) break;
+  if (on) card.instanceMatrix.needsUpdate = true;
+}
+// i rami scelti passano a mesh nuove (per esempio con il pezzo di fusto che si stacca) e spariscono da quelle vecchie
+export function takeBranches(br, card, list) {
+  if (!list.length) return [];
+  const S = new Set(list), out = [], b = card.userData.br, ks = [], c = new THREE.Color();
+  for (let k = 0; k < Math.min(b.length, card.count); k++) if (S.has(b[k])) ks.push(k);
+  for (const [src, ids] of [[br, list], [card, ks]]) {
+    if (!ids.length) continue;
+    const M = new THREE.InstancedMesh(src.geometry, src.material, ids.length);
+    ids.forEach((id, n) => { src.getMatrixAt(id, m4); M.setMatrixAt(n, m4); if (src.instanceColor) { src.getColorAt(id, c); M.setColorAt(n, c); } src.setMatrixAt(id, zero); });
+    src.instanceMatrix.needsUpdate = true; M.frustumCulled = false; out.push(M);
+  }
+  return out;
 }

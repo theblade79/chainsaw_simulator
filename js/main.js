@@ -8,7 +8,7 @@ import { wedgeBody, Body } from './body.js';
 import { Sawdust } from './sawdust.js';
 import { TreeFall, section, sweep } from './fall.js';
 import { Haptics, Gyro, framed } from './sensori.js';
-import { SHAPE, heightOf, trunkAt, crownAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor, breakBranch } from './chioma.js';
+import { SHAPE, heightOf, trunkAt, crownAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor, breakBranch, dropBranch, takeBranches } from './chioma.js';
 import { Hand, dir } from './mano.js';
 import { Bosco, loadFern, noiseMap, NORTH, BARK_GLSL, barkMap, barkNormal } from './bosco.js';
 import { Urti, neighbour } from './urti.js';
@@ -229,6 +229,8 @@ const newMaskU = () => ({ maskTex: { value: null }, cutZ: { value: new Float32Ar
   voidA: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, voidB: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, nVoid: { value: 0 },
   // pianta che pende (curva del fusto sopra 1,6 m) e fusto spaccato: lamina davanti al piano q = spl.z fino alla quota
   // spl.w; splB: quota della base, perno, angolo e lunghezza dell'arco
+  // fusto abbattuto: verso di caduta (x, y), acceso, quota sul fusto dell'origine z (la corteccia resta quella della pianta)
+  fell: { value: new THREE.Vector4() },
   leanU: { value: new THREE.Vector2() }, spl: { value: new THREE.Vector4() }, splB: { value: new THREE.Vector4() },
   kh: { value: KH }, gHalf: { value: 0.2 }, mN: { value: 128 }, rad: { value: 0.15 }, footU: { value: 0 } });
 let maskU = newMaskU();
@@ -245,6 +247,8 @@ vec3 slabBend(vec3 v) {
 }
 #endif`;
 let maskData = null, maskTex = null, maskN = 0;
+// fusto abbattuto che si sta facendo a pezzi (vedi startPz); vacant: posto di una pianta già tagliata
+let pz = null, vacant = false;
 function maskAtlas(N, G) {
   maskU.gHalf.value = G;
   maskU.mN.value = N;
@@ -267,7 +271,15 @@ function syncMasks() {
   let dirty = false;
   maskU.nVoid.value = Math.min(4, rig.voids.length);
   rig.voids.slice(0, 4).forEach((v, i) => { maskU.voidA.value[i].set(...v.A); maskU.voidB.value[i].set(...v.B); });
+  // fusto a pezzi: l'ultima riga vale "tutto tagliato"; quando le righe finiscono ci passano i tagli completati più vecchi
+  if (pz && !pz.full) { pz.full = true; maskTex.addLayerUpdate(MAXS - 1); maskData.fill(255, (MAXS - 1) * maskN * maskN * 2); dirty = true; }
+  if (pz) used.add(MAXS - 1);
   for (const s of rig.cuts) {
+    if (s.atlas === MAXS - 1 && pz) continue;
+    if (pz && s.atlas == null && used.size >= MAXS) {
+      const o = rig.cuts.find((c) => c.sep && c.atlas != null && c.atlas !== MAXS - 1);
+      if (o) { used.delete(o.atlas); o.atlas = MAXS - 1; for (const k in o.fm) o.fm[k].userData.row.value = MAXS - 1; }
+    }
     if (s.atlas == null) { let r = 0; while (used.has(r)) r++; s.atlas = r; used.add(r); s.sent = -1; }
     maskU.cutZ.value[s.atlas] = s.z - logOff;
     if (s.tilted) maskU.cutP.value[s.atlas].set(Math.cos(s.psi), Math.sin(s.psi), Math.cos(s.phi), Math.sin(s.phi)); else maskU.cutP.value[s.atlas].set(1, 0, 1, 0);
@@ -353,7 +365,7 @@ vLz = lz; vXY = position.xy; transformed.xy += leanU * sweepAt(lz);
 transformed = slabBend(transformed);
 #endif`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float rad, chipW, lichenAmt, mossAmt, resin, footU; uniform vec4 upU; uniform vec3 inner, knotCol; uniform vec4 knots[48]; uniform int nKnots; varying float vLz; varying vec2 vXY; uniform vec2 north; uniform float tileV;' + BARK_GLSL + NOISE_GLSL + MASK_GLSL + `
+      .replace('#include <common>', '#include <common>\nuniform float rad, chipW, lichenAmt, mossAmt, resin, footU; uniform vec4 upU; uniform vec3 inner, knotCol; uniform vec4 knots[48]; uniform int nKnots; varying float vLz; varying vec2 vXY; uniform vec2 north; uniform float tileV; uniform vec4 fell;' + BARK_GLSL + NOISE_GLSL + MASK_GLSL + `
 float fbm2(vec2 p) { return 0.5 * vn2(p) + 0.25 * vn2(p * 2.03 + 7.1) + 0.125 * vn2(p * 4.01 + 3.3) + 0.125 * vn2(p * 8.1 + 1.7); }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
   float chip = 0.0, rim = 0.0, th = atan(vXY.y, vXY.x);
@@ -378,11 +390,12 @@ float fbm2(vec2 p) { return 0.5 * vn2(p) + 0.25 * vn2(p * 2.03 + 7.1) + 0.125 * 
     if (c > chip) { chip = c; rim = smoothstep(w - 0.003, w - 0.001, d); }
   }`)
       .replace('#include <map_fragment>', `
-  vec3 BP = vec3(vXY, vLz); vec2 BUV = vMapUv * tileV;` + barkMap + `
+  vec3 BP = fell.z > 0.5 ? vec3(vXY.x * fell.y - vXY.y * fell.x, -vXY.x * fell.x - vXY.y * fell.y, fell.w - vLz) : vec3(vXY, vLz);
+  th = atan(BP.y, BP.x); vec2 BUV = vMapUv * tileV;` + barkMap + `
   // superficie in metri (arco, lungo il tronco)
-  vec2 sp = vec2(th * rad, vLz);
+  vec2 sp = vec2(th * rad, BP.z);
   float lum = dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15));
-  diffuseColor.rgb *= mix(vec3(1.0), upU.xyz, smoothstep(upU.w, upU.w + 4.0, vLz));
+  diffuseColor.rgb *= mix(vec3(1.0), upU.xyz, smoothstep(upU.w, upU.w + 4.0, BP.z));
   // toni che cambiano su qualche decina di cm
   diffuseColor.rgb *= mix(vec3(0.82, 0.84, 0.86), vec3(1.12, 1.08, 1.02), fbm2(sp * 3.2 + 11.0));
   // muschio nelle fessure (dove la foto è scura) e licheni sulle placche
@@ -391,7 +404,7 @@ float fbm2(vec2 p) { return 0.5 * vn2(p) + 0.25 * vn2(p * 2.03 + 7.1) + 0.125 * 
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.105, 0.026) * (0.7 + 0.6 * vn2(sp * 900.0)), clamp(moss * 1.4, 0.0, 1.0));
   if (footU > 0.5) {
     float ms;
-    diffuseColor.rgb = mossOn(diffuseColor.rgb, BP, BUV, barkMoss(BP, north, vLz) * (0.45 + 2.0 * mossAmt), ms);
+    diffuseColor.rgb = mossOn(diffuseColor.rgb, BP, BUV, barkMoss(BP, north, BP.z) * (0.45 + 2.0 * mossAmt), ms);
     moss = max(moss, ms);
   }
   float lich = lichenAmt * smoothstep(0.6, 0.66, fbm2(sp * 9.0 + 5.0)) * smoothstep(0.35, 0.6, vn2(sp * 160.0 + 2.0));
@@ -400,14 +413,14 @@ float fbm2(vec2 p) { return 0.5 * vn2(p) + 0.25 * vn2(p * 2.03 + 7.1) + 0.125 * 
   float dirt = smoothstep(-0.55, -0.95, sin(th)) * smoothstep(0.35, 0.65, fbm2(sp * 6.0 + 9.0));
   diffuseColor.rgb *= 1.0 - 0.45 * dirt * (1.0 - footU);
   // piede della pianta: verso terra più scuro, umido e verde
-  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.34, 0.39, 0.26), footU * (1.0 - smoothstep(-0.02, 0.26, vLz + 0.12 * (fbm2(sp * 7.0 + 4.0) - 0.5))));
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.34, 0.39, 0.26), footU * (1.0 - smoothstep(-0.02, 0.26, BP.z + 0.12 * (fbm2(sp * 7.0 + 4.0) - 0.5))));
   // cicatrici dei nodi: legno di testa del ramo (anelli, midollo scuro) con il colletto di corteccia attorno
   float knot = 0.0, collar = 0.0;
   for (int i = 0; i < 48; i++) {
     if (i >= nKnots) break;
     vec4 k = knots[i];
     float dt = th - k.x; dt -= 6.2831853 * floor(dt / 6.2831853 + 0.5);
-    vec2 q = vec2(dt * rad, (vLz - k.y) * 0.85);
+    vec2 q = vec2(dt * rad, (BP.z - k.y) * 0.85);
     float d = length(q) / k.z;
     if (d > 1.35) continue;
     float wob = 1.0 + 0.12 * (vn2(q / k.z * 3.0 + k.x * 9.0) - 0.5);
@@ -588,6 +601,9 @@ function freshMaterial(kind, r, slot, wall = false, piece = false) {
     // orientamento del piano nello spazio del fusto, e quota locale del piano nella geometria
     pl: { value: slot.tilted ? new THREE.Vector4(Math.cos(slot.psi), Math.sin(slot.psi), Math.cos(slot.phi), Math.sin(slot.phi)) : new THREE.Vector4(1, 0, 1, 0) }, z0: { value: slot.z }, zs: { value: slot.tilted || piece ? 0 : slot.z } };
   if (piece) U.nVoid = { value: 0 };
+  // fusto che si assottiglia: raggio in quel punto
+  if (slot.rs) { U.rad = { value: slot.rs }; U.rWood.value *= slot.rs / r; }
+  m.userData.row = U.row;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, MU, U);
     sh.vertexShader = sh.vertexShader
@@ -1354,8 +1370,10 @@ function flexible(m, needles, bend = 0) {
   lp.xy += leanU * sweepAt(lp.z);
   wp = modelMatrix * lp;
   wp.xyz -= lag * rr * rr * 0.05 * clamp(lp.z / 10.0, 0.0, 2.0);
-  float hh = fract(sin(dot(lp.xyz, vec3(12.9, 78.2, 37.7))) * 43758.5);
-  if (wp.y < 0.25) wp.y = 0.02 + 0.23 * exp((wp.y - 0.25) * 1.6) * (0.4 + 0.6 * hh);
+  float hh = fract(sin(dot(${needles ? 'lp.xyz' : 'instanceMatrix[3].xyz'}, vec3(12.9, 78.2, 37.7))) * 43758.5);
+  ${needles ? 'if (wp.y < 0.25) wp.y = 0.02 + 0.23 * exp((wp.y - 0.25) * 1.6) * (0.4 + 0.6 * hh);'
+    // legno: ogni ramo si schiaccia a terra tutto intero, senza spezzare la sua superficie; all'attacco segue il fusto
+    : 'if (wp.y < 0.25) { float dy = 0.25 - wp.y; wp.y = max(0.004, mix(wp.y, 0.02 + 0.23 * exp(-1.6 * dy) * mix(1.0, 0.4 + 0.6 * hh, smoothstep(0.0, 0.5, dy)), smoothstep(0.0, 0.3, position.x)' + (bend ? '' : ' * 0.0') + ')); }'}
   vec4 mvPosition = viewMatrix * wp;
   gl_Position = projectionMatrix * mvPosition;`);
   };
@@ -1380,7 +1398,7 @@ let bosco = null, woodOn = false, woodK = 0, woodPick = null, moving = false, fo
 const SPECIE = [...$('#species').options].map((o) => o.textContent);
 // chiamata a ogni reset: prepara il bosco la prima volta e aggiorna la pianta da tagliare
 function forest() {
-  if (bosco) bosco.root.visible = LOG.vertical;
+  if (bosco) bosco.root.visible = LOG.vertical || !!pz;
   if (foot) foot.visible = LOG.vertical;
   if (!LOG.vertical) { showWood(false); return; }
   if (!bosco) {
@@ -1435,7 +1453,7 @@ function showWood(on) {
   closePanels();
   $('#stickL').previousElementSibling.textContent = on ? 'CAMMINA' : 'MUOVI \u00B7 GAS';
   document.body.classList.toggle('wood', on);
-  $('#wbar').hidden = !on;
+  $('#wbar').hidden = !on; $('#wclose').hidden = vacant;
   if (!on) $('#tags').replaceChildren();
   else {
     stop();
@@ -1500,7 +1518,7 @@ function walkTick(dt) {
 function woodCam(dt, center) {
   woodK += ((woodOn ? 1 : 0) - woodK) * Math.min(1, dt * 3.5);
   if (woodK < 0.002) woodK = 0;
-  if (!bosco || !LOG.vertical) { sky.position.x = sky.position.z = 0; saw.visible = true; return; }
+  if (!bosco || !LOG.vertical) { sky.position.x = sky.position.z = 0; if (pz) bosco.mid.value.set(0, 0); saw.visible = true; return; }
   const k = woodK * woodK * (3 - 2 * woodK), g = bosco.g.position;
   if (woodOn && !moving) walkTick(dt);
   // la motosega la si porta con sé: nella vista del bosco non resta appesa in aria accanto alla pianta
@@ -1556,6 +1574,7 @@ function freezeTree() {
     if (o.isInstancedMesh && o.count > 1500) {
       const n = Math.floor(o.count / 3), M = new THREE.Matrix4(), S = new THREE.Vector3(1.6, 1.6, 1.6), C = new THREE.Color();
       for (let i = 0; i < n; i++) { o.getMatrixAt(3 * i, M); o.setMatrixAt(i, M.scale(S)); o.getColorAt(3 * i, C); o.setColorAt(i, C); }
+      if (o.userData.br) o.userData.br = o.userData.br.filter((_, i) => i % 3 === 0).slice(0, n);
       o.count = n; o.instanceMatrix.needsUpdate = o.instanceColor.needsUpdate = true;
     }
     const g = o.geometry, N = 48, rows = g.attributes.lz && g.index ? g.attributes.lz.count / 49 : 0;
@@ -1588,11 +1607,14 @@ function freezeTree() {
   root.add(sawdustPatch(rad));
   const oldTex = maskTex;
   root.userData.free = () => oldTex && oldTex.dispose();
+  newMaps();
+  return root;
+}
+function newMaps() {
   maskTex = null; maskData = null; maskN = 0;
   maskU = newMaskU(); knotU = newKnotU(); upU = { value: new THREE.Vector4(1, 1, 1, 99) }; lagU = { value: new THREE.Vector3() };
   slabBark.length = wedgeBark.length = 0;
   barkMat.forEach((m, k) => { if (m) barkMat[k] = makeBark(k); });
-  return root;
 }
 let patchMat = null;
 function sawdustPatch(r) {
@@ -1611,7 +1633,15 @@ function sawdustPatch(r) {
   m.scale.setScalar(2 * r + 1.1); m.position.y = 0.002; m.rotation.y = rand() * 6.283; m.renderOrder = 1;
   return m;
 }
-$('#wood').onclick = () => { if (!moving) showWood(true); };
+$('#wood').onclick = async () => {
+  if (moving) return;
+  if (!pz) return showWood(true);
+  moving = true; stop(); $('#fade').classList.add('on');
+  await new Promise((ok) => setTimeout(ok, 270));
+  leavePz(); emptySpot(); moving = false;
+  showWood(true); woodK = 0.99;
+  $('#fade').classList.remove('on');
+};
 $('#wclose').onclick = () => showWood(false);
 $('#wno').onclick = () => pickTree(null);
 $('#wgo').onclick = () => { const t = woodPick; pickTree(null); goTree(t); };
@@ -1727,7 +1757,9 @@ function buildLog() {
   // la parte che cade si ridisegna finché è attaccata; caduta, resta com'è
   if (!tree || !tree.felled) { fallLog.traverse((o) => o.geometry && o.geometry !== splinterGeo && o.geometry !== toothGeo && o.geometry.dispose()); fallLog.clear(); }
   for (const s of rig.cuts) s.floor = null;
+  if (pz && !pz.footGone) pz.butt.removeFromParent();
   syncMasks();
+  if (pz) { pzBuild(); logs.traverse((o) => o.isMesh && (o.castShadow = o.receiveShadow = true)); drawOrder(logs); return; }
   const segs = segmentsOf(), ys = cy - rad;
   for (const s of segs) {
     const half = arch && (s === arch.left || (Math.abs(s.z0 - arch.left.z0) < 1e-6 && Math.abs(s.z1 - arch.left.z1) < 1e-6)) ? 0
@@ -1767,7 +1799,46 @@ function clearPieces() {
   for (const p of pieces) { p.group.traverse((o) => o.geometry && o.geometry !== splinterGeo && o.geometry !== toothGeo && o.geometry.dispose()); scene.remove(p.group); }
   pieces = [];
 }
+// colori e nodi del legno per i materiali
+function woodUniforms() {
+  knotU.n.value = logShape.knots.length;
+  logShape.knots.forEach((k, i) => knotU.k.value[i].set(k.th, k.z, k.r, k.h));
+  // legno dei nodi: quello della testata vecchia, più scuro e ingrigito
+  // il legno dei rami è più denso e resinoso: bruno-rossiccio scuro
+  { const w = woodColor(kind); barkMat[kind].userData.knotCol.value.setRGB(w.r * 0.36, w.g * 0.27, w.b * 0.19); }
+  barkMat[kind].userData.inner.value.copy(photoGain(kind)).multiply(new THREE.Color().setRGB(...BARK[kind].inner.map((v) => v / 255), THREE.SRGBColorSpace));
+  // la segatura delle altre specie ha il colore del loro legno in proporzione a quella d'abete
+  const w0 = woodColor(0), wk = woodColor(kind);
+  dust.reset(dust.wood = new THREE.Color(wk.r / w0.r, wk.g / w0.g, wk.b / w0.b));
+  // trucioli di corteccia: la corteccia è circa 2·spessore/raggio della sezione
+  dust.barkFrac = clamp2(2 * BARK[kind].ring / rad, 0, 0.3);
+  dust.barkCol.setRGB(...[[0.13, 0.085, 0.055], [0.11, 0.105, 0.095], [0.075, 0.058, 0.04], [0.14, 0.075, 0.045], [0.11, 0.085, 0.06], [0.17, 0.15, 0.11], [0.1, 0.07, 0.05], [0.24, 0.22, 0.18]][kind]);
+}
+// comandi e sfondo secondo la scena
+function sceneUi() {
+  const V = LOG.vertical;
+  sky.geometry = V || pz ? skyNear : skyFar;
+  sawbuck.visible = sceneName === 'cavalletto';
+  sleepers.visible = sceneName === 'terra';
+  $('#incl').hidden = $('#side').hidden = $('#leanL').hidden = !V;
+  $('#wood').hidden = !V && !pz;
+  $('#drive small').textContent = V ? 'ALTEZZA' : pz ? 'PEZZO' : 'POSIZIONE';
+  $('#stickRL').textContent = V ? 'GIRA LA BARRA' : 'INCLINA';
+  $('#stickL').previousElementSibling.textContent = 'MUOVI \u00B7 GAS';
+  { const st = sticks.stickR; st.vert = !V; st.horz = V; st.el.classList.toggle('vert', !V); st.el.classList.toggle('horz', V); quarter = 0; }
+  $('#scene').textContent = { terra: 'Tronco a terra', cavalletto: 'Tronco sul cavalletto', pianta: 'Pianta in piedi', pezzi: 'Pianta abbattuta' }[sceneName];
+  tabText();
+}
 function reset() {
+  // si ricomincia da capo: anche la pianta fatta a pezzi torna in piedi
+  if (pz) {
+    const t = pz.t; for (const o of [pz.crown, pz.butt]) { o.removeFromParent(); o.traverse((m) => { if (m.geometry) m.geometry.dispose(); if (m.isInstancedMesh) m.dispose(); }); }
+    for (const m of pz.patches) m.removeFromParent();
+    bosco.drop(t); t.state = 'su'; t.logs = null; pz = null; maskU.fell.value.set(0, 0, 0, 0);
+    if (sceneName === 'pezzi') { sceneName = 'pianta'; zTarget = 0.4; }
+    bosco.place(-bosco.active.x, -bosco.active.z); turnSky(0);
+  } else if (vacant && !moving) { bosco.drop(bosco.active); bosco.active.state = 'su'; bosco.active.logs = null; }
+  vacant = false; logs.visible = fallG.visible = true; solidPrev = null; solidWas = 0;
   setScene(sceneName);
   logOff = 0; slidePending = slide = null; logs.position.z = 0;
   logShape.ph = [rand() * 6.3, rand() * 6.3, rand() * 6.3];
@@ -1778,8 +1849,6 @@ function reset() {
   TREE.H = heightOf(diameter); TREE.crown0 = SHAPE[kind].c0 * TREE.H;
   { const u = BARK_LOOK[kind].up; if (u && LOG.vertical) upU.value.set(u[0], u[1], u[2], u[3] * TREE.H); else upU.value.set(1, 1, 1, 99); }
   logShape.knots = makeKnots(kind, rad);
-  knotU.n.value = logShape.knots.length;
-  logShape.knots.forEach((k, i) => knotU.k.value[i].set(k.th, k.z, k.r, k.h));
   // a terra il tronco poggia sui tronchetti; sul cavalletto nella forcella della X
   cy = sceneName === 'terra' ? LOG.sleeper + rad : LOG.vertical ? 0 : cradleY(rad);
   frameG.rotation.x = LOG.vertical ? -Math.PI / 2 : 0;
@@ -1803,22 +1872,12 @@ function reset() {
   fibres.visible = false; wedgeG.visible = false; shade.visible = false; lagU.value.set(0, 0, 0);
   psiTarget = 0; incTarget = 0; step3 = null; pivotT = rad * 0.6; pivotN = 0; pivotT2 = -1;
   $('#inc').value = 0; $('#incLbl').textContent = 'in piano';
-  $('#incl').hidden = !LOG.vertical;
   if ($('#psi')) { $('#psi').value = 0; $('#sideLbl').textContent = '0\u00B0'; }
   revision++;
   maskAtlas(rig.N, rig.G);
   maskU.rad.value = rad; maskU.footU.value = LOG.vertical ? 1 : 0;
-  sky.geometry = LOG.vertical ? skyNear : skyFar;
-  sawbuck.visible = sceneName === 'cavalletto';
-  sleepers.visible = sceneName === 'terra';
   buildTree();
-  $('#side').hidden = $('#leanL').hidden = $('#wood').hidden = !LOG.vertical;
-  $('#drive small').textContent = LOG.vertical ? 'ALTEZZA' : 'POSIZIONE';
-  $('#stickRL').textContent = LOG.vertical ? 'GIRA LA BARRA' : 'INCLINA';
-  $('#stickL').previousElementSibling.textContent = LOG.vertical ? 'MUOVI \u00B7 GAS' : 'MUOVI \u00B7 GAS';
-  { const v = LOG.vertical, st = sticks.stickR; st.vert = !v; st.horz = v; st.el.classList.toggle('vert', !v); st.el.classList.toggle('horz', v); quarter = 0; }
-  $('#scene').textContent = { terra: 'Tronco a terra', cavalletto: 'Tronco sul cavalletto', pianta: 'Pianta in piedi' }[sceneName];
-  tabText();
+  sceneUi();
   phi = 0;
   arch = null;
   doneMsg = '';
@@ -1827,23 +1886,356 @@ function reset() {
   setGas(0);
   throttle = 0;
   clearPieces();
-  // legno dei nodi: quello della testata vecchia, più scuro e ingrigito
-  // il legno dei rami è più denso e resinoso: bruno-rossiccio scuro
-  { const w = woodColor(kind); barkMat[kind].userData.knotCol.value.setRGB(w.r * 0.36, w.g * 0.27, w.b * 0.19); }
-  barkMat[kind].userData.inner.value.copy(photoGain(kind)).multiply(new THREE.Color().setRGB(...BARK[kind].inner.map((v) => v / 255), THREE.SRGBColorSpace));
-  // la segatura delle altre specie ha il colore del loro legno in proporzione a quella d'abete
-  const w0 = woodColor(0), wk = woodColor(kind);
-  dust.reset(new THREE.Color(wk.r / w0.r, wk.g / w0.g, wk.b / w0.b));
-  // trucioli di corteccia: la corteccia è circa 2·spessore/raggio della sezione
-  dust.barkFrac = clamp2(2 * BARK[kind].ring / rad, 0, 0.3);
-  dust.barkCol.setRGB(...[[0.13, 0.085, 0.055], [0.11, 0.105, 0.095], [0.075, 0.058, 0.04], [0.14, 0.075, 0.045], [0.11, 0.085, 0.06], [0.17, 0.15, 0.11], [0.1, 0.07, 0.05], [0.24, 0.22, 0.18]][kind]);
+  woodUniforms();
   stop();
   status(tip);
   buildLog();
   setDepth(zTarget);
   onResize(); // il pannello dei comandi cambia altezza con la scena
 }
-const zMin = () => LOG.vertical ? 0.25 : LOG.start + 0.03, zMax = () => LOG.vertical ? 1.2 : LOG.end - 0.01;
+// ---------------------------------------------------------------- fusto abbattuto da fare a pezzi
+// Il fusto a terra diventa un tronco vero della fisica, lungo l'asse z del mondo: piede verso +z, cima verso -z. A girarsi è il
+// bosco (e la luce), così motosega, segatura e pezzi restano nel sistema di sempre. Il fusto è quello della pianta: stessa
+// corteccia, stesso rilievo, si assottiglia allo stesso modo; il piede col bordo della tacca e i rami restano le mesh vere.
+// Quote: h lungo la pianta (da terra, quando era in piedi) = pz.h0 - zw, con zw = z - logOff.
+// Appoggi: il piede (la parte più grossa) tocca terra e la cima sta sui rami; in mezzo il fusto resta sospeso di qualche
+// centimetro e si flette. I pezzi oltre 2,6 m restano lì e si possono tagliare ancora, quelli più corti si staccano e rotolano.
+// pz è dichiarato con le altre variabili di stato
+const pzH = (z) => pz.h0 - (z - logOff), pzR = (z) => trunkR(clamp2(pzH(z), 0, TREE.H));
+const pzTh = (th) => { const t = (pz.a0 - th) % 6.283185307; return t < 0 ? t + 6.283185307 : t; };
+function pzProf(k) {
+  const b = BARK[k], rep = barkRep(k, rad);
+  return (th, z) => { const h = pzH(z), t = pzTh(th); return trunkR(clamp2(h, 0, TREE.H)) * radiusAt(t, h) + b.relief * (sampleDisp(k, t / 6.283185307 * rep, (h + 5) / b.tileV) - 0.75); };
+}
+function pzSide(z0, z1, oz) {
+  const N = mobile ? 96 : 160, k = kind, rep = barkRep(k, rad), { tileV, relief } = BARK[k], rows = [], pos = [], uv = [], lz = [], ix = [];
+  // rilievo fitto vicino alla motosega, più rado lontano (lì basta la foto)
+  for (let z = z0; z < z1 - 1e-6; z += Math.min(z1 - z, Math.abs(z - zTarget) < 0.75 ? (mobile ? 0.014 : 0.01) : 0.07)) rows.push(z);
+  rows.push(z1);
+  rows.forEach((z, j) => {
+    const h = pzH(z), r0 = trunkR(clamp2(h, 0, TREE.H)), v = (h + 5) / tileV;
+    for (let i = 0; i <= N; i++) {
+      const t = 6.283185307 * i / N, u = i / N * rep, q = r0 * radiusAt(t, h) + relief * (sampleDisp(k, u, v) - 0.75), a = pz.a0 - t;
+      pos.push(q * Math.cos(a), q * Math.sin(a), z + oz); uv.push(u, v); lz.push(z - logOff);
+      if (j && i < N) { const c = j * (N + 1) + i, d = c - N - 1; ix.push(d, c, d + 1, c, c + 1, d + 1); }
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('lz', new THREE.Float32BufferAttribute(lz, 1));
+  g.setIndex(ix); g.computeVertexNormals(); bosco.seam(g, N, rows.length);
+  return g;
+}
+function pzCap(z, dir, oz) {
+  const N = mobile ? 96 : 160, pos = [0, 0, z + oz], uv = [0.5, 0.5], ix = [], f = rig ? rig.prof : pzProf(kind);
+  for (let i = 0; i <= N; i++) {
+    const a = 6.283185307 * i / N, q = f(a, z) + BARK[kind].relief * 0.1, t = pzTh(a);
+    pos.push(q * Math.cos(a), q * Math.sin(a), z + oz); uv.push(0.5 + 0.5 * Math.cos(t), 0.5 + 0.5 * Math.sin(t));
+    if (i) dir > 0 ? ix.push(0, i, i + 1) : ix.push(0, i + 1, i);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals();
+  return g;
+}
+// un tratto di fusto con tagli, facce e, se è quello del piede, la mesh vera del piede
+function pzSegment(s, parent, oz, moving) {
+  const side = new THREE.Mesh(pzSide(s.z0, s.z1, oz), barkMat[kind]);
+  parent.add(side);
+  const w = woodColor(kind), splMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(w.r * FRESH_CAL.r * 1.08, w.g * FRESH_CAL.g * 1.08, w.b * FRESH_CAL.b * 1.08), roughness: 0.85 });
+  for (const [z, dir, slot] of [[s.z0, -1, s.slot0], [s.z1, 1, s.slot1]]) {
+    if (!slot && dir > 0) { pz.butt.position.set(0, 0, logOff + oz); parent.add(pz.butt); continue; }
+    if (slot) slot.rs = slot.rs || pzR(slot.z);
+    parent.add(new THREE.Mesh(pzCap(z, dir, oz), slot ? freshMaterial(kind, rad, slot) : faceMaterial(kind, rad)));
+    if (slot && slot.torn > 0) splinters(slot, parent, 0, z + oz, dir, dir > 0 ? 1 : 0, splMat);
+  }
+  for (const slot of rig.cuts) {
+    if (slot.sep || slot.z <= s.z0 || slot.z >= s.z1) continue;
+    slot.rs = slot.rs || pzR(slot.z);
+    for (const dir of [-1, 1]) parent.add(new THREE.Mesh(pzCap(slot.z - dir * KH, dir, oz), freshMaterial(kind, rad, slot, true)));
+    const floor = slot.floor = new THREE.Mesh(new THREE.BufferGeometry(), kerfFloorMat);
+    floor.position.set(0, 0, slot.z + oz); floor.frustumCulled = false; parent.add(floor); slot.floorVer = -1;
+    if (moving) kerfFloor(slot);
+  }
+}
+// altezza dell'asse del fusto da terra alla quota z del tratto s
+function pzAxis(s, z) {
+  const re = pzR(s.z1) + 0.004;
+  if (s.z0 >= pz.zC || s.z1 <= pz.zC) return Math.max(re, pzR(z));
+  return Math.max(pzR(z) + 0.002, z <= pz.zC ? pz.hC : re + (pz.hC - re) * (s.z1 - z) / (s.z1 - pz.zC));
+}
+const pzSeg = (z) => { const S = segmentsOf(); return S.find((s) => z > s.z0 && z < s.z1) || S.sort((a, b) => Math.min(Math.abs(a.z0 - z), Math.abs(a.z1 - z)) - Math.min(Math.abs(b.z0 - z), Math.abs(b.z1 - z)))[0]; };
+// quanto resta fra la quota scelta e l'estremità libera (verso il piede), piede compreso
+function pzLen(z = zTarget) { const e = segmentAt(rig, z)[1]; return e - z - KH + (e > LOG.end - 1e-6 ? pz.foot : 0); }
+function pzBuild() {
+  logs.position.set(0, 0, 0);
+  for (const s of segmentsOf()) { const g = new THREE.Group(); g.userData.seg = s; logs.add(g); pzSegment(s, g, 0, false); }
+  pzPlace(0);
+  pz.builtAt = zTarget;
+}
+// a ogni immagine: altezza del fusto (scende piano dopo che un pezzo si è staccato) e raggio sotto la motosega
+function pzPlace(dt) {
+  const k = dt ? Math.min(1, dt * 7) : 1, s = pzSeg(rig.z); if (!s) return;
+  const y = pzAxis(s, clamp2(rig.z, s.z0, s.z1)); cy += (y - cy) * k; LOG.cy = cy;
+  for (const g of logs.children) {
+    const q = g.userData.seg; if (!q) continue;
+    const here = q.z0 <= rig.z && q.z1 >= rig.z || q.z0 === s.z0, t = here ? cy : pzAxis(q, (q.z0 + q.z1) / 2);
+    g.position.y = g.userData.y == null || !dt ? t : g.position.y + (t - g.position.y) * k; g.userData.y = 1;
+    if (q.z0 < pz.zC && q.z1 > pz.zC) pz.crown.position.y = g.position.y;
+  }
+  pz.crown.position.z = logOff;
+}
+const barOut = () => !rig.inLog() && !rig.touch;
+function pzTick(dt) {
+  if (barOut()) rig.setR(pzR(clamp2(rig.z, LOG.start, LOG.end)));
+  pzPlace(dt);
+  pzLimb();
+  if (rig.soil && rig.v > 6) { pz.soil += dt; if (pz.soil > 0.35 && hintHold <= 0) { doneMsg = 'Attento: la catena tocca terra e perde il filo. Fermati prima e finisci il taglio dall\u2019alto'; status(doneMsg); hintHold = 3; } }
+  else pz.soil = Math.max(0, pz.soil - dt);
+  // dopo un taglio finito ci si sposta di un altro pezzo uguale, appena la barra è fuori
+  if (pz.next != null && (pz.wait -= dt) < 0 && barOut() && rig.y > rig.r + 0.01) {
+    const z = pz.next; pz.next = null;
+    if (z > LOG.start + 0.3) setDepth(z);
+  }
+  // la segatura si calcola attorno all'origine: quando ci si allontana di oltre un metro, tutto il resto scorre indietro
+  if (Math.abs(rig.z) > 1.05 && barOut() && Math.abs(rig.z - zTarget) < 0.02) pzShift(-rig.z);
+  else if (Math.abs(zTarget - pz.builtAt) > 0.55 && Math.abs(rig.z - zTarget) < 0.02 && barOut()) buildLog();
+}
+
+function pzShift(D) {
+  if (dust.rest.count > 200) { const m = sawdustPatch(rig.r), [x, z] = bosco.back(-0.25, 0); m.position.x = x; m.position.z = z; bosco.g.add(m); pz.patches.push(m); }
+  dust.reset(dust.wood);
+  LOG.start += D; LOG.end += D; pz.zC += D; logOff += D;
+  for (const c of rig.cuts) c.z += D;
+  rig.gone = rig.gone.map(([a, b]) => [a + D, b + D]);
+  rig.z += D; zTarget += D; pz.builtAt += D; if (pz.next != null) pz.next += D; pz.zp += D;
+  for (const p of pieces) { p.body.x[2] += D; p.group.position.z += D; }
+  const g = bosco.g.position; bosco.place(g.x, g.z + D, bosco.g.rotation.y);
+  if (arm.on) { arm.base = null; if (arm.cam) arm.cam.p.z += D; }
+  pzSupports();
+  buildLog();
+}
+// rami: la catena in moto che passa dove il ramo esce dal fusto lo taglia (semplificato: senza sforzo del motore). Si può farlo
+// anche spostandosi lungo il fusto col gas aperto, come nella sramatura vera
+function pzLimb() {
+  const z0 = pz.zp, z1 = rig.z; pz.zp = z1;
+  if (rig.v < 6) return;
+  const F = rig.frame(), lo = Math.min(z0, z1) - 0.025, hi = Math.max(z0, z1) + 0.025, L = SAW.noseX + SAW.noseR + 0.01;
+  for (const b of pz.br) {
+    if (b.off || b.z + logOff - 0.4 > hi || b.z + logOff + 0.4 < lo) continue;
+    for (let t = 0.01; t < 0.3; t += 0.02) {
+      const z = b.z + logOff - b.slope * t; if (z < lo || z > hi) continue;
+      const q = b.r + t, dx = q * b.c - F.ox, dy = q * b.s - F.oy, x = dx * F.c + dy * F.s, y = -dx * F.s + dy * F.c;
+      if (x < 0.02 || x > L || y < -0.012 || y > SAW.barH + 0.012) continue;
+      b.off = true;
+      if (b.stub) { pz.stubM.setMatrixAt(b.i, NOWHERE); pz.stubM.instanceMatrix.needsUpdate = true; break; }
+      dropBranch(pz.brM, pz.cardM, b.i);
+      const [X, Z] = bosco.back(q * b.c, z);
+      bosco.litter(X, Math.max(0.05, cy + q * b.s), Z, kind, b.L);
+      crack(0.18, 1600); haptics.aBody = 22; pz.limbs++;
+      doneMsg = 'Rami tagliati: ' + pz.limbs + ' \u00B7 col gas aperto spostati lungo il fusto per toglierne altri'; status(doneMsg); hintHold = 1.5;
+      break;
+    }
+  }
+}
+const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
+// un taglio finito: i tratti corti si staccano come pezzi, gli altri restano fermi
+function pzSettle(slot) {
+  let fell = false;
+  for (const s of segmentsOf()) {
+    const L = s.z1 - s.z0;
+    if (L > 2.6 || (s.z0 < pz.zC && s.z1 > pz.zC)) continue;
+    const { m } = segMass(rig, s.z0, s.z1), body = new Body(m, rig.prof, s.z0, s.z1, cy), group = new THREE.Group(), zRef = (s.z0 + s.z1) / 2, off = logOff;
+    rig.gone.push([s.z0, s.z1]);
+    scene.add(group);
+    pzSegment(s, group, -zRef, true);
+    if (!s.slot1) pz.footGone = true;
+    // i rami rimasti su quel pezzo se ne vanno con lui
+    const mine = pz.br.filter((b) => !b.off && b.z + off > s.z0 && b.z + off < s.z1), ms = takeBranches(pz.brM, pz.cardM, mine.filter((b) => !b.stub).map((b) => b.i));
+    for (const b of mine) { b.off = true; if (b.stub) pz.stubM.setMatrixAt(b.i, NOWHERE); }
+    pz.stubM.instanceMatrix.needsUpdate = true;
+    if (ms.length) { const h = new THREE.Group(); h.matrixAutoUpdate = false; h.matrix.copy(pz.Q).premultiply(new THREE.Matrix4().makeTranslation(0, 0, off - zRef)); h.add(...ms); group.add(h); }
+    group.traverse((o) => o.isMesh && !o.isInstancedMesh && (o.castShadow = o.receiveShadow = true));
+    group.position.set(0, cy, zRef);
+    pieces.push({ body, group, z0: s.z0, z1: s.z1, zRef, rr: [pzR(s.z0), pzR(s.z1)], L: L + (s.slot1 ? 0 : pz.foot), r: (pzR(s.z0) + pzR(s.z1)) / 2 });
+    dust.release(new THREE.Vector3(), s.z0, s.z1);
+    fell = true;
+  }
+  const len = pz.len = pz.cutLen || 1, e = slot.z - KH;
+  pz.count++;
+  pz.next = e - KH - len; pz.wait = 1.1;
+  pzSupports();
+  return fell;
+}
+function pzSupports() {
+  const e = segmentsOf().find((s) => s.z0 < pz.zC && s.z1 > pz.zC);
+  LOG.supports = e ? [pz.zC, e.z1 - 0.06] : [];
+  LOG.lying = (z) => !e || z < e.z0 || z > e.z1;
+}
+// si può fare a pezzi: pianta ferma a terra, intera
+const canPz = () => LOG.vertical && tree && tree.phase === 'fermo' && !tree.lodged && !tree.chair && !tree.hung;
+async function startPz() {
+  if (moving || !canPz()) return;
+  moving = true; stop(); closePanels();
+  $('#fade').classList.add('on');
+  await new Promise((ok) => setTimeout(ok, 270));
+  const T = tree, t = bosco.active, l = Math.hypot(T.d[0], T.d[1]) || 1, d = [T.d[0] / l, T.d[1] / l], H = TREE.H, MU = maskU, up = upU.value.clone();
+  // il piede vero (faccia del taglio, fibre strappate, bordo della tacca) finisce poco sopra la tacca
+  let top = T.hb;
+  for (const v of rig.voids) for (let i = 0; i < 36; i++) { const x = rad * Math.cos(i * 0.1745), y = rad * Math.sin(i * 0.1745); if (x * v.d[0] + y * v.d[1] < v.t0) continue; top = Math.max(top, (v.A[3] - v.A[0] * x - v.A[1] * y) / v.A[2], (v.B[3] - v.B[0] * x - v.B[1] * y) / v.B[2]); }
+  const hE = Math.min(1.5, top + 0.05), hC = TREE.crown0 + 0.3 * (H - TREE.crown0), pC = T.at(0, hC - T.hb), pE = T.at(0, hE - T.hb);
+  const X = t.x + T.org[0] + d[0] * pE[0], Z = t.z - T.org[1] - d[1] * pE[0];
+  const [trunkM, stubM, brM, cardM] = treeG.children, own = [...fallLog.children], parts = treeParts(cur(), 11 + kind);
+  t.logs = logsOf(T);
+  bosco.leave(freezeTree());
+  MU.leanU.value.set(0, 0);
+  trunkM.removeFromParent(); trunkM.geometry.dispose();
+  pz = { h0: hE + 0.35, a0: Math.atan2(d[1], d[0]) - Math.PI / 2, foot: hE - T.hb, hC: clamp2(pC[1], trunkR(hC) + 0.01, 0.6), zC: 0.35 - (hC - hE), t, crown: new THREE.Group(), butt: new THREE.Group(), stubM, brM, cardM, br: [], patches: [], limbs: 0, count: 0, soil: 0, next: null, wait: 0, zp: 0, builtAt: 0, full: false,
+    Q: new THREE.Matrix4().set(d[1], -d[0], 0, 0, -d[0], -d[1], 0, 0, 0, 0, -1, hE + 0.35, 0, 0, 0, 1) };
+  // rami e piede dal sistema della pianta a quello del fusto coricato
+  const hold = (g, list) => { const h = new THREE.Group(); h.matrixAutoUpdate = false; h.matrix.copy(pz.Q); if (list.length) h.add(...list); g.add(h); };
+  hold(pz.crown, [stubM, brM, cardM]);
+  for (const m of own) if (m.isMesh && !m.isInstancedMesh) {
+    m.geometry.computeBoundingBox();
+    if (m.geometry.boundingBox.min.z + m.position.z > hE - 0.01) { m.userData.no = true; continue; }
+    dropTriangles(m, (x, y, z) => z > hE);
+  }
+  hold(pz.butt, own.filter((m) => !m.userData.no));
+  own.forEach((m) => m.userData.no && m.removeFromParent());
+  scene.add(pz.crown);
+  const toC = (ph) => { const c = Math.cos(ph), s = Math.sin(ph); return [d[1] * c - d[0] * s, -d[0] * c - d[1] * s]; };
+  parts.branches.forEach(([h, ph, slope, L, rr], i) => { const [c, s] = toC(ph); pz.br.push({ i, z: pz.h0 - h, c, s, slope, L, r: rr, off: h < hE }); });
+  parts.stubs.forEach(([h, ph, L, w], i) => { const [c, s] = toC(ph); pz.br.push({ i, z: pz.h0 - h, c, s, slope: 0, L, r: parts.rAt(h), stub: true, off: h < hE }); });
+  // il fusto diventa il tronco della fisica
+  sceneName = 'pezzi'; setScene(sceneName); solidPrev = null; solidWas = 0;
+  tree = null; camAuto = camHigh = 0; camWant = false; logOff = 0; slidePending = slide = null; arch = null; phi = 0;
+  LOG.start = 0.35 - (H - 0.2 - hE); LOG.end = 0.35; LOG.rAt = pzR; LOG.lying = () => false; LOG.supports = [pz.zC, 0.29];
+  frameG.rotation.x = 0; fallG.matrix.identity(); fallG.matrixWorldNeedsUpdate = true;
+  zTarget = 0.35 + pz.foot - 1; rig = new Saw(2 * rad * 100, kind, pzProf(kind), zTarget);
+  rig.setR(pzR(zTarget)); rig.y = rig.r + 0.09; cy = LOG.cy = pzAxis({ z0: LOG.start, z1: LOG.end }, zTarget);
+  setLean(0, 0); psiTarget = 0; incTarget = 0; step3 = null; aTarget = 0; elapsed = 0; throttle = 0;
+  maskAtlas(rig.N, rig.G);
+  maskU.rad.value = rad; maskU.footU.value = 1; maskU.fell.value.set(d[0], d[1], 1, pz.h0); upU.value.copy(up);
+  woodUniforms();
+  // il bosco gira attorno al fusto
+  const f = Math.atan2(d[0], d[1]), c = Math.cos(f), s = Math.sin(f);
+  bosco.place(-(X * c + Z * s), 0.35 - (-X * s + Z * c), f);
+  turnSky(f);
+  fibres.visible = wedgeG.visible = shade.visible = slabG.visible = false;
+  // felci schiacciate dal fusto o in mezzo ai piedi
+  bosco.clearFern(0, LOG.start, LOG.end + 0.6, 1.15);
+  sceneUi();
+  buildLog(); setDepth(zTarget); onResize();
+  [yaw, pitch, zoom] = views[0]; panX = panY = 0;
+  doneMsg = 'Scegli la lunghezza del pezzo col bottone a destra, poi taglia dall\u2019alto \u00B7 i rami si tolgono passandoci la catena'; status(doneMsg); hintHold = 6;
+  $('#fade').classList.remove('on'); moving = false;
+}
+function turnSky(f) { sky.rotation.y = 2.35 + f; scene.environmentRotation.y = sky.rotation.y; }
+// si lascia il fusto: quello che resta (pezzi, tratti, rami) passa al bosco, che torna nel suo verso
+function leavePz() {
+  const root = pz.t.relic, W = [];
+  const put = (z0, z1, r0, r1, y) => { const [ax, az] = bosco.back(0, z1), [bx, bz] = bosco.back(0, z0); W.push({ r: r1, rb: r0, a: [ax, az, y], b: [bx, bz, y] }); };
+  for (const g of logs.children) if (g.userData.seg) { const q = g.userData.seg; put(q.z0, q.z1, pzR(q.z0), pzR(q.z1), g.position.y); }
+  for (const p of pieces) { const a = p.body.toWorld([0, 0, p.z1]), b = p.body.toWorld([0, 0, p.z0]), [ax, az] = bosco.back(a[0], a[2]), [bx, bz] = bosco.back(b[0], b[2]); W.push({ r: p.r, rb: p.r, a: [ax, az, a[1]], b: [bx, bz, b[1]] }); }
+  pz.t.logs = [pz.t.logs[0], ...W];
+  scene.updateMatrixWorld(true);
+  for (const o of [...logs.children, ...pieces.map((p) => p.group), pz.crown]) root.attach(o);
+  for (const m of pz.patches) root.attach(m);
+  pieces = [];
+  const free = root.userData.free, old = maskTex;
+  root.userData.free = () => { free(); if (old) old.dispose(); };
+  newMaps();
+  pz = null;
+  bosco.place(-bosco.active.x, -bosco.active.z); turnSky(0);
+}
+// il posto della pianta già tagliata: si può solo camminare e sceglierne un'altra
+function emptySpot() {
+  const t = bosco.active;
+  sceneName = 'pianta'; zTarget = 0.4; reset();
+  t.state = 'giu'; rig.gone.push([-9, 99]); logs.visible = fallG.visible = false; if (foot) foot.visible = false; scout.done = true; scout.best = null; vacant = true;
+}
+const zMin = () => LOG.vertical ? 0.25 : LOG.start + 0.03, zMax = () => LOG.vertical ? 1.2 : pz ? pzEnd() : LOG.end - 0.01;
+
+// ---------------------------------------------------------------- la motosega non attraversa quello che c'è attorno
+// Fusto a terra, ceppi, piante vicine, pezzi staccati e terreno sono solidi per barra e corpo macchina: capsule nello spazio
+// del mondo (asse a-b, raggi ra-rb). Il tronco che si sta tagliando invece lo tratta la fisica del taglio
+function solids() {
+  const out = [], P = LOG.vertical ? planeWorld(rig.x, rig.y, 0, new THREE.Vector3()) : new THREE.Vector3(rig.x, cy + rig.y, rig.z);
+  const add = (a, b, ra, rb, what) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], l2 = dx * dx + dy * dy + dz * dz || 1e-9, k = clamp2(((P.x - a[0]) * dx + (P.y - a[1]) * dy + (P.z - a[2]) * dz) / l2, 0, 1);
+    if (Math.hypot(P.x - a[0] - dx * k, P.y - a[1] - dy * k, P.z - a[2] - dz * k) < Math.max(ra, rb) + 0.75) out.push({ a, d: [dx, dy, dz], l2, ra, rb, what });
+  };
+  if (LOG.vertical && tree && tree.slot && tree.phase === 'fermo') {
+    // il fusto abbattuto, a tratti (col suo assottigliarsi)
+    const T = tree, w = (l) => { const p = T.at(0, l); return [T.org[0] + T.d[0] * p[0], p[1], -(T.org[1] + T.d[1] * p[0])]; }, L = TREE.H - T.hb;
+    for (let l = 0; l < L * 0.95; l += L / 8) add(w(l), w(Math.min(L * 0.95, l + L / 8)), trunkR(T.hb + l), trunkR(T.hb + Math.min(L * 0.95, l + L / 8)), 'mio');
+  }
+  if (bosco && bosco.root.visible) for (const t of bosco.trees) {
+    if (t === bosco.active && t.state === 'su') continue;
+    const [x, z] = bosco.at(t.x, t.z), r = t.d / 200;
+    if (t.state === 'su') { if (Math.hypot(x - P.x, z - P.z) < 3) add([x, -0.2, z], [x, 3, z], r * 1.05, r * 1.05, 'vicina'); continue; }
+    if (t.logs) t.logs.forEach((g, i) => {
+      if (!i) return add([x, -0.2, z], [x, g.a[2] + g.r, z], g.r, g.r, 'ceppo');
+      if (pz && t === pz.t) return;
+      const a = bosco.at(g.a[0], g.a[1]), b = bosco.at(g.b[0], g.b[1]);
+      add([a[0], g.a[2], a[1]], [b[0], g.b[2], b[1]], g.r, g.rb ?? 0.15 * g.r, 'vecchio');
+    });
+  }
+  if (pz) for (const p of pieces) add(p.body.toWorld([0, 0, p.z0]), p.body.toWorld([0, 0, p.z1]), pzRaw(p, 0), pzRaw(p, 1), 'pezzo');
+  return out;
+}
+const pzRaw = (p, i) => p.rr ? p.rr[i] : p.r;
+// punti della motosega nel suo sistema: i due lati e la punta della barra, e il contorno del corpo macchina
+const SOLID_PTS = (() => { const L = SAW.noseX + SAW.noseR, P = [[L, SAW.barH / 2]]; for (let x = 0.03; x < L - 0.02; x += 0.05) P.push([x, 0], [x, SAW.barH]); return P.concat(SAW.hull.filter((_, i) => i % 3 === 0)); })();
+const sv = new THREE.Vector3(), ax1 = new THREE.Vector3(), ax2 = new THREE.Vector3();
+let solidPrev = null, solidWas = 0;
+function deepest(S) {
+  const F = rig.frame(), V = LOG.vertical; let best = 0, n = null, what = '';
+  for (const [px, py] of SOLID_PTS) {
+    const X = F.ox + px * F.c - py * F.s, Y = F.oy + px * F.s + py * F.c;
+    if (V) planeWorld(X, Y, 0, sv); else sv.set(X, cy + Y, rig.z);
+    if (V && -sv.y > best) { best = -sv.y; n = [0, 1, 0]; what = 'terra'; }
+    for (const c of S) {
+      const rx = sv.x - c.a[0], ry = sv.y - c.a[1], rz = sv.z - c.a[2], k = (rx * c.d[0] + ry * c.d[1] + rz * c.d[2]) / c.l2;
+      if (k < 0 || k > 1) continue;
+      const qx = rx - c.d[0] * k, qy = ry - c.d[1] * k, qz = rz - c.d[2] * k, l = Math.hypot(qx, qy, qz), pen = c.ra + (c.rb - c.ra) * k - l;
+      if (pen > best) { best = pen; n = l > 1e-6 ? [qx / l, qy / l, qz / l] : [0, 1, 0]; what = c.what; }
+    }
+  }
+  return { pen: best, n, what };
+}
+const poseOf = () => [rig.x, rig.y, rig.a, rig.z, rig.phi, rig.E, rig.st, LOG.psi];
+function keepOut() {
+  const S = solids();
+  let hit = S.length || LOG.vertical ? deepest(S) : { pen: 0 };
+  const first = hit;
+  if (hit.pen > 0.002) {
+    // si scosta lungo il piano della barra, dalla parte più corta; se non basta (per esempio scendendo di quota sopra un
+    // fusto) la motosega resta dov'era
+    if (LOG.vertical) { planeDir(1, 0, 0, ax1); planeDir(0, 1, 0, ax2); } else { ax1.set(1, 0, 0); ax2.set(0, 1, 0); }
+    const x0 = rig.x, y0 = rig.y;
+    for (let i = 0; i < 8 && hit.pen > 0.002; i++) {
+      const u = hit.n[0] * ax1.x + hit.n[1] * ax1.y + hit.n[2] * ax1.z, v = hit.n[0] * ax2.x + hit.n[1] * ax2.y + hit.n[2] * ax2.z, m = u * u + v * v;
+      if (m < 0.05) break;
+      rig.x += u * hit.pen / m; rig.y += v * hit.pen / m;
+      hit = deepest(S);
+    }
+    const moved = Math.hypot(rig.x - x0, rig.y - y0);
+    if ((hit.pen > 0.004 || moved > 0.09) && solidPrev && solidWas < 0.004) {
+      const [x, y, a, z, ph, E, st, psi] = solidPrev;
+      Object.assign(rig, { x, y, a, z, phi: ph, E, st });
+      if (LOG.vertical && psi !== LOG.psi) { LOG.psi = psiTarget = psi; $('#psi').value = Math.round((((psi * 180 / Math.PI) % 360) + 360) % 360); $('#sideLbl').textContent = $('#psi').value + '\u00B0'; }
+      hit = { pen: 0 };
+    } else if (hit.pen > 0.004) { rig.x = x0 + (rig.x - x0) * 0.3; rig.y = y0 + (rig.y - y0) * 0.3; } // era già dentro (gli è caduto addosso): esce un po' alla volta
+    if (rig.q) rig.q = [0, 0, 0];
+    if (!arm.on) rig.A = null;
+    rig.place(rig.frame());
+    if (hintHold <= 0 && first.what !== 'terra' && (throttle > 0.3 || first.pen > 0.01)) {
+      doneMsg = { mio: canPz() ? 'Il fusto a terra: tocca Fai a pezzi per tagliarlo' : 'La motosega tocca il fusto a terra', vicina: 'La motosega tocca una pianta vicina: per tagliarla scegli Bosco', ceppo: 'La motosega tocca un ceppo', vecchio: 'La motosega tocca un fusto gi\u00E0 a terra', pezzo: 'La motosega tocca un pezzo gi\u00E0 tagliato' }[first.what];
+      if (doneMsg) { status(doneMsg); hintHold = 2; }
+    }
+  }
+  solidWas = hit.pen;
+  if (hit.pen < 0.004) solidPrev = poseOf();
+}
 
 // ---------------------------------------------------------------- segatura (fisica e resa in sawdust.js)
 const dust = new Sawdust(scene, mobile);
@@ -1880,7 +2272,13 @@ function world() {
     }
     return { pen, n };
   } };
-  const statics = segmentsOf().map((s) => ({ z0: s.z0, z1: s.z1, R: rad * 1.01, cy })), poles = [];
+  const poles = [], statics = [];
+  for (const s of segmentsOf()) {
+    // fusto che si assottiglia: tratti di un metro, ognuno col suo raggio (solo quelli vicini)
+    if (pz) { for (let z = Math.max(s.z0, -3); z < Math.min(s.z1, 3); z += 1) { const e = Math.min(z + 1, s.z1, 3); statics.push({ z0: z, z1: e, R: pzR((z + e) / 2), cy: pzAxis(s, (z + e) / 2) }); } }
+    else statics.push({ z0: s.z0, z1: s.z1, R: rad * 1.01, cy });
+  }
+  if (pz) return { statics, poles, bodies: pieces.map((p) => p.body) };
   if (LOG.scene === 'terra') {
     const R = LOG.sleeper / 2;
     for (const [n, z] of LOG.supports.entries()) {
@@ -2070,7 +2468,8 @@ function sawHandle() {
   return [w.x, -w.z, w.y];
 }
 function armTick(dt, u) {
-  const { p, q } = hand;
+  const { p, q } = hand.pose();
+  arm.aim = null;
   if (hand.kind === 'ar') u.jx = u.jy = 0;
   if (!q || (hand.kind === 'ar' && hand.lost)) { arm.base = null; if (hand.kind === 'ar' && hintHold <= 0) { status('Non riesco a seguire il telefono: muovilo piano e inquadra una zona illuminata, con qualche oggetto'); hintHold = 1; } return; }
   const f = dir(q, [0, 0, -1]), r = dir(q, [1, 0, 0]), flat = Math.hypot(f[0], f[2]);
@@ -2079,7 +2478,8 @@ function armTick(dt, u) {
   if (arm.elev0 == null) arm.elev0 = elev;
   arm.look = elev - arm.elev0;
   if (arm.free) { arm.base = null; return; }
-  if (!arm.base) arm.base = { off: (LOG.vertical ? rig.a : 0) - head, p, h: sawHandle(), z: zTarget };
+  u.Tm = 150; u.Fa = 1200;
+  if (!arm.base) { arm.blend = 1; arm.base = { off: (LOG.vertical ? rig.a : 0) - head, p, h: sawHandle(), z: zTarget }; }
   const B = arm.base, c = Math.cos(B.off), s = Math.sin(B.off);
   // spostamento del telefono, girato come la motosega: X, Y sul terreno e Z in su
   const d = p && B.p ? [p[0] - B.p[0], -(p[2] - B.p[2]), p[1] - B.p[1]] : [0, 0, 0], X = c * d[0] - s * d[1], Y = s * d[0] + c * d[1];
@@ -2094,7 +2494,7 @@ function armTick(dt, u) {
       if (Math.abs(z - zTarget) > 0.001) setDepth(z); u.zT = zTarget;
     }
     if (p) armHold(u, [B.h[0] + X + ARM * Math.cos(a), B.h[1] + d[2] + ARM * Math.sin(a)]);
-    arm.yaw = wrapA(head + B.off);
+    arm.aim = { yaw: wrapA(head + B.off), h: [B.h[0] + X, B.h[1] + d[2], B.h[2] - Y] };
     return;
   }
   const A = rig.a + wrapA(head + B.off - rig.a), roll = -Math.asin(clamp2(r[1], -1, 1));
@@ -2106,6 +2506,7 @@ function armTick(dt, u) {
     if (Math.abs(wrapA(psi - LOG.psi)) > 1e-3) armPlane(psi);
     if (Math.abs(inc - incTarget) > 1e-3) setInc(inc);
   }
+  arm.aim = { yaw: A, h: [B.h[0] + X, B.h[1] + Y, B.h[2] + d[2]] };
   aTarget = A - LOG.psi; u.aT = clamp2(A, LOG.psi + rig.st - ARC, LOG.psi + rig.st + ARC); u.phi = incTarget;
   if (!p) return;
   const T = [B.h[0] + X + ARM * Math.cos(A), B.h[1] + Y + ARM * Math.sin(A), B.h[2] + d[2]], E = rig.E;
@@ -2143,17 +2544,27 @@ function armPlane(psi) {
 }
 // si guarda da dietro l'impugnatura, dove sta la testa di chi taglia: la vista segue il telefono
 const armP = new THREE.Vector3(), armL = new THREE.Vector3();
+// La vista è quella del telefono, non della motosega: gira e si sposta subito con lui, senza altri filtri; la motosega le
+// arriva dietro col suo peso, e nel legno resta dov'è. Solo quando si riprende la motosega (o il telefono ritrova la
+// posizione) i due punti di vista si raccordano in ~0,25 s
 function armCam(dt, center) {
-  const V = LOG.vertical, h = sawHandle(), yw = V ? (hand.q && arm.base && !arm.free ? rig.a + clamp2(wrapA(aTarget + LOG.psi - rig.a), -0.5, 0.5) : rig.a) : arm.yaw || 0;
-  const wx = Math.cos(yw), wz = -Math.sin(yw), el = clamp2(-0.62 + arm.look * 0.9, -1.35, 1.1);
-  armP.set(h[0] - 0.42 * wx, (V ? h[2] : cy + h[1]) + 0.52, (V ? -h[1] : h[2]) - 0.42 * wz);
-  armP.y = Math.max(0.45, armP.y);
-  // col tronco orizzontale la barra sta in verticale: la testa sta un po' a sinistra, fuori dal piano di taglio
-  if (!V) armP.set(armP.x + 0.42 * wz, armP.y, armP.z - 0.42 * wx);
-  armL.set(wx * Math.cos(el), Math.sin(el), wz * Math.cos(el));
-  if (!V) armL.set(armL.x - 0.42 * wz, armL.y, armL.z + 0.42 * wx).normalize();
-  const c = arm.cam, k = c ? 1 - Math.exp(-dt / 0.09) : 1;
-  if (!c) arm.cam = { p: armP.clone(), l: armL.clone() }; else { c.p.lerp(armP, k); c.l.lerp(armL, k).normalize(); }
+  const V = LOG.vertical, m = arm.aim;
+  if (m) {
+    const s0 = sawHandle(), far = Math.hypot(m.h[0] - s0[0], m.h[1] - s0[1], m.h[2] - s0[2]), k = far > 0.45 ? 0.45 / far : 1, h = m.h.map((v, i) => s0[i] + (v - s0[i]) * k);
+    const wx = Math.cos(m.yaw), wz = -Math.sin(m.yaw), el = clamp2(-0.62 + arm.look, -1.35, 1.1);
+    armP.set(h[0] - 0.42 * wx, (V ? h[2] : cy + h[1]) + 0.52, (V ? -h[1] : h[2]) - 0.42 * wz);
+    armP.y = Math.max(0.45, armP.y);
+    armL.set(wx * Math.cos(el), Math.sin(el), wz * Math.cos(el));
+    // col tronco orizzontale la barra sta in verticale: la testa sta un po' a sinistra, fuori dal piano di taglio
+    if (!V) { armP.set(armP.x + 0.42 * wz, armP.y, armP.z - 0.42 * wx); armL.set(armL.x - 0.42 * wz, armL.y, armL.z + 0.42 * wx).normalize(); }
+    if (!arm.cam) arm.cam = { p: armP.clone(), l: armL.clone(), dp: new THREE.Vector3(), dl: new THREE.Vector3() };
+    const C = arm.cam;
+    if (arm.blend === 1) { C.dp.copy(C.p).sub(armP); C.dl.copy(C.l).sub(armL); arm.blend = 0.999; }
+    arm.blend = Math.max(0, arm.blend - dt / 0.25);
+    const b = arm.blend * arm.blend * (3 - 2 * arm.blend);
+    C.p.copy(armP).addScaledVector(C.dp, b); C.l.copy(armL).addScaledVector(C.dl, b).normalize();
+  }
+  if (!arm.cam) return;
   camera.position.copy(arm.cam.p); camera.lookAt(center.copy(arm.cam.p).add(arm.cam.l));
 }
 
@@ -2254,15 +2665,18 @@ function setGas() {}
 // posizione lungo il tronco: lunghezza del pezzo che resta dalla parte libera
 function setDepth(z) {
   zTarget = clamp2(z, zMin(), zMax());
-  $('#pos').value = Math.round((zTarget - zMin()) / (zMax() - zMin()) * 1000);
+  $('#pos').value = Math.round((pz ? Math.sqrt((pzEnd() - zTarget) / (pzEnd() - zMin())) : (zTarget - zMin()) / (zMax() - zMin())) * 1000);
   showDepth();
 }
 function showDepth() {
   if (!rig) return;
   const [, ze] = segmentAt(rig, zTarget), t = LOG.vertical ? Math.round(zTarget * 100) + ' cm' : Math.max(0, Math.round((ze - zTarget - KH) * 100)) + ' cm';
-  $('#load').textContent = t;
+  $('#load').textContent = pz ? Math.max(0, Math.round(pzLen() * 100)) + ' cm' : t;
+  if (pz) $('#drive small').textContent = 'PEZZO \u00D8' + Math.round(200 * pzR(zTarget));
 }
-$('#pos').oninput = (e) => { zTarget = zMin() + (zMax() - zMin()) * e.target.value / 1000; showDepth(); };
+// fusto abbattuto: il cursore dà la lunghezza del pezzo a partire dall'estremità libera, più fine per i pezzi corti
+const pzEnd = () => { const S = segmentsOf(); return S.length ? S.reduce((a, s) => Math.max(a, s.z1), -99) - 0.02 : LOG.end - 0.02; };
+$('#pos').oninput = (e) => { const v = e.target.value / 1000; if (pz) pz.next = null; zTarget = pz ? pzEnd() - v * v * (pzEnd() - zMin()) : zMin() + (zMax() - zMin()) * v; showDepth(); };
 $('#inc').oninput = (e) => { if (auto) stop(); setInc(e.target.value * Math.PI / 180); };
 $('#psi').oninput = (e) => { psiTarget = e.target.value * Math.PI / 180; $('#sideLbl').textContent = e.target.value + '\u00B0'; };
 function setInc(a) {
@@ -2564,7 +2978,7 @@ function moveTree(dt) {
   if (was !== 'fermo' && T.phase === 'fermo') {
     const from = T.notch || T.d0, a = angOf(from, T.d), deg = Math.abs(a), kg = Math.round(T.m) + ' kg';
     const dir = deg < 1 ? 'nella direzione della tacca' : 'a ' + decimal(deg) + '\u00B0 ' + sideName(a) + ' della direzione della tacca';
-    doneMsg = 'Pianta a terra ' + dir + ' in ' + decimal(fallTime) + ' s \u00B7 ' + kg + (deg > 6 && T.urti && T.urti.broke > 3 ? ' \u00B7 Deviata dalle piante che ha toccato' : deg > 6 ? ' \u00B7 Pendeva di lato: serve una cerniera intera, pi\u00F9 spessa dalla parte opposta' : '') + ' \u00B7 Tocca un\u2019altra pianta o Ricomincia';
+    doneMsg = 'Pianta a terra ' + dir + ' in ' + decimal(fallTime) + ' s \u00B7 ' + kg + (deg > 6 && T.urti && T.urti.broke > 3 ? ' \u00B7 Deviata dalle piante che ha toccato' : deg > 6 ? ' \u00B7 Pendeva di lato: serve una cerniera intera, pi\u00F9 spessa dalla parte opposta' : '') + ' \u00B7 Ora puoi farla a pezzi';
     const hd = T.urti && T.urti.holder;
     if (T.near && T.near.some((N) => N.phase !== 'su')) doneMsg += ' \u00B7 Ha sradicato una vicina';
     if (T.lodged) doneMsg = 'Impigliata' + (hd ? ' in ' + SPECIE[hd.tree.kind].toLowerCase() + ' ' + hd.tree.d + ' a ' + Math.round(hd.dist) + ' m' : '') + ', ferma a ' + Math.round(T.th * 180 / Math.PI) + '\u00B0 \u00B7 Non andarci sotto e non tagliare la pianta che la regge: tira via il piede col verricello';
@@ -2847,7 +3261,7 @@ function treeAuto(dt, u) {
   const cutDown = () => {
     if (rig.contact) autoPush = clamp2(autoPush + dt * (rig.ne - 10800) / 4000, 0.2, 0.85); else autoPush = 0.45;
     // con i ramponi appoggiati si tiene un po' indietro la motosega, altrimenti l'attrito sulla corteccia regge la spinta
-    u.jx = rig.contactBody ? -0.4 : 0;
+    u.jx = rig.bodyT > 0 ? -0.4 : 0;
     u.jy = rig.v > 0.85 * SAW.vMax || rig.contact ? -autoPush : 0;
   };
   if (step3 === 'sotto') { if (ready2(0)) { if (lat <= tn) step3 = 'sopra'; else cutDown(); } }
@@ -2919,7 +3333,7 @@ function treeAuto(dt, u) {
       Object.assign(u, { soft: false, aT: LOG.psi + A0 * clamp2(1 - (tip - 0.04) / 0.08, 0, 1), jx: rig.contact ? (tip < 0.14 ? 0.37 : 0.3) : rig.v > 0.85 * SAW.vMax ? 0.05 : 0, jy: clamp2((hi - nose * Math.sin(turn) - lat) * 6, -0.3, 0.3) });
       if (along > -r - 0.045 || rig.contactBody) step3 = 'cerniera';
     } else if (step3 === 'cerniera') { if (lat <= L || (tree && tree.t <= 2 * r * HINGE)) step3 = 'verso'; else cutDown(); }
-    else if (step3 === 'verso') { say('Cerniera a misura: taglio verso dietro e lascio il lembo che tiene la pianta'); Object.assign(u, { soft: false, jx: rig.contactBody ? -0.4 : 0, jy: push() }); if (lat >= top) step3 = 'libera'; }
+    else if (step3 === 'verso') { say('Cerniera a misura: taglio verso dietro e lascio il lembo che tiene la pianta'); Object.assign(u, { soft: false, jx: rig.bodyT > 0 ? -0.4 : 0, jy: push() }); if (lat >= top) step3 = 'libera'; }
     else if (step3 === 'libera') { u.jy = -0.4; if (lat < top - 0.012) step3 = 'esce'; }
     else if (step3 === 'esce') { u.jx = -1; if (along < x0 + 0.02) step3 = longTree() ? 'altro' : 'gira'; }
     // pianta più larga della barra: il legno che la punta non ha raggiunto si taglia entrando di punta dall'altro lato.
@@ -2963,7 +3377,7 @@ function stop() {
   cut.classList.remove('active');
   cut.textContent = label();
 }
-const label = () => tree && tree.lodged ? 'Usa il verricello' : rig.brake ? 'Sblocca freno' : rig.stuck ? (!LOG.vertical ? 'Usa la leva' : canWedge() ? 'Batti il cuneo' : 'Spingi la pianta') : auto ? 'Ferma' : canWedge() ? 'Batti il cuneo' : 'Taglio auto';
+const label = () => canPz() ? 'Fai a pezzi' : tree && tree.lodged ? 'Usa il verricello' : rig.brake ? 'Sblocca freno' : rig.stuck ? (!LOG.vertical ? 'Usa la leva' : canWedge() ? 'Batti il cuneo' : 'Spingi la pianta') : auto ? 'Ferma' : canWedge() ? 'Batti il cuneo' : 'Taglio auto';
 $('#lean').onchange = (e) => { leanSel = e.target.selectedIndex; reset(); };
 $('#species').onchange = async (e) => {
   const k = e.target.selectedIndex;
@@ -2986,6 +3400,7 @@ cut.onclick = () => {
   if (rig.brake) { rig.brake = false; rig.kmax = 0; rig.kicked = false; setGas(0); return stop(); }
   // barra pizzicata: una leva (o un aiutante) solleva il tronco quanto basta perché il taglio si riapra
   // pianta: si batte il cuneo dietro la barra o, se non c'è posto, si spinge il fusto quel tanto che basta per uscire
+  if (canPz()) return startPz();
   if (rig.stuck && LOG.vertical) { if (canWedge()) hitWedge(); else { tree.help = 4; knock(); } return stop(); }
   if (rig.stuck) { rig.lever = true; return stop(); }
   if (tree && tree.lodged) { tree.winch(); camWant = true; doneMsg = 'Il verricello sposta il piede di lato e lo tira indietro: stai lontano, fuori dalla linea del cavo'; status(doneMsg); hintHold = 4; return stop(); }
@@ -3024,7 +3439,7 @@ document.querySelectorAll('.chip').forEach((c) => {
 });
 $('#reset').onclick = () => { closePanels(); reset(); };
 $('#scene').onclick = () => {
-  sceneName = { cavalletto: 'terra', terra: 'pianta', pianta: 'cavalletto' }[sceneName];
+  sceneName = { cavalletto: 'terra', terra: 'pianta', pianta: 'cavalletto', pezzi: 'cavalletto' }[sceneName];
   zTarget = { cavalletto: 0.25, terra: 0, pianta: 0.4 }[sceneName];
   reset();
 };
@@ -3246,7 +3661,7 @@ function step(now) {
   const u = { jx, jy, aT: aTarget + (LOG.psi || 0), zT: LOG.vertical ? axisHeight() : zTarget, phi: incTarget, th: throttle, soft: true };
   // gas automatico: pieno mentre si tiene il joystick sinistro (o la muovi coi tasti), minimo quando lo lasci
   const holding = held2 || kx || ky || ta || auto || autoLift;
-  if ((holding || (arm.on && arm.gas)) && document.querySelector('#drawer.open,.chip.open,#sensp:not([hidden])')) closePanels();
+  if ((holding || (arm.on && arm.gas)) && !pz && document.querySelector('#drawer.open,.chip.open,#sensp:not([hidden])')) closePanels();
   throttle += clamp2((holding || (arm.on && arm.gas) ? 1 : 0) - throttle, -dt * 2.5, dt * 4);
   u.th = throttle;
   if (arm.on) armTick(dt, u);
@@ -3261,7 +3676,7 @@ function step(now) {
   // di più (al massimo ~100 N). A taglio finito la motosega torna su sopra il tronco
   if (autoLift) {
     if (kx || ky || held2) autoLift = false;
-    else if (!LOG.vertical && (rig.y < rad + 0.03 || rig.inLog())) Object.assign(u, { jy: 1, aT: 0 });
+    else if (!LOG.vertical && (rig.y < rig.r + 0.05 || rig.inLog())) Object.assign(u, { jy: 1, aT: 0 });
     else autoLift = false;
   }
   if (auto && LOG.vertical) treeAuto(dt, u);
@@ -3269,7 +3684,7 @@ function step(now) {
     aTarget = 0;
     if (rig.contact) autoPush = clamp2(autoPush + dt * (rig.ne - 10800) / 4000, 0.2, 0.85);
     else autoPush = 0.45;
-    Object.assign(u, { aT: LOG.psi || 0, jx: 0, jy: rig.v > 0.85 * SAW.vMax || rig.contact ? -autoPush : 0, soft: false });
+    Object.assign(u, { aT: LOG.psi || 0, jx: 0, jy: Math.abs(rig.z - zTarget) > 0.004 && !rig.inLog() ? 0 : rig.v > 0.85 * SAW.vMax || rig.contact ? -autoPush : 0, soft: false });
   }
   held = u.jy < -0.03;
   const count = rig.cuts.length;
@@ -3281,11 +3696,13 @@ function step(now) {
     if (rig.breakNow) broke = true;
     u.release = false;
   }
+  if (LOG.vertical || pz) keepOut();
   // da leggere a schermo: solo quanto si preme nel taglio, non quanto si trattiene
   if (u.FL != null) rig.push = u.FL;
   phase += rig.v * dt;
   elapsed = rig.time;
   if (broke) {
+    if (pz) pz.cutLen = pzLen(rig.slot.z);
     if (auto && LOG.scene !== 'terra') autoLift = true;
     stop();
     let msg = 'Taglio completato in ' + decimal(elapsed) + ' s';
@@ -3303,12 +3720,17 @@ function step(now) {
         else if (tree.phase === 'su') dropTree(sl, 'cerniera');
       }
     }
+    else if (pz) {
+      pzSettle(rig.slot);
+      doneMsg = 'Pezzo n. ' + pz.count + ' staccato: ' + Math.round(pz.len * 100) + ' cm, diametro ' + Math.round(200 * rig.slot.rs || 200 * rig.r) + ' cm in ' + decimal(elapsed) + ' s'; status(doneMsg); hintHold = 3;
+    }
     else if (settleSegments() && LOG.scene === 'cavalletto') slidePending = { t: 1.2, cut0: openCut(), wait: 0 };
     buildLog();
     showDepth();
   } else if (count !== rig.cuts.length) buildLog();
   updateKerfs(dt);
   if (LOG.vertical) { notchTick(dt); treeTick(dt); if (bosco) { bosco.tick(Math.min(dt, 0.05)); scoutTick(); } }
+  if (pz) { pzTick(dt); bosco.tick(Math.min(dt, 0.05)); }
   stepSlide(dt);
   // taglio automatico: se di punta parte lo stesso un contraccolpo, si sblocca il freno, si esce e si rientra
   if (rig.brake && auto && (step3 === 'punta' || step3 === 'punta2') && autoRetry < 3) {
@@ -3389,7 +3811,7 @@ function step(now) {
     log: null, trunk: { r: rad, h: tree && tree.phase !== 'su' ? tree.hb : TREE.H }, vertical: true, E: rig.E, z: rig.z,
     saw: { x: F.ox, y: F.oy, z: 0, a: F.th, box: SAW_BOX }
   } : {
-    log: { cy, r: rad, z0: sz0, z1: sz1, zCut: 9 },
+    log: { cy, r: pz ? rig.r : rad, z0: sz0, z1: sz1, zCut: 9 },
     saw: { x: saw.position.x, y: saw.position.y, z: saw.position.z, a: F.th, box: SAW_BOX }
   });
   updateAudio(dt);
@@ -3404,7 +3826,7 @@ function step(now) {
   // telecamera: da lontano guarda tutta la scena, avvicinandosi punta al taglio
   const port = camera.aspect < 1, near = clamp2((1 - zoom) / 0.55, 0, 1), dist = fitDist * zoom;
   // in verticale il centro sale verso il tronco e verso il corpo macchina, così la motosega resta nella fascia libera
-  const center = new THREE.Vector3((port ? -0.12 : 0.05) * (1 - near) + rig.x * 0.2 * near, (port ? cy - 0.06 : LOG.scene === 'terra' ? cy - 0.08 : cy - (vh() < 520 ? 0.06 : 0.32)) * (1 - near) + (cy + rad * 0.4) * near, (rig.z * 0.5 + 0.12) * (1 - near) + rig.z * near);
+  const center = new THREE.Vector3((port ? -0.12 : 0.05) * (1 - near) + rig.x * 0.2 * near, (port ? cy - 0.06 : LOG.scene === 'terra' || pz ? cy - 0.08 : cy - (vh() < 520 ? 0.06 : 0.32)) * (1 - near) + (cy + rad * 0.4) * near, pz ? rig.z + 0.05 * (1 - near) : (rig.z * 0.5 + 0.12) * (1 - near) + rig.z * near);
   // spostamento dal pad: lungo la destra e l'alto della telecamera
   center.x += panX * Math.cos(yaw) - panY * Math.sin(pitch) * Math.sin(yaw);
   center.y += panY * Math.cos(pitch);
@@ -3441,7 +3863,8 @@ function step(now) {
   }
   woodCam(dt, center);
   if (camFix) { camera.position.fromArray(camFix, 0); camera.lookAt(camFix[3], camFix[4], camFix[5]); }
-  if (bosco && LOG.vertical) { bosco.unblock(camera.position, center); bosco.near(camera.position); woodTags(); }
+  if (bosco && (LOG.vertical || pz)) { bosco.unblock(camera.position, center); bosco.near(camera.position); if (!pz) woodTags(); }
+  if (window.__blind) return; // prove automatiche: solo la fisica
   renderContactShadow();
   renderer.render(scene, camera);
 }
@@ -3453,7 +3876,7 @@ Promise.all([loadSpecies(0), loadSpecies(saved.kind || 0), bodyData]).then(() =>
   buildSleepers();
   if (saved.kind != null) { kind = saved.kind; $('#species').selectedIndex = kind; }
   if (saved.diameter) { diameter = saved.diameter; document.querySelectorAll('.opt button').forEach((b) => b.classList.toggle('on', +b.textContent === diameter)); }
-  if (saved.scene) sceneName = saved.scene;
+  if (saved.scene && saved.scene !== 'pezzi') sceneName = saved.scene;
   if (saved.zTarget != null) zTarget = saved.zTarget;
   window.claude?.hot?.snapshot?.(() => ({ kind, diameter, scene: sceneName, zTarget }));
   reset();
@@ -3484,6 +3907,9 @@ window.__audio = () => ({ actx, master, engine, cutMix });
 window.__walk = (raw) => raw ? walk : { p: walk.p.map((v) => +v.toFixed(2)), yaw: +walk.yaw.toFixed(2), a: [bosco.active.x, bosco.active.z, bosco.active.d], near: walk.near && bosco.trees.indexOf(walk.near) };
 window.__arm = () => arm;
 window.__hand = hand;
+window.__pz = () => pz;
+window.__startPz = () => startPz();
+window.__treeH = () => TREE.H;
 window.__aim = () => [rig.a - LOG.psi, rig.st || 0, aTarget];
 window.__pads = () => sticks;
 window.__pad = () => ({ L: [sticks.stickL.x, sticks.stickL.y], R: sticks.stickR.y, aTarget, throttle, zTarget, yaw, pitch, zoom, panX, panY });

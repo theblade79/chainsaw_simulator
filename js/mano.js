@@ -86,14 +86,31 @@ export class Hand {
     q = mul(mul(q, [-Math.SQRT1_2, 0, 0, Math.SQRT1_2]), [0, 0, Math.sin(so), Math.cos(so)]);
     this.put(null, q); this.lost = false;
   }
-  // filtro contro il tremolio della mano: ~50 ms da fermi, quasi niente nei movimenti rapidi
+  // filtro contro il tremolio della mano: ~30 ms da fermi, quasi niente appena ci si muove. La fotocamera dà una posizione
+  // ogni ~33 ms, lo schermo ne disegna di più: fra una e l'altra (e per il ritardo della misura, ~30 ms) si prosegue con la
+  // velocità appena misurata (pose)
   put(p, q) {
-    const now = performance.now(), dt = Math.min(0.1, (now - this.seen) / 1e3); this.seen = now;
-    if (!this.q || this.lost) { this.q = q; this.p = p; return; }
+    const now = performance.now(), dt = Math.min(0.1, (now - this.seen) / 1e3), fresh = !this.q || this.lost || dt > 0.09; this.seen = now;
+    if (fresh) { this.q = q; this.p = p; this.vp = [0, 0, 0]; this.w = [0, 0, 0]; return; }
     let d = q[0] * this.q[0] + q[1] * this.q[1] + q[2] * this.q[2] + q[3] * this.q[3]; const s = d < 0 ? -1 : 1; d = Math.min(1, Math.abs(d));
-    const w = 2 * Math.acos(d) / Math.max(dt, 1e-3), kq = 1 - Math.exp(-dt / (0.05 / (1 + w / 0.6)));
-    const n = this.q.map((v, i) => v + (s * q[i] - v) * kq), l = Math.hypot(...n); this.q = n.map((v) => v / l);
-    if (p && this.p) { const v = Math.hypot(p[0] - this.p[0], p[1] - this.p[1], p[2] - this.p[2]) / Math.max(dt, 1e-3), kp = 1 - Math.exp(-dt / (0.05 / (1 + v / 0.15))); this.p = this.p.map((c, i) => c + (p[i] - c) * kp); }
-    else this.p = p;
+    const om = 2 * Math.acos(d) / Math.max(dt, 1e-3), kq = 1 - Math.exp(-dt / (0.03 / (1 + om / 0.25))), q0 = this.q;
+    const n = q0.map((v, i) => v + (s * q[i] - v) * kq), l = Math.hypot(...n); this.q = n.map((v) => v / l);
+    // rotazione fra le due letture, come velocità angolare nel sistema del mondo
+    const r = mul(this.q, [-q0[0], -q0[1], -q0[2], q0[3]]), g = r[3] < 0 ? -1 : 1, W = [0, 1, 2].map((i) => 2 * g * r[i] / Math.max(dt, 1e-3));
+    this.w = this.w.map((v, i) => v + (W[i] - v) * 0.6);
+    if (p && this.p) {
+      const p0 = this.p, v = Math.hypot(p[0] - p0[0], p[1] - p0[1], p[2] - p0[2]) / Math.max(dt, 1e-3), kp = 1 - Math.exp(-dt / (0.03 / (1 + v / 0.06)));
+      this.p = p0.map((c, i) => c + (p[i] - c) * kp);
+      this.vp = this.vp.map((c, i) => c + ((this.p[i] - p0[i]) / Math.max(dt, 1e-3) - c) * 0.6);
+    } else this.p = p;
+  }
+  // posizione e orientamento adesso
+  pose() {
+    if (!this.q) return { p: null, q: null };
+    const t = Math.min(0.07, (performance.now() - this.seen) / 1e3 + (this.kind === 'ar' ? 0.03 : 0)), w = this.w || [0, 0, 0], a = Math.hypot(...w);
+    // da fermi niente previsione: amplificherebbe il tremolio
+    const kw = Math.min(1, Math.max(0, (a - 0.08) / 0.25)), h = a * t * kw / 2, sn = a > 1e-6 ? Math.sin(h) / a : 0, q = mul([w[0] * sn, w[1] * sn, w[2] * sn, Math.cos(h)], this.q);
+    const v = this.vp || [0, 0, 0], sp = Math.hypot(...v), kv = Math.min(1, Math.max(0, (sp - 0.03) / 0.1));
+    return { p: this.p && this.p.map((c, i) => c + v[i] * t * kv), q };
   }
 }

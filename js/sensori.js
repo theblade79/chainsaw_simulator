@@ -12,13 +12,20 @@ const lerp = (a, b, t) => a + (b - a) * t;
 // vibrazioni misurate alle impugnature. Per la prova DLG 4612 la 044 vibra di più a gas pieno fuori dal legno che
 // tagliando; ma qui il joystick sinistro dà gas pieno ogni volta che si sposta la motosega, e il taglio non si
 // distinguerebbe più.
-// Livelli (frazione accesa di ogni periodo di 50 ms; il vibratore del telefono si può solo accendere e spegnere):
-// minimo 15% (0 con "Vibra al minimo" su No), gas fuori dal legno fino al 30% coi giri, taglio dal 60% al 100% con lo
-// sforzo del motore (coppia / coppia massima: spingendo di più cresce, quando il motore cala di giri è quasi continua).
-// In più gli scatti: l'accelerazione dell'impugnatura posteriore nel moto calcolato della motosega (urti, contraccolpo),
-// tenuta per ~80 ms perché uno scatto breve si senta (30 m/s² = sempre acceso).
-const LV = { idle: 0.15, air: 0.3, cut0: 0.6, cut1: 1, nIdle: 2800, nFree: 13500, Tpk: 4.35, body: 30 };
-const PERIOD = 50;
+// Il vibratore del telefono si può solo accendere e spegnere, e per fermarsi e ripartire gli servono ~20 ms: con pause più
+// corte i colpi si fondono in un ronzio che nella mano sembra più debole, proprio quando dovrebbe essere più forte
+// (misurato sui comandi inviati: sotto sforzo le pause scendevano a 10 ms). Quindi le pause non scendono mai sotto i 20 ms e
+// lo sforzo allunga i colpi: al minimo colpetti radi, gas fuori dal legno colpetti fitti, nel taglio colpi pieni che
+// diventano più lunghi e più lenti quando il motore fatica (coppia / coppia massima), come la motosega che cala di giri.
+// Gli scatti (urti, contraccolpo: accelerazione dell'impugnatura posteriore) allungano il colpo per ~80 ms.
+// Ogni voce: [ms acceso, ms spento]
+const LV = { idle: [9, 61], air0: [11, 45], air1: [16, 34], cut0: [24, 26], cut1: [84, 22], nIdle: 2800, nFree: 13500, Tpk: 4.35, body: 30 };
+export function beat(ne, Te, state, idle = true) {
+  const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t)];
+  if (state === 2) return mix(LV.cut0, LV.cut1, clamp(Te / (0.75 * LV.Tpk), 0, 1));
+  if (state === 1) return mix(LV.air0, LV.air1, clamp((ne - LV.nIdle) / (LV.nFree - LV.nIdle), 0, 1));
+  return idle ? LV.idle : [0, 60];
+}
 export class Haptics {
   constructor() {
     this.ok = !framed && typeof navigator.vibrate === 'function';
@@ -26,7 +33,7 @@ export class Haptics {
     try { pref = localStorage.getItem('taglio3d.vib') !== '0'; idle = localStorage.getItem('taglio3d.vibIdle') !== '0'; } catch (e) { /* niente memoria */ }
     this.on = this.ok && pref;
     this.idle = idle;
-    this.p = null; this.v = null; this.aBody = 0; this.level = 0; this.duty = 0; this.sent = -1; this.next = 0;
+    this.p = null; this.v = null; this.aBody = 0; this.b = [0, 60]; this.next = 0; this.duty = 0;
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.silence(); });
   }
   set(on) {
@@ -37,9 +44,9 @@ export class Haptics {
   setIdle(on) {
     this.idle = on;
     try { localStorage.setItem('taglio3d.vibIdle', on ? '1' : '0'); } catch (e) { /* ignora */ }
-    this.sent = -1; this.next = 0;
+    this.next = 0;
   }
-  silence() { if (this.ok) navigator.vibrate(0); this.sent = -1; }
+  silence() { if (this.ok) navigator.vibrate(0); this.next = 0; }
   // ne giri/min, Te coppia del motore (N m), state 0 al minimo, 1 gas fuori dal legno, 2 taglio; hx hy posizione
   // dell'impugnatura posteriore (m), now in ms
   update(dt, ne, Te, state, hx, hy, now) {
@@ -53,22 +60,21 @@ export class Haptics {
       this.v = [vx, vy];
     }
     this.p = [hx, hy];
-    const target = state === 2 ? lerp(LV.cut0, LV.cut1, clamp(Te / LV.Tpk, 0, 1))
-      : state === 1 ? lerp(LV.idle, LV.air, clamp((ne - LV.nIdle) / (LV.nFree - LV.nIdle), 0, 1))
-      : this.idle ? LV.idle : 0;
-    // passaggi morbidi (~0,1 s), salvo quando il motore si ferma
-    this.level += (target - this.level) * Math.min(1, dt / 0.1);
-    this.duty = clamp(Math.hypot(this.level, this.aBody / LV.body), 0, 1);
+    const T = beat(ne, Te, state, this.idle), k = Math.min(1, dt / 0.08), jolt = clamp(this.aBody / LV.body, 0, 1);
+    this.b = [this.b[0] + (T[0] - this.b[0]) * k, this.b[1] + (T[1] - this.b[1]) * k];
+    let [on, off] = this.b;
+    if (jolt > 0.25) { on = Math.max(on, 110 * jolt); off = 22; }
+    this.duty = on / (on + off);
     if (!this.on || document.hidden) return;
-    // nuovo schema ogni 150 ms (dura 300 ms, così non resta mai scoperto), subito se l'intensità sale di colpo
-    if (now < this.next && this.duty < this.sent + 0.2) return;
-    this.next = now + 150;
-    this.sent = this.duty;
-    const on = Math.round(this.duty * PERIOD);
-    if (on < 6) { navigator.vibrate(0); return; }
-    if (PERIOD - on < 8) { navigator.vibrate(300); return; }
-    const pat = [];
-    for (let k = 0; k < 6; k++) pat.push(on, PERIOD - on);
+    // lo schema nuovo parte alla fine di un colpo intero, mai a metà; solo gli scatti entrano subito
+    if (now < this.next - 8 && !(jolt > 0.6 && !this.hit)) return;
+    this.hit = jolt > 0.6;
+    on = Math.round(on); off = Math.max(20, Math.round(off));
+    if (on < 5) { navigator.vibrate(0); this.next = now + 60; return; }
+    // colpi interi per almeno 140 ms; lo schema ne contiene il doppio, così non resta mai scoperto
+    const n = Math.max(1, Math.ceil(140 / (on + off))), pat = [];
+    this.next = now + n * (on + off);
+    for (let q = 0; q < 2 * n; q++) pat.push(on, off);
     navigator.vibrate(pat);
   }
 }

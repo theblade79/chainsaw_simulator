@@ -71,7 +71,7 @@ export class Bosco {
     this.root = new THREE.Group(); // tutto quello che c'è solo con la pianta in piedi
     this.g = new THREE.Group();    // piante, ceppi, felci: si sposta con la pianta scelta
     this.root.add(this.g);
-    this.off = { value: new THREE.Vector2() };
+    this.off = { value: new THREE.Vector2() }; this.turn = { value: new THREE.Vector2(1, 0) };
     this.mid = { value: new THREE.Vector2() };
     this.trees = []; this.active = null;
     this.barkMats = []; this.leafMats = []; this.woodMats = [];
@@ -89,7 +89,7 @@ export class Bosco {
     const { tex } = this.o, U = this.gU = {
       mA: { value: tex('tex/suolo_muschio_col.jpg', true) }, nA: { value: tex('tex/suolo_muschio_nor.jpg') },
       mB: { value: tex('tex/suolo_aghi_col.jpg', true) }, nB: { value: tex('tex/suolo_aghi_nor.jpg') },
-      nz: { value: noiseMap() }, off: this.off, mid: this.mid, tA: { value: new THREE.Color(0.62, 0.74, 0.42) }, tB: { value: new THREE.Color(0.42, 0.36, 0.27) }
+      nz: { value: noiseMap() }, off: this.off, turn: this.turn, mid: this.mid, tA: { value: new THREE.Color(0.62, 0.74, 0.42) }, tB: { value: new THREE.Color(0.42, 0.36, 0.27) }
     };
     const m = new THREE.MeshPhysicalMaterial({ roughness: 1, specularIntensity: 0.25, transparent: true, depthWrite: false });
     m.onBeforeCompile = (sh) => {
@@ -97,10 +97,10 @@ export class Bosco {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvG = (modelMatrix * vec4(position, 1.0)).xz;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-uniform sampler2D mA, nA, mB, nB, nz; uniform vec2 off, mid; uniform vec3 tA, tB; varying vec2 vG;
+uniform sampler2D mA, nA, mB, nB, nz; uniform vec2 off, turn, mid; uniform vec3 tA, tB; varying vec2 vG;
 vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y); }`)
         .replace('#include <map_fragment>', `
-  vec2 w = vG + off, q = vec2(w.x, -w.y);
+  vec2 w = vG + off; w = vec2(turn.x * w.x - turn.y * w.y, turn.y * w.x + turn.x * w.y); vec2 q = vec2(w.x, -w.y);
   vec2 a1 = q / 1.3, a2 = rot(q, 0.65) / 1.75 + 0.37, b1 = q / 2.0, b2 = rot(q, -0.8) / 2.6 + 0.21;
   // macchie: larghe (~2,4 m), medie (~1 m), piccole (~25 cm)
   vec2 z1 = texture2D(nz, w / 19.0).rg, z2 = texture2D(nz, w.yx / 7.3 + 0.4).rg, z3 = texture2D(nz, w / 2.1 + 0.7).rg;
@@ -115,7 +115,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   vec3 nn = mix(texture2D(nB, b1).xyz, texture2D(nA, a1).xyz, moss) * 2.0 - 1.0;
   if (t > 0.0) { vec3 n2 = mix(texture2D(nB, b2).xyz, texture2D(nA, a2).xyz, moss) * 2.0 - 1.0; n2.xy = rot(n2.xy, mix(0.8, -0.65, moss)); nn = mix(nn, n2, t); }
   nn = normalize(nn * vec3(1.3, 1.3, 1.0));
-  normal = normalize(mat3(viewMatrix) * vec3(nn.x, nn.z, -nn.y));`);
+  { vec2 h = vec2(nn.x, -nn.y); h = vec2(turn.x * h.x + turn.y * h.y, -turn.y * h.x + turn.x * h.y); normal = normalize(mat3(viewMatrix) * vec3(h.x, nn.z, h.y)); }`);
     };
     const g = this.floor = new THREE.Mesh(new THREE.CircleGeometry(38, 48).rotateX(-Math.PI / 2), m);
     g.position.y = -0.003; g.renderOrder = -1;
@@ -229,7 +229,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   // Ce n'è una sola alla volta, quella più vicina; se ne prepara un pezzetto per immagine, per non dare scatti
   near(p) {
     let best = null, bd = 6;
-    for (const t of this.trees) if (t.g && t.state === 'su') { const d = Math.hypot(t.x + this.g.position.x - p.x, t.z + this.g.position.z - p.z); if (d < bd - (t === this.nearT ? 0.5 : 0)) { bd = d; best = t; } }
+    for (const t of this.trees) if (t.g && t.state === 'su') { const [tx, tz] = this.at(t.x, t.z), d = Math.hypot(tx - p.x, tz - p.z); if (d < bd - (t === this.nearT ? 0.5 : 0)) { bd = d; best = t; } }
     if (best !== this.nearT) {
       this.unnear();
       if (!best) return;
@@ -293,8 +293,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     if (this.active && this.active !== t && this.active.relic) this.active.relic.visible = true;
     this.active = t;
     if (t.g) { this.g.remove(t.g); this.drop(t); }
-    this.g.position.set(-t.x, 0, -t.z);
-    this.off.value.set(t.x, t.z);
+    this.place(-t.x, -t.z);
   }
   // resti della pianta abbattuta: restano dove sono caduti
   leave(root) { const t = this.active; root.position.set(t.x, 0, t.z); root.add(this.shadowAt(t.d / 100 + 0.75)); t.relic = root; t.state = 'giu'; this.g.add(root); }
@@ -387,9 +386,11 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     for (let q = 0; q < 3; q++) for (const t of this.trees) {
       const push = (x, z, m) => { const dx = p[0] - x, dz = p[1] - z, d = Math.hypot(dx, dz); if (d < m) { const k = d > 1e-6 ? m / d : 0; p[0] = k ? x + dx * k : x + m; p[1] = k ? z + dz * k : z; } };
       push(t.x, t.z, t.d / 200 * 1.2 + R);
-      const G = t.state === 'su' ? t.down : t.logs, L = G && G[1]; if (!L) continue;
-      const [a, b] = [L.a, L.b], ux = b[0] - a[0], uz = b[1] - a[1], l2 = ux * ux + uz * uz || 1, k = Math.max(0, Math.min(1, ((p[0] - a[0]) * ux + (p[1] - a[1]) * uz) / l2)), w = L.r * (1 - 0.9 * k), y = a[2] + (b[2] - a[2]) * k;
+      const G = t.state === 'su' ? t.down : t.logs;
+      for (const L of G ? G.slice(1) : []) {
+      const [a, b] = [L.a, L.b], ux = b[0] - a[0], uz = b[1] - a[1], l2 = ux * ux + uz * uz || 1, k = Math.max(0, Math.min(1, ((p[0] - a[0]) * ux + (p[1] - a[1]) * uz) / l2)), w = L.r + ((L.rb ?? 0.1 * L.r) - L.r) * k, y = a[2] + (b[2] - a[2]) * k;
       if (w > 0.07 && y - w < 1.9) push(a[0] + ux * k, a[1] + uz * k, w + R);
+      }
     }
     const l = Math.hypot(p[0], p[1]), M = RADIUS + 5; // oltre comincia la foto
     if (l > M) { p[0] *= M / l; p[1] *= M / l; }
@@ -406,6 +407,16 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     }
     return best;
   }
+  // toglie le felci entro w metri dalla linea x (nel mondo) fra z0 e z1
+  clearFern(x, z0, z1, w) {
+    const m = new THREE.Matrix4(), p = new THREE.Vector3();
+    if (this.fern) for (const I of this.plants.children) if (this.fern.geo.includes(I.geometry)) { for (let i = 0; i < I.count; i++) { I.getMatrixAt(i, m); p.setFromMatrixPosition(m); const [X, Z] = this.at(p.x, p.z); if (Math.abs(X - x) < w && Z > z0 - w && Z < z1 + w) I.setMatrixAt(i, m.makeScale(0, 0, 0)); } I.instanceMatrix.needsUpdate = true; }
+  }
+  // Il bosco si può girare attorno al fusto abbattuto (quando lo si fa a pezzi il fusto sta lungo l'asse z del mondo).
+  // at: dal bosco al mondo; back: dal mondo al bosco
+  place(x, z, f = 0) { this.g.rotation.y = f; this.g.position.set(x, 0, z); this.turn.value.set(Math.cos(f), Math.sin(f)); this.off.value.set(-x, -z); this.g.updateMatrixWorld(true); }
+  at(x, z) { const f = this.g.rotation.y, c = Math.cos(f), s = Math.sin(f), p = this.g.position; return [x * c + z * s + p.x, -x * s + z * c + p.z]; }
+  back(x, z) { const f = this.g.rotation.y, c = Math.cos(f), s = Math.sin(f), p = this.g.position; x -= p.x; z -= p.z; return [x * c - z * s, x * s + z * c]; }
   // pianta toccata sullo schermo: il fusto più vicino al raggio (fino a 40 cm fuori dal bordo, per il dito)
   hit(ray) {
     let best = null, bd = 1e9;
@@ -422,9 +433,10 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   unblock(c, l) {
     const dx = l.x - c.x, dz = l.z - c.z, L2 = dx * dx + dz * dz || 1;
     for (const t of this.trees) {
-      if (t.relic) { const n = Math.hypot(t.x + this.g.position.x - c.x, t.z + this.g.position.z - c.z) < 12; for (const m of t.relic.userData.near) m.visible = n; }
+      const [tx, tz] = this.at(t.x, t.z);
+      if (t.relic) { const n = Math.hypot(tx - c.x, tz - c.z) < 12; for (const m of t.relic.userData.near) m.visible = n; }
       if (!t.g) continue;
-      const x = t.x + this.g.position.x - c.x, z = t.z + this.g.position.z - c.z, k = Math.max(0, Math.min(1, (x * dx + z * dz) / L2));
+      const x = tx - c.x, z = tz - c.z, k = Math.max(0, Math.min(1, (x * dx + z * dz) / L2));
       t.g.visible = Math.hypot(x - dx * k, z - dz * k) > t.d / 200 + 0.3;
     }
   }
