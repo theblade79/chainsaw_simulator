@@ -208,7 +208,7 @@ export class TreeFall {
     // la cima tocca terra prima che la cerniera ceda (pendii, tacche molto aperte): comunque si passa al corpo libero
     if (loose || this.th > 1.45) return this.release();
     // ferma contro una vicina con la cerniera ancora attaccata
-    this.rest = U && U.hold > 0 && this.om < 0.004 && this.th - this.th0 > 0.03 && !U.moving ? (this.rest || 0) + h : 0;
+    this.rest = U && U.grip > 0.01 * this.m * G && this.om < 0.004 && this.th - this.th0 > 0.03 && !U.moving ? (this.rest || 0) + h : 0;
     if (this.rest > 1.2) { this.phase = 'fermo'; this.lodged = true; }
   }
   // la cerniera non c'è più: corpo libero
@@ -380,7 +380,7 @@ export class TreeFall {
       U.oz = Math.abs(w) <= f ? 0 : w - Math.sign(w) * f;
       this.turnBy(U.oz * h);
     }
-    const held = U && U.hold > 0.02 * this.m * G, still = Math.abs(this.om) < 0.01 && Math.hypot(this.vx, this.vz) < 0.04 && (this.th > 1 || held) && !(U && (U.moving || Math.abs(U.oz) > 0.01)) && !this.pull;
+    const held = U && U.grip > 0.02 * this.m * G, still = Math.abs(this.om) < 0.01 && Math.hypot(this.vx, this.vz) < 0.04 && (this.th > 1 || held) && !(U && (U.moving || Math.abs(U.oz) > 0.01)) && !this.pull;
     this.rest = still ? (this.rest || 0) + h : 0;
     if (this.pull && this.th > 1.35 && Math.abs(this.om) < 0.02 && this.com()[1] < 1.2 * this.r + 0.6) this.pull = null;
     if (this.rest > (held ? 1 : 0.5)) { this.phase = 'fermo'; this.lodged = !!held && this.com()[1] > 1.2; }

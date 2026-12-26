@@ -1359,6 +1359,7 @@ function forest() {
   }
   Object.assign(bosco.active, { kind, d: diameter, lean: [...leanV] });
   cable.visible = false;
+  startScout();
   // le vicine che oscillavano tornano dritte
   for (const t of bosco.trees) if (t.g && t.state === 'su') t.g.children[0].quaternion.copy(quU);
   if (foot) { frameG.remove(foot); foot.geometry.dispose(); }
@@ -1467,7 +1468,7 @@ async function goTree(t) {
   reset();
   $('#leanOwn').hidden = false; $('#leanOwn').textContent = leanOf(t) < 1.5 ? 'Quasi dritta' : 'Sua: ' + Math.round(leanOf(t)) + '\u00B0'; $('#lean').selectedIndex = 4;
   bosco.fill((q) => !!barkMat[q]);
-  hintHold = 9; status(leanText() + pathText());
+  hintHold = 0; status(leanText() + pathText());
   $('#fade').classList.remove('on');
   moving = false;
 }
@@ -2092,15 +2093,15 @@ function notchTick(dt) {
     scene.add(group);
     pieces.push({ body, group, zRef: 0 });
   }
-  const warn = bosco ? pathWarn(v.d) : '';
+  // quella direzione è libera? lo dice la prova di caduta
+  if (scout) { scout.T = null; scout.check = [...v.d]; }
   // tacca cambiata dopo aver cominciato il taglio di abbattimento: la cerniera si misura dal fondo nuovo
   if (tree && tree.phase === 'su' && v.d[0] * tree.d0[0] + v.d[1] * tree.d0[1] > 0.95) Object.assign(tree, { t0: v.t0, h: v.h, close: closeOf(v) });
   prune(treeG.children[0]);
   buildLog();
   doneMsg = v.pieces[0] === v ? 'Il cuneo della tacca si \u00E8 staccato (' + decimal(kg) + ' kg)' : 'Un\u2019altra fetta della tacca si \u00E8 staccata' + (kg ? ' (' + decimal(kg) + ' kg)' : '');
-  if (warn) { doneMsg += warn; if (!auto) hintHold = 8; }
   status(doneMsg);
-  hintHold = warn ? 7 : 3;
+  hintHold = 3;
 }
 // Taglio di abbattimento: il taglio in piano vicino al fondo della tacca che lascia la cerniera più sottile
 function backCut() {
@@ -2146,19 +2147,25 @@ const roomBack = () => { const b = barBack(); return b == null ? 1 : Math.max(0,
 const turned = ([x, y], a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
 // ---------------------------------------------------------------- urti con le piante vicine (fisica in urti.js)
 // vicine in piedi, più quello che c'è già a terra, visti dalla pianta che cade
-function startUrti(T) {
-  const me = bosco.active, own = cur(), P = treeParts(own, 11 + kind), reach = TREE.H + 3, near = [], logs = [];
+function around(drawn) {
+  const me = bosco.active, near = [], logs = [];
   for (const t of bosco.trees) {
     if (t === me) continue;
     const x = t.x - me.x, y = me.z - t.z, l = Math.hypot(x, y);
     for (const q of t.logs || []) logs.push({ r: q.r, a: [q.a[0] - me.x, me.z - q.a[1], q.a[2]], b: [q.b[0] - me.x, me.z - q.b[1], q.b[2]] });
-    if (t.state !== 'su' || !t.g || l > reach) continue;
-    const o = { kind: t.kind, r: t.d / 200, H: heightOf(t.d), c0: SHAPE[t.kind].c0 * heightOf(t.d) }, N = neighbour({ x, y }, o, treeParts(o, t.seed), t.lean, species[t.kind]);
+    if (t.state !== 'su' || (drawn && !t.g) || l > TREE.H + 3) continue;
+    const o = { kind: t.kind, r: t.d / 200, H: heightOf(t.d), c0: SHAPE[t.kind].c0 * heightOf(t.d) };
+    if (!t.parts) t.parts = { kind: t.kind, branches: treeParts(o, t.seed).branches };
+    const N = neighbour({ x, y }, o, t.parts, t.lean, species[t.kind]);
     N.tree = t; N.dist = l;
-    for (const b of N.br) if (t.lost && t.lost.has(b.i)) b.broken = true;
+    if (t.lost) for (const b of N.br) if (t.lost.has(b.i)) b.broken = true;
     near.push(N);
   }
-  T.urti = new Urti(T, near, { P, o: own, lean: leanV }, logs);
+  return [near, logs];
+}
+function startUrti(T) {
+  const own = cur(), [near, logs] = around(true);
+  T.urti = new Urti(T, near, { P: treeParts(own, 11 + kind), o: own, lean: leanV }, logs);
   T.near = near;
 }
 const quN = new THREE.Quaternion(), quU = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2), axN = new THREE.Vector3();
@@ -2207,37 +2214,59 @@ function logsOf(T) {
   const me = bosco.active, w = (l) => { const p = T.at(0, l); return [me.x + T.org[0] + T.d[0] * p[0], me.z - T.org[1] - T.d[1] * p[0], Math.max(0.05, p[1])]; };
   return [{ r: rad, a: [me.x, me.z, T.hb - rad], b: [me.x, me.z, T.hb - rad] }, { r: rad, a: w(0), b: w((TREE.H - T.hb) * 0.9) }];
 }
-// Direzioni libere: per ogni lato, quanto passa lontano dalle vicine il fusto che cade (distanza di fianco meno mezza
-// somma delle chiome; conta solo chi sta entro quattro quinti dell'altezza). Regola pratica, non una previsione
-function clearance(d) {
-  const me = bosco.active, own = SHAPE[kind].L ? 2.4 : 1.6;
-  let c = 9, who = null;
-  for (const t of bosco.trees) {
-    if (t === me || t.state !== 'su') continue;
-    const x = t.x - me.x, y = me.z - t.z, s = x * d[0] + y * d[1], e = Math.abs(-x * d[1] + y * d[0]);
-    if (s < 0.5 || s > 0.8 * TREE.H) continue;
-    const k = e - 0.45 * (own + (SHAPE[t.kind].L ? 2.4 : 1.6)) - 0.05 * s;
-    if (k < c) { c = k; who = t; }
-  }
-  return [c, who];
-}
+// Da che parte farla cadere: la pagina prova davvero la caduta, con la stessa fisica e la cerniera giusta (1/10), a passi
+// di 15°, cominciando dalle direzioni dove il fusto passa più lontano dalle vicine. Il conto si fa a pezzetti di 4 ms per
+// immagine. Buona: arriva a terra senza restare impigliata né sradicare nessuno e spezzando meno di 15 rami
 const dirOf = (deg) => [-Math.sin(deg * Math.PI / 180), Math.cos(deg * Math.PI / 180)];
-function bestSide() {
-  let b = -99, at = 0;
-  const lean = Math.hypot(...leanV) > 0.05;
-  for (let a = 0; a < 360; a += 5) {
-    const d = dirOf(a), up = lean ? (d[0] * leanV[0] + d[1] * leanV[1]) * 6 : 0, c = Math.min(2, clearance(d)[0]) + Math.max(-1.5, Math.min(0.5, up));
-    if (c > b + 1e-6) { b = c; at = a; }
+let scout = null;
+function clearance(d) {
+  let c = 9;
+  for (const t of bosco.trees) {
+    if (t === bosco.active || t.state !== 'su') continue;
+    const x = t.x - bosco.active.x, y = bosco.active.z - t.z, s = x * d[0] + y * d[1];
+    if (s > 0.5 && s < 0.8 * TREE.H) c = Math.min(c, Math.abs(-x * d[1] + y * d[0]) - 0.05 * s);
   }
-  return [at, clearance(dirOf(at))[0]];
+  return c + 8 * (d[0] * leanV[0] + d[1] * leanV[1]);
+}
+function startScout() {
+  scout = { list: Array.from({ length: 24 }, (_, i) => 15 * i).map((a) => [a, clearance(dirOf(a))]).sort((a, b) => b[1] - a[1]).map((v) => v[0]), best: null, done: false, T: null, check: null };
+}
+function tryFall(d) {
+  const own = cur(), T = makeTree({ d, h: 0.4, t0: rad * 0.6, close: Math.PI / 3 }, 0.42), [near, logs] = around(false);
+  Object.assign(T, { d, org: [0, 0], roll: { x: 0, y: 0, z: 0, w: 1, set(x, y, z, w) { this.x = x; this.y = y; this.z = z; this.w = w; } } });
+  T.hinge(2 * rad * HINGE, 1.9 * rad);
+  T.urti = new Urti(T, near, { P: own.P || { branches: treeParts(own, 11 + kind).branches }, o: own, lean: leanV }, logs);
+  T.th = 0.06; T.go(); T.om = 0.02;
+  return T;
+}
+function scoutTick() {
+  const S = scout;
+  if (!S || (S.done && !S.check) || rig.contact || (tree && tree.phase !== 'su')) return;
+  const t0 = performance.now();
+  if (!S.T) { S.d = S.check || dirOf(S.list[0]); S.T = tryFall(S.d); return; }
+  const T = S.T;
+  while (performance.now() - t0 < 4) {
+    T.step(1 / 60); T.events.length = T.urti.events.length = 0;
+    const down = T.th > 1.2, stuck = T.phase === 'fermo' || T.time > 14 || (T.om <= 0 && T.time > 3 && !(T.urti.grip > 0));
+    if (!down && !stuck) continue;
+    const broke = T.urti.broke || 0, up = T.urti.near.some((N) => N.phase !== 'su'), hd = T.urti.holder;
+    S.T = null;
+    if (S.check) {
+      S.check = null;
+      if (!down && hd) { doneMsg = 'Attento: di l\u00E0 resterebbe impigliata in ' + SPECIE[hd.tree.kind].toLowerCase() + ' ' + hd.tree.d + ' a ' + Math.round(hd.dist) + ' m' + (S.best ? ' \u00B7 Ricomincia e prova LATO ' + S.best.a + '\u00B0' : ''); status(doneMsg); hintHold = 7; }
+      else if (up) { doneMsg = 'Attento: di l\u00E0 butterebbe gi\u00F9 anche una pianta vicina'; status(doneMsg); hintHold = 7; }
+      return;
+    }
+    const a = S.list.shift();
+    if (down && !up && (!S.best || broke < S.best.broke)) S.best = { a, broke };
+    if (!S.list.length || (S.best && S.best.broke < 15)) S.done = true;
+    return;
+  }
 }
 function pathText() {
-  const [a, c] = bestSide();
-  return c > 0.3 ? ' \u00B7 Via pi\u00F9 libera: LATO ' + a + '\u00B0' : ' \u00B7 Qui non c\u2019\u00E8 una via libera: comincia dalle piante sul bordo';
-}
-function pathWarn(d) {
-  const [c, t] = clearance(d);
-  return c < 0 ? ' \u00B7 Attento: di l\u00E0 c\u2019\u00E8 ' + SPECIE[t.kind].toLowerCase() + ' ' + t.d + ' a ' + Math.round(Math.hypot(t.x - bosco.active.x, t.z - bosco.active.z)) + ' m, la pianta pu\u00F2 restare impigliata' : '';
+  if (!scout) return '';
+  if (scout.best && scout.done) return ' \u00B7 Via libera provata: LATO ' + scout.best.a + '\u00B0' + (scout.best.broke >= 15 ? ' (spezzando molti rami)' : '');
+  return scout.done ? ' \u00B7 Da qui non c\u2019\u00E8 una via libera: comincia da una pianta sul bordo' : ' \u00B7 Cerco una via libera\u2026';
 }
 function treeTick(dt) {
   if (tree && tree.phase !== 'su') { rig.treeN = 0; moveTree(dt); return; }
@@ -2984,7 +3013,7 @@ function frame(now) {
     showDepth();
   } else if (count !== rig.cuts.length) buildLog();
   updateKerfs(dt);
-  if (LOG.vertical) { notchTick(dt); treeTick(dt); if (bosco) bosco.tick(Math.min(dt, 0.05)); }
+  if (LOG.vertical) { notchTick(dt); treeTick(dt); if (bosco) { bosco.tick(Math.min(dt, 0.05)); scoutTick(); } }
   stepSlide(dt);
   // taglio automatico: se di punta parte lo stesso un contraccolpo, si sblocca il freno, si esce e si rientra
   if (rig.brake && auto && (step3 === 'punta' || step3 === 'punta2') && autoRetry < 3) {
@@ -3104,7 +3133,7 @@ function frame(now) {
   if (tree && camAuto > 0.002) {
     const d = tree.d0, e = tree.d, k = camAuto * camAuto * (3 - 2 * camAuto), sd = camSide, p = tree.at(0, 5.5);
     // se si appoggia a una vicina la telecamera va più lontano e guarda più in alto, dove le chiome si toccano
-    const U = tree.urti, up = U && (tree.lodged || tree.pull || (U.hold > 200 && tree.th < 1.2));
+    const U = tree.urti, up = U && (tree.lodged || tree.pull || (U.grip > 100 && tree.th < 1.2));
     camHigh += ((up ? 1 : 0) - camHigh) * Math.min(1, dt * 1.2);
     const far = 1 + 0.6 * camHigh, back = (port ? 9.5 : 7) * far, side = (port ? 6.5 : 8) * far;
     const cp = new THREE.Vector3(-d[0] * back - d[1] * sd * side, 2.2, d[1] * back - d[0] * sd * side);
@@ -3146,8 +3175,7 @@ window.__cam = (...v) => { camFix = v.length ? v : null; };
 window.__dust = dust;
 window.__wood = () => bosco;
 window.__go = (i) => goTree(bosco.trees[i]);
-window.__side = () => bestSide();
-window.__path = (a) => clearance(dirOf(a))[0];
+window.__side = () => scout;
 window.__tags = () => [woodK, woodOn, [...$('#tags').children].map((b) => [b.textContent, b.hidden, b.style.transform])];
 window.__info = () => renderer.info.render;
 window.__scene = (n) => { sceneName = n; reset(); };

@@ -8,7 +8,8 @@
 // Vicina: oscilla attorno alla base. Frequenza 0,0948 + 3,4317 D/H² Hz (Moore e Maguire 2004, D in cm); smorzamento 9%
 // (misurati: dall'8% in su con i rami). Radici: momento massimo 43,7 D²H kNm (abete rosso in bassa quota, 66 piante tirate
 // con l'argano, Lundström e altri 2007, D e H in metri), poi cala piano fino a circa un terzo. Latifoglie: 1,4 volte (stima).
-// Rametti e foglie che si intrecciano: freno di 12 N più 18 N per m/s, per ogni m² di chiome sovrapposte (stima). Due piante
+// Rametti e foglie che si intrecciano: freno di 12 N più 18 N per m/s, per ogni m² di chiome sovrapposte (stima);
+// da fermi non reggono niente: il vento le scuote e i rametti scivolano. Due piante
 // cresciute vicine non hanno le chiome intrecciate: si contano solo le sovrapposizioni nate con la caduta.
 import { sweep } from './fall.js';
 import { branchR, crownAt, trunkAt, isBroad } from './chioma.js';
@@ -60,7 +61,7 @@ export class Urti {
     this.stem = stem(own.o, T.hb + T.Lc, T.sp.E, T.sp.mor);
     this.crown = table((z) => crownAt(own.o, z), own.o.H); this.rad = table((z) => trunkAt(own.o, z), own.o.H);
     this.Ltop = (own.o.H - T.hb) * 0.985;
-    this.tTh = this.tSg = this.fx = this.fz = this.tq = this.tYaw = 0; this.hold = 0; this.clock = 0; this.oz = 0; this.events = [];
+    this.tTh = this.tSg = this.fx = this.fz = this.tq = this.tYaw = 0; this.hold = this.grip = 0; this.clock = 0; this.oz = 0; this.events = [];
     this.pose();
   }
   pose() {
@@ -102,7 +103,7 @@ export class Urti {
     const v = this.vel(P), vj = [N.av[0] * h, N.av[1] * h, 0], r = [v[0] - vj[0], v[1] - vj[1], v[2]], vn = dot(r, n);
     const F = cl(k * u - 0.04 * Math.min(k, 2e4) * vn, 0, top), t = [r[0] - vn * n[0], r[1] - vn * n[1], r[2] - vn * n[2]], q = Math.hypot(t[0], t[1], t[2]), m = q > 1e-6 ? -mu * F * Math.tanh(q / 0.03) / q : 0;
     const f = [F * n[0] + m * t[0], F * n[1] + m * t[1], F * n[2] + m * t[2]];
-    this.push(P, f);
+    this.push(P, f); this.grip += F;
     N.f[0] -= f[0] * h; N.f[1] -= f[1] * h;
     if (f[2] > 0) this.hold += f[2];
     N.up += Math.abs(f[2]) + Math.hypot(f[0], f[1]);
@@ -144,7 +145,7 @@ export class Urti {
   }
   step(h) {
     this.pose();
-    this.tTh = this.tSg = this.fx = this.fz = this.tq = this.tYaw = 0; this.hold = 0;
+    this.tTh = this.tSg = this.fx = this.fz = this.tq = this.tYaw = 0; this.hold = this.grip = 0;
     if (!this.near.length) return;
     for (const N of this.near) { N.f = [0, 0]; N.up = 0; if (N.phase !== 'giu') this.frameOf(N); }
     if ((this.clock -= h) <= 0) { this.clock = 0.025; this.gather(); }
@@ -209,7 +210,7 @@ export class Urti {
       // quanto si sovrapponevano già in piedi
       const o1 = o - Math.max(0, this.crown(z) + other - N.d0);
       if (o1 <= 0) continue;
-      const v = this.vel(P), q = Math.hypot(v[0], v[1], v[2]) || 1e-9, F = -o1 * (12 * Math.tanh(q / 0.03) + 18 * q) / q;
+      const v = this.vel(P), q = Math.hypot(v[0], v[1], v[2]) || 1e-9, F = -o1 * (12 * Math.tanh(q / 0.3) + 18 * q) / q;
       this.push(P, [F * v[0], F * v[1], F * v[2]]);
       N.f[0] -= F * v[0] * z; N.f[1] -= F * v[1] * z;
       if (v[2] < 0) this.hold += F * v[2];
@@ -244,7 +245,7 @@ export class Urti {
   }
   // la vicina che regge di più
   get holder() { return this.near.reduce((a, N) => N.phase !== 'giu' && (N.up || 0) > (a ? a.up : 0) ? N : a, null); }
-  get moving() { return this.near.some((N) => N.phase === 'sradica' || this.hold > 0 && Math.hypot(N.av[0], N.av[1]) > 0.01); }
+  get moving() { return this.near.some((N) => N.phase === 'sradica' || this.grip > 0.01 * this.T.m * G && Math.hypot(N.av[0], N.av[1]) > 0.01); }
   // a pianta ferma le vicine finiscono di oscillare
   idle(dt) {
     let on = false;
