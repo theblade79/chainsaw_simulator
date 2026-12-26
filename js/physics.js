@@ -918,7 +918,7 @@ export class Saw {
       this.A = [u.A[0], u.A[1]];
       const Lm = Math.hypot(this.A[0] - this.x, this.A[1] - this.y);
       const Lf = u.Lf || OP.Lf;
-      this.kHand = air ? OP.kh : Lm > 1e-6 ? OP.Fmax * Math.tanh(Lm / Lf) / Lm : OP.Fmax / Lf;
+      this.kHand = air ? OP.kh : Lm > 1e-6 ? (u.Fh || OP.Fmax) * Math.tanh(Lm / Lf) / Lm : OP.Fmax / Lf;
     }
     else {
       this.kHand = OP.kh;

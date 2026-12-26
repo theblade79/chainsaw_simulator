@@ -9,6 +9,7 @@ import { Sawdust } from './sawdust.js';
 import { TreeFall, section, sweep } from './fall.js';
 import { Haptics, Gyro, framed } from './sensori.js';
 import { SHAPE, heightOf, trunkAt, crownAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor, breakBranch } from './chioma.js';
+import { Hand, dir } from './mano.js';
 import { Bosco, loadFern, noiseMap, NORTH, BARK_GLSL, barkMap, barkNormal } from './bosco.js';
 import { Urti, neighbour } from './urti.js';
 
@@ -66,7 +67,10 @@ const scene = new THREE.Scene();
 const frameG = new THREE.Group();
 scene.add(frameG);
 const camera = new THREE.PerspectiveCamera(45, 1, 0.02, 200);
-const maxAniso = renderer.capabilities.getMaxAnisotropy();
+// schede grafiche di fascia media di qualche anno fa (per esempio la Mali-G68 dei Galaxy A53 e A54): si parte più leggeri
+const gpuName = (() => { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return String(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)); })();
+const slowGpu = /Mali-(G3|G5|G6[0-8]|G7[0-2]|T)|Adreno[^0-9]*[3-6]\d\d|PowerVR/i.test(gpuName);
+const maxAniso = Math.min(slowGpu ? 4 : 16, renderer.capabilities.getMaxAnisotropy());
 const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
 
 // ---------------------------------------------------------------- caricamento
@@ -1167,7 +1171,26 @@ let incTarget = 0, step3 = null, pivotT = 0.09, pivotN = 0, wedgeClock = 0;
 const logs = new THREE.Group();
 frameG.add(logs);
 const cut = $('#cut'), hint = $('#hint'), tip = hint.textContent;
-const status = (m) => { if (hint.textContent !== m) hint.textContent = m; };
+// Messaggi: una riga in alto. Uno nuovo si vede per qualche secondo, poi resta solo la "i"; quelli che seguono il taglio
+// (cambiano solo i numeri) restano finché servono, quelli di pericolo sempre. Toccandolo si legge per intero
+let hintKey = '', hintT = 0, hintWarn = false, hintLive = false;
+const status = (m, warn = false) => {
+  // col telefono in mano gli stessi consigli, ma detti con i suoi movimenti
+  if (arm.on) m = /^Joystick sinistro/.test(m) ? (hand.kind === 'ar' ? 'Tieni premuto GAS e muovi il telefono come la motosega' + (LOG.vertical ? ' \u00B7 piegalo di lato per inclinare la barra' : '') : 'Gira il telefono per girare la punta \u00B7 joystick: sposta la motosega')
+    : m.replace(/porta INCLINA a 60\u00B0/, 'piega il telefono di lato di 60\u00B0').replace('INCLINA in piano', 'il telefono dritto').replace('porta LATO dalla parte opposta', 'passa dalla parte opposta').replace('porta LATO', 'girati').replace(/ALTEZZA 2 cm/, 'alzati 2 cm');
+  if (hint.textContent !== m) hint.textContent = m;
+  const k = m.replace(/[\d,]+/g, '#');
+  if (k !== hintKey) { hintKey = k; hintT = 0; hint.classList.remove('min', 'full'); }
+  if (warn !== hintWarn) { hintWarn = warn; hint.classList.toggle('warn', warn); if (warn) hint.classList.add('full'); else hint.classList.remove('full'); }
+};
+function hintTick(dt, live) {
+  if (hintLive && !live) hintT = Math.max(0, hintT - 2);
+  hintLive = live;
+  hintT = live || hintWarn ? 0 : hintT + dt;
+  const full = hint.classList.contains('full');
+  if (!hintWarn && hintT > (full ? 9 : 5) && !hint.classList.contains('min')) { hint.classList.remove('full'); hint.classList.add('min'); }
+}
+hint.onclick = () => { const f = !hint.classList.contains('full'); hint.classList.remove('min'); hint.classList.toggle('full', f); hintT = 0; };
 function cradleY(r) { return SB.cross + (r + SB.rp) / Math.sin(SB.alpha); }
 // profilo vero del tronco (lo stesso della mesh): ovalità, lobi e rilievo della corteccia
 function profile(k, r) {
@@ -1353,7 +1376,6 @@ function buildTree() {
   for (const m of treeG.children) if (m !== trunk) m.frustumCulled = false;
 }
 // ---------------------------------------------------------------- bosco: piante attorno fra cui scegliere (bosco.js)
-const PADTXT = [$('#viewpad small').textContent, $('#viewpad span').textContent];
 let bosco = null, woodOn = false, woodK = 0, woodPick = null, moving = false, foot = null;
 const SPECIE = [...$('#species').options].map((o) => o.textContent);
 // chiamata a ogni reset: prepara il bosco la prima volta e aggiorna la pianta da tagliare
@@ -1410,7 +1432,7 @@ function showWood(on) {
   if (woodOn === on) return;
   woodOn = on;
   dropSticks();
-  $('#viewpad small').textContent = on ? 'GUARDATI ATTORNO' : PADTXT[0]; $('#viewpad span').textContent = on ? 'trascina il dito qui o sull\u2019immagine' : PADTXT[1];
+  closePanels();
   $('#stickL').previousElementSibling.textContent = on ? 'CAMMINA' : 'MUOVI \u00B7 GAS';
   document.body.classList.toggle('wood', on);
   $('#wbar').hidden = !on;
@@ -1435,7 +1457,7 @@ const tagV = new THREE.Vector3();
 function woodTags() {
   if (!woodOn) return;
   camera.updateMatrixWorld();
-  const free = woodK > 0.9, rows = [], hr = $('#hint').getBoundingClientRect(), tagTop = (hr.top < vh() / 2 ? hr.bottom : $('#stats').getBoundingClientRect().bottom) + 15;
+  const free = woodK > 0.9, rows = [], tagTop = $('#hint').getBoundingClientRect().bottom + 15;
   // le più vicine per prime; se due etichette si coprono, quella dietro sale di una riga
   for (const b of [...$('#tags').children].sort((p, q) => (p.dist || 0) - (q.dist || 0))) {
     const t = b.tree, w = sweep(3.2);
@@ -1611,11 +1633,6 @@ $('#wnew').onclick = async () => {
   const cv = renderer.domElement, ray = new THREE.Raycaster(), p = new THREE.Vector2();
   let d0 = null;
   cv.addEventListener('pointerdown', (e) => { d0 = [e.clientX, e.clientY, performance.now()]; });
-  // nella vista del bosco ci si guarda attorno anche trascinando il dito sull'immagine
-  let q = null;
-  cv.addEventListener('pointerdown', (e) => { if (woodOn && !q) q = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
-  addEventListener('pointermove', (e) => { if (!q || e.pointerId !== q.id || !woodOn) return; lookBy(e.clientX - q.x, e.clientY - q.y); q.x = e.clientX; q.y = e.clientY; });
-  for (const n of ['pointerup', 'pointercancel']) addEventListener(n, (e) => { if (q && e.pointerId === q.id) q = null; });
   cv.addEventListener('pointerup', (e) => {
     if (!d0 || !bosco || !LOG.vertical || moving || Math.hypot(e.clientX - d0[0], e.clientY - d0[1]) > 10 || performance.now() - d0[2] > 500) return;
     ray.setFromCamera(p.set(e.clientX / vw() * 2 - 1, 1 - e.clientY / vh() * 2), camera);
@@ -1796,12 +1813,12 @@ function reset() {
   sleepers.visible = sceneName === 'terra';
   buildTree();
   $('#side').hidden = $('#leanL').hidden = $('#wood').hidden = !LOG.vertical;
-  document.querySelector('footer section').classList.toggle('vert', LOG.vertical);
-  $('#drive small').firstChild.textContent = LOG.vertical ? 'ALTEZZA ' : 'POSIZIONE ';
-  $('#stickR').previousElementSibling.textContent = LOG.vertical ? 'GIRA LA BARRA' : 'INCLINA';
+  $('#drive small').textContent = LOG.vertical ? 'ALTEZZA' : 'POSIZIONE';
+  $('#stickRL').textContent = LOG.vertical ? 'GIRA LA BARRA' : 'INCLINA';
   $('#stickL').previousElementSibling.textContent = LOG.vertical ? 'MUOVI \u00B7 GAS' : 'MUOVI \u00B7 GAS';
   { const v = LOG.vertical, st = sticks.stickR; st.vert = !v; st.horz = v; st.el.classList.toggle('vert', !v); st.el.classList.toggle('horz', v); quarter = 0; }
-  $('#scene').textContent = { terra: 'A terra', cavalletto: 'Cavalletto', pianta: 'In piedi' }[sceneName];
+  $('#scene').textContent = { terra: 'Tronco a terra', cavalletto: 'Tronco sul cavalletto', pianta: 'Pianta in piedi' }[sceneName];
+  tabText();
   phi = 0;
   arch = null;
   doneMsg = '';
@@ -1967,7 +1984,8 @@ function whoosh(om) {
 }
 
 // ---------------------------------------------------------------- vibrazione e giroscopio (sensori.js)
-const haptics = new Haptics(), gyro = new Gyro();
+const haptics = new Haptics(), gyro = new Gyro(), hand = new Hand();
+hand.check().then(() => { if (!$('#sensp').hidden) sensUI(); });
 let gyroMsg = '';
 function sensUI() {
   const v = $('#vibOn'), g = $('#gyroOn'), z = $('#gyroZero');
@@ -1975,7 +1993,9 @@ function sensUI() {
   const vi = $('#vibIdle');
   vi.textContent = haptics.idle ? 'S\u00EC' : 'No'; vi.classList.toggle('on', haptics.idle && haptics.on); vi.disabled = !haptics.on;
   g.textContent = gyro.on ? 'S\u00EC' : 'No'; g.classList.toggle('on', gyro.on); g.disabled = !gyro.ok;
-  z.disabled = !gyro.on;
+  z.disabled = !gyro.on; $('#gyroRow').hidden = !gyro.on;
+  $('#armInfo').textContent = framed ? 'funziona aprendo il simulatore da solo, in Chrome: qui il browser blocca fotocamera e sensori' : hand.ar ? 'muovi e gira il telefono come se avessi in mano la motosega. Usa la fotocamera per capire dove si trova: serve luce e un po\u2019 di spazio' : hand.rot ? 'qui si possono seguire solo le rotazioni; gli spostamenti restano sul joystick. Per averli tutti apri la pagina in Chrome' : 'questo dispositivo non ha i sensori adatti';
+  $('#armOn').disabled = !hand.ar && !hand.rot;
   $('#sharp').textContent = sharp ? 'Alta' : 'Auto'; $('#sharp').classList.toggle('on', sharp);
   $('#sensNote').textContent = framed
     ? 'Dentro la pagina di Claude il browser blocca vibrazione e sensori di movimento: funzionano aprendo il simulatore da solo (per esempio da GitHub Pages) o nell\u2019app.'
@@ -1989,7 +2009,7 @@ function sensState() {
   const d = Math.round(gyro.fwd * 180 / Math.PI);
   el.textContent = 'telefono ' + (d > 0 ? 'in avanti ' + d + '\u00B0' : d < 0 ? 'indietro ' + -d + '\u00B0' : 'dritto') + ' \u00B7 punta ' + (rig.a >= 0 ? '+' : '') + Math.round(rig.a * 180 / Math.PI) + '\u00B0';
 }
-$('#sens').onclick = () => { const p = $('#sensp'); p.hidden = !p.hidden; $('#sens').classList.toggle('on', !p.hidden); sensUI(); };
+$('#menuB').onclick = () => { if (arm.on) return stopArm(); const p = $('#sensp'); closePanels('menu'); p.hidden = !p.hidden; sensUI(); };
 $('#vibOn').onclick = () => { haptics.set(!haptics.on); if (haptics.on) navigator.vibrate(40); sensUI(); };
 $('#vibIdle').onclick = () => { haptics.setIdle(!haptics.idle); sensUI(); };
 $('#sharp').onclick = () => { sharp = !sharp; try { localStorage.setItem('nitidezza', sharp ? 'alta' : 'auto'); } catch {} sharpBg(); onResize(); sensUI(); };
@@ -2003,6 +2023,139 @@ $('#gyroOn').onclick = async () => {
   sensUI();
 };
 $('#gyroZero').onclick = () => gyro.recenter();
+
+// ---------------------------------------------------------------- il telefono come motosega (mano.js)
+// Il telefono è l'impugnatura posteriore: la barra esce da dietro lo schermo, 40 cm più avanti. Spostarlo sposta la
+// motosega, uno a uno; girarlo a destra e a sinistra gira la punta; con la pianta in piedi piegarlo di lato inclina il
+// piano della barra (INCLINA), col tronco orizzontale abbassarlo e alzarlo abbassa e alza la punta. Nel legno la
+// motosega non può seguire la mano: la distanza fra le due è la spinta, fino a 120 N (physics.js, u.A).
+// "Tieni per riposizionarti": la motosega resta ferma mentre si riportano le braccia in una posizione comoda
+const ARM = 0.4;
+const arm = { on: false, gas: false, free: false, base: null, look: 0, yaw: 0, cam: null };
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+async function startArm() {
+  if (arm.on || moving) return;
+  if (woodOn) showWood(false);
+  closePanels(); stop();
+  $('#armOn').disabled = true;
+  const k = await hand.start(document.body, () => { if (performance.now() - winT > 120) step(performance.now()); }, stopArm);
+  $('#armOn').disabled = false;
+  if (k !== 'ar' && k !== 'rot') { gyroMsg = k; $('#sensp').hidden = false; sensUI(); return; }
+  gyro.disable();
+  Object.assign(arm, { on: true, gas: false, free: false, base: null, elev0: null, cam: null });
+  document.body.classList.add('arm', k); $('#arm').hidden = false; dropSticks();
+  if (!sharp && dens > 2) { dens = 2; }
+  onResize();
+  doneMsg = k === 'ar' ? 'Muovi piano il telefono: sto capendo dove si trova' : 'Solo rotazioni: gira il telefono per girare la punta, sposta la motosega col joystick' + (hand.why ? ' \u00B7 la realt\u00E0 aumentata non \u00E8 partita: ' + hand.why : '');
+  status(doneMsg); hintHold = 4;
+}
+function stopArm() {
+  if (!arm.on) return;
+  arm.on = arm.gas = arm.free = false;
+  hand.stop();
+  document.body.classList.remove('arm', 'ar', 'rot'); $('#arm').hidden = true; cut.classList.remove('need');
+  aTarget = rig.a - (LOG.psi || 0); rig.A = null;
+  onResize(); hintHold = 0;
+}
+$('#armOn').onclick = startArm;
+for (const [id, k] of [['armGas', 'gas'], ['armFree', 'free']]) {
+  const b = $('#' + id);
+  b.onpointerdown = (e) => { b.setPointerCapture(e.pointerId); arm[k] = true; b.classList.add('on'); e.preventDefault(); };
+  b.onpointerup = b.onpointercancel = b.onlostpointercapture = () => { arm[k] = false; b.classList.remove('on'); };
+}
+// posizione dell'impugnatura nel sistema del fusto (pianta: x, y in piano, z in su) o del tronco (x avanti, y su, z lungo)
+function sawHandle() {
+  if (!LOG.vertical) return [rig.x - ARM * Math.cos(rig.a), rig.y - ARM * Math.sin(rig.a), rig.z];
+  const w = planeWorld(rig.x - ARM * Math.cos(rig.a), rig.y - ARM * Math.sin(rig.a), 0, new THREE.Vector3());
+  return [w.x, -w.z, w.y];
+}
+function armTick(dt, u) {
+  const { p, q } = hand;
+  if (hand.kind === 'ar') u.jx = u.jy = 0;
+  if (!q || (hand.kind === 'ar' && hand.lost)) { arm.base = null; if (hand.kind === 'ar' && hintHold <= 0) { status('Non riesco a seguire il telefono: muovilo piano e inquadra una zona illuminata, con qualche oggetto'); hintHold = 1; } return; }
+  const f = dir(q, [0, 0, -1]), r = dir(q, [1, 0, 0]), flat = Math.hypot(f[0], f[2]);
+  // telefono quasi piatto (schermo verso l'alto): il verso si legge dall'alto dello schermo
+  const g = flat > 0.35 ? f : dir(q, [0, 1, 0]), head = Math.atan2(-g[2], g[0]), elev = Math.asin(clamp2(f[1], -1, 1));
+  if (arm.elev0 == null) arm.elev0 = elev;
+  arm.look = elev - arm.elev0;
+  if (arm.free) { arm.base = null; return; }
+  if (!arm.base) arm.base = { off: (LOG.vertical ? rig.a : 0) - head, p, h: sawHandle(), z: zTarget };
+  const B = arm.base, c = Math.cos(B.off), s = Math.sin(B.off);
+  // spostamento del telefono, girato come la motosega: X, Y sul terreno e Z in su
+  const d = p && B.p ? [p[0] - B.p[0], -(p[2] - B.p[2]), p[1] - B.p[1]] : [0, 0, 0], X = c * d[0] - s * d[1], Y = s * d[0] + c * d[1];
+  const inside = rig.inLog();
+  if (!LOG.vertical) {
+    const a = clamp2(elev - arm.elev0, -ARC, ARC);
+    aTarget = u.aT = a;
+    // lungo il tronco: vicino a un taglio già aperto ci si aggancia
+    if (p && !inside) {
+      let z = B.h[2] - Y; const o = rig.cuts.find((k) => !k.sep && Math.abs(k.z - z) < 0.02);
+      if (o) z = o.z;
+      if (Math.abs(z - zTarget) > 0.001) setDepth(z); u.zT = zTarget;
+    }
+    if (p) armHold(u, [B.h[0] + X + ARM * Math.cos(a), B.h[1] + d[2] + ARM * Math.sin(a)]);
+    arm.yaw = wrapA(head + B.off);
+    return;
+  }
+  const A = rig.a + wrapA(head + B.off - rig.a), roll = -Math.asin(clamp2(r[1], -1, 1));
+  if (!inside) {
+    // piano della barra: verso e inclinazione del telefono, a passi di 5°; vicino a un taglio già cominciato prende i suoi
+    const near = (rig.cuts.filter((k) => !k.sep && Math.abs(k.z - rig.z) < 0.35)), same = near.find((k) => Math.abs(wrapA(k.psi - A)) < 0.21), st5 = Math.PI / 36;
+    const psi = same ? same.psi : Math.round(A / st5) * st5, tl = near.find((k) => k.tilted && Math.abs(k.phi - roll) < 0.14);
+    const inc = clamp2(Math.abs(roll) < 0.13 ? 0 : tl ? tl.phi : Math.abs(roll) > 0.9 ? Math.sign(roll) * INC0 : Math.round(roll / st5) * st5, -INC0, INC0);
+    if (Math.abs(wrapA(psi - LOG.psi)) > 1e-3) armPlane(psi);
+    if (Math.abs(inc - incTarget) > 1e-3) setInc(inc);
+  }
+  aTarget = A - LOG.psi; u.aT = clamp2(A, LOG.psi + rig.st - ARC, LOG.psi + rig.st + ARC); u.phi = incTarget;
+  if (!p) return;
+  const T = [B.h[0] + X + ARM * Math.cos(A), B.h[1] + Y + ARM * Math.sin(A), B.h[2] + d[2]], E = rig.E;
+  if (!inside) {
+    // quota del piano che passa per il telefono; vicino a un taglio in piano già fatto ci si aggancia
+    let z = T[2] + (E[6] * T[0] + E[7] * T[1]) / E[8] + pivotT * Math.tan(incTarget);
+    const o = rig.cuts.find((k) => !k.sep && !k.tilted && Math.abs(k.z - z) < (incTarget ? 0.055 : 0.022));
+    if (o) z = o.z;
+    if (Math.abs(z - zTarget) > 0.001) setDepth(z);
+    u.zT = axisHeight();
+  }
+  const w = T[2] - rig.z;
+  armHold(u, [E[0] * T[0] + E[1] * T[1] + E[2] * w, E[3] * T[0] + E[4] * T[1] + E[5] * w]);
+}
+// Spinta delle mani col telefono: cresce con la distanza fra telefono e motosega, fino a 120 N (90 N con la parte di sopra
+// della barra). La trazione della catena sul telefono non si sente, quindi a contrastarla lungo la barra ci pensa il
+// simulatore, come fa chi taglia col peso del corpo (fino a ~160 N, stima): con la parte di sotto la catena pianta i
+// ramponi nel fusto e il taglio si fermerebbe; con quella di sopra spinge fuori la motosega, e più la spinge meno si preme
+function armHold(u, A) {
+  const c = Math.cos(rig.a), s = Math.sin(rig.a), dx = A[0] - rig.x, dy = A[1] - rig.y, al = dx * c + dy * s, la = dy * c - dx * s;
+  const low = rig.contactBody && al < 0.14, top = !rig.contactBody && rig.contact && la > 0.01;
+  u.A = A;
+  if (!low && !top) return;
+  const FL = (top ? 90 * (1 - clamp2((al - 0.03) / 0.1, 0, 0.8)) : 120) * Math.tanh(la / 0.12), FA = top ? 160 * Math.tanh(al / 0.05) : -Math.min(160, 1.2 * Math.abs(FL) + 15), F = Math.hypot(FA, FL), L = 0.2;
+  u.Fh = F / Math.tanh(L / 0.12); u.FL = Math.abs(FL);
+  u.A = [rig.x + L * (FA * c - FL * s) / F, rig.y + L * (FA * s + FL * c) / F];
+}
+// cambia il verso del piano della barra (LATO) tenendo ferma la motosega
+function armPlane(psi) {
+  const w = planeWorld(rig.x, rig.y, 0, new THREE.Vector3()), d = wrapA(psi - LOG.psi), P = [w.x, -w.z, w.y - rig.z];
+  LOG.psi = psiTarget = psi; rig.st = clamp2(rig.a - psi, -ARC, ARC) === rig.a - psi ? 0 : rig.st - d;
+  if (rig.phi) { rig.setPhi(rig.phi); const E = rig.E; rig.x = E[0] * P[0] + E[1] * P[1] + E[2] * P[2]; rig.y = E[3] * P[0] + E[4] * P[1] + E[5] * P[2]; rig.A = null; }
+  const g = ((Math.round(psi * 180 / Math.PI) % 360) + 360) % 360;
+  $('#psi').value = g; $('#sideLbl').textContent = g + '\u00B0';
+}
+// si guarda da dietro l'impugnatura, dove sta la testa di chi taglia: la vista segue il telefono
+const armP = new THREE.Vector3(), armL = new THREE.Vector3();
+function armCam(dt, center) {
+  const V = LOG.vertical, h = sawHandle(), yw = V ? (hand.q && arm.base && !arm.free ? rig.a + clamp2(wrapA(aTarget + LOG.psi - rig.a), -0.5, 0.5) : rig.a) : arm.yaw || 0;
+  const wx = Math.cos(yw), wz = -Math.sin(yw), el = clamp2(-0.62 + arm.look * 0.9, -1.35, 1.1);
+  armP.set(h[0] - 0.42 * wx, (V ? h[2] : cy + h[1]) + 0.52, (V ? -h[1] : h[2]) - 0.42 * wz);
+  armP.y = Math.max(0.45, armP.y);
+  // col tronco orizzontale la barra sta in verticale: la testa sta un po' a sinistra, fuori dal piano di taglio
+  if (!V) armP.set(armP.x + 0.42 * wz, armP.y, armP.z - 0.42 * wx);
+  armL.set(wx * Math.cos(el), Math.sin(el), wz * Math.cos(el));
+  if (!V) armL.set(armL.x - 0.42 * wz, armL.y, armL.z + 0.42 * wx).normalize();
+  const c = arm.cam, k = c ? 1 - Math.exp(-dt / 0.09) : 1;
+  if (!c) arm.cam = { p: armP.clone(), l: armL.clone() }; else { c.p.lerp(armP, k); c.l.lerp(armL, k).normalize(); }
+  camera.position.copy(arm.cam.p); camera.lookAt(center.copy(arm.cam.p).add(arm.cam.l));
+}
 
 // ---------------------------------------------------------------- comandi
 // Joystick sinistro: sposta la motosega in ogni direzione del piano di taglio (avanti e indietro lungo la barra, su e
@@ -2106,7 +2259,7 @@ function setDepth(z) {
 }
 function showDepth() {
   if (!rig) return;
-  const [, ze] = segmentAt(rig, zTarget), t = LOG.vertical ? Math.round(zTarget * 100) + ' cm da terra' : 'pezzo ' + Math.max(0, Math.round((ze - zTarget - KH) * 100)) + ' cm';
+  const [, ze] = segmentAt(rig, zTarget), t = LOG.vertical ? Math.round(zTarget * 100) + ' cm' : Math.max(0, Math.round((ze - zTarget - KH) * 100)) + ' cm';
   $('#load').textContent = t;
 }
 $('#pos').oninput = (e) => { zTarget = zMin() + (zMax() - zMin()) * e.target.value / 1000; showDepth(); };
@@ -2116,7 +2269,7 @@ function setInc(a) {
   incTarget = a;
   const d = Math.round(a * 180 / Math.PI);
   $('#inc').value = d;
-  $('#incLbl').textContent = d === 0 ? 'in piano' : Math.abs(d) + '\u00B0 ' + (d > 0 ? 'dall\u2019alto' : 'dal basso');
+  $('#incLbl').textContent = d === 0 ? 'in piano' : Math.abs(d) + '\u00B0 ' + (d > 0 ? '\u2198' : '\u2197');
 }
 // ---------------------------------------------------------------- pianta in piedi: tacca direzionale
 // Direzione del lato da cui la barra entra (a sinistra di chi taglia) e distanza dall'asse della linea di taglio
@@ -2822,6 +2975,7 @@ $('#species').onchange = async (e) => {
 function pickDiameter(d) {
   diameter = d;
   document.querySelectorAll('.opt button').forEach((b) => b.classList.toggle('on', +b.textContent === d));
+  tabText();
 }
 document.querySelectorAll('.opt button').forEach((b) => b.onclick = () => {
   pickDiameter(+b.textContent);
@@ -2841,7 +2995,34 @@ cut.onclick = () => {
   cut.classList.toggle('active', auto);
   cut.textContent = auto ? 'Ferma' : 'Taglio auto';
 };
-$('#reset').onclick = () => reset();
+// pannelli che si aprono sopra l'immagine: tendina in basso, cursori sul bordo, menu. Uno alla volta; si chiudono toccando
+// l'immagine e appena si comincia a tagliare
+function closePanels(but) {
+  if (but !== 'drawer') $('#drawer').classList.remove('open');
+  if (but !== 'menu') $('#sensp').hidden = true;
+  document.querySelectorAll('.chip.open').forEach((c) => c !== but && c.classList.remove('open'));
+}
+function tabText() { $('#tab').textContent = SPECIE[kind] + ' ' + diameter; }
+$('#tab').onclick = () => { closePanels('drawer'); $('#drawer').classList.add('open'); };
+{
+  // la linguetta si tira anche col dito: in su apre, in giù chiude
+  let y0 = null;
+  for (const [el, k] of [[$('#tab'), -1], [$('#drawer'), 1]]) {
+    el.addEventListener('pointerdown', (e) => { y0 = e.clientY; });
+    el.addEventListener('pointerup', (e) => { if (y0 != null && (e.clientY - y0) * k > 36) { closePanels(); if (k < 0) $('#drawer').classList.add('open'); } y0 = null; });
+  }
+  $('#grip').onclick = () => closePanels();
+  $('#tab').addEventListener('pointerdown', (e) => $('#tab').setPointerCapture(e.pointerId));
+}
+document.querySelectorAll('.chip').forEach((c) => {
+  let t = 0;
+  c.querySelector('button').onclick = () => { closePanels(c); c.classList.toggle('open'); clearTimeout(t); t = setTimeout(() => c.classList.remove('open'), 6000); };
+  const f = c.querySelector('input');
+  // dopo aver scelto il cursore si richiude da solo
+  f.addEventListener('pointerdown', () => clearTimeout(t));
+  f.addEventListener('change', () => { clearTimeout(t); t = setTimeout(() => c.classList.remove('open'), 1600); });
+});
+$('#reset').onclick = () => { closePanels(); reset(); };
 $('#scene').onclick = () => {
   sceneName = { cavalletto: 'terra', terra: 'pianta', pianta: 'cavalletto' }[sceneName];
   zTarget = { cavalletto: 0.25, terra: 0, pianta: 0.4 }[sceneName];
@@ -2869,7 +3050,7 @@ let panX = 0, panY = 0;
 $('#cam').onclick = () => { camWant = false; angle = (angle + 1) % views.length; [yaw, pitch, zoom] = views[angle]; panX = panY = 0; };
 // pad della visuale: come il touchpad di un portatile
 {
-  const vp = $('#viewpad'), pts = new Map();
+  const vp = canvas, pts = new Map();
   let lastTap = 0, two = null;
   const pair = () => {
     const [p, q] = [...pts.values()];
@@ -2884,7 +3065,7 @@ $('#cam').onclick = () => { camWant = false; angle = (angle + 1) % views.length;
     vp.setPointerCapture(e.pointerId);
     camWant = false;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey });
-    vp.classList.add('on');
+    closePanels();
     two = pts.size === 2 ? pair() : null;
     const now = performance.now();
     if (pts.size === 1 && now - lastTap < 300 && !woodOn) { [yaw, pitch, zoom] = views[angle]; panX = panY = 0; }
@@ -2912,38 +3093,24 @@ $('#cam').onclick = () => { camWant = false; angle = (angle + 1) % views.length;
   vp.onpointerup = vp.onpointercancel = vp.onlostpointercapture = (e) => {
     if (!pts.delete(e.pointerId)) return;
     two = pts.size === 2 ? pair() : null;
-    if (!pts.size) vp.classList.remove('on');
   };
-  vp.onwheel = canvas.onwheel = (e) => { e.preventDefault(); zoom = clamp2(zoom * Math.exp(e.deltaY * 1e-3), 0.45, 1.8); };
+  vp.onwheel = (e) => { e.preventDefault(); zoom = clamp2(zoom * Math.exp(e.deltaY * 1e-3), 0.45, 1.8); };
 }
 function onResize() {
-  $('#degrees').style.top = Math.round($('#stats').getBoundingClientRect().bottom + 8) + 'px';
-  $('#wood').style.top = Math.round($('#stats').getBoundingClientRect().bottom + 3) + 'px';
-  // joystick appena sopra la riga dei messaggi e il pad della visuale (in orizzontale, se lo spazio manca, ai lati in basso)
-  const hintTop = () => { const h = $('#hint').getBoundingClientRect(); return h.height && h.top > vh() / 2 ? h.top : $('#viewpad').getBoundingClientRect().top; };
-  // in verticale i messaggi stanno in alto, sotto i dati: accanto ai joystick resterebbero coperti
-  document.documentElement.style.setProperty('--hint-top', Math.round($('#stats').getBoundingClientRect().bottom + 32) + 'px');
-  const vpTop = hintTop();
-  $('#pads').style.bottom = (vh() <= 520 ? 8 : Math.round(vh() - vpTop + 4)) + 'px';
-  // vista del bosco in verticale: la scheda della pianta sta accanto al joystick, senza coprirlo
-  { const c = $('#wcard'), j = $('#stickL').getBoundingClientRect(), on = woodOn && camera && vw() < vh() && vw() < 700;
-    c.classList.toggle('side', on); c.style.left = on ? Math.round(j.right + 12) + 'px' : ''; c.style.bottom = on ? Math.round(vh() - j.bottom) + 'px' : ''; }
   renderer.setPixelRatio(Math.min(devicePixelRatio, sharp ? (mobile ? 2.6 : 2.5) : DENS[dens]));
   renderer.setSize(vw(), vh(), false);
   camera.aspect = vw() / vh();
   // obiettivo da telefono: campo orizzontale di almeno 60° anche in verticale
   camera.fov = camera.aspect >= 1 ? 45 : 2 * Math.atan(Math.tan(26 * Math.PI / 180) / camera.aspect) * 180 / Math.PI;
-  // in verticale lo spazio libero è la fascia fra le statistiche in alto e il pannello dei comandi in basso:
-  // il centro dell'inquadratura va al centro della fascia e la distanza si sceglie perché la scena ci stia
-  // (dalle gambe del cavalletto alla motosega sopra il tronco: ~1,2 m)
+  // in verticale il centro dell'inquadratura va a metà fra la riga in alto e i joystick, e la distanza si sceglie perché la
+  // scena ci stia (dalle gambe del cavalletto alla motosega sopra il tronco: ~1,2 m)
   if (camera.aspect < 1) {
-    const top = $('#stats').getBoundingClientRect().bottom + 6, bottom = hintTop() - 6;
-    const frac = Math.max(0.25, (bottom - top) / vh());
+    const top = 78, bottom = vh() - 118, frac = Math.max(0.25, (bottom - top) / vh());
     camera.setViewOffset(vw(), vh(), 0, vh() / 2 - (top + bottom) / 2, vw(), vh());
-    fitDist = Math.max(0.9, 0.62 / (Math.tan(camera.fov * Math.PI / 360) * frac));
+    fitDist = Math.max(1.15, 0.62 / (Math.tan(camera.fov * Math.PI / 360) * frac));
   } else {
     camera.clearViewOffset();
-    fitDist = 2.1;
+    fitDist = vh() < 520 ? 1.85 : 2.1;
   }
   camera.updateProjectionMatrix();
 }
@@ -2952,7 +3119,7 @@ let fitDist = 2.1, pivotV = 0.09;
 // 4 s le immagini arrivano tutte in tempo si sale, se rallentano (meno di ~26 al secondo per 3 s; ~36 sopra la densità
 // di partenza) si scende, e a un livello che è andato lento non si torna più. Alta: sempre quella dello schermo (fino a 2,6)
 const DENS = [0.85, 1.05, 1.3, 1.6, 1.75, 2.1, 2.6];
-let dens = mobile ? 3 : 4, densTop = mobile ? 6 : 5, sharp = false, frameMs = 25, slowT = 0, fastT = 0;
+let dens = slowGpu ? 2 : mobile ? 3 : 4, densTop = mobile ? 6 : 5, sharp = false, frameMs = 25, slowT = 0, fastT = 0;
 const dens0 = dens;
 try { sharp = localStorage.getItem('nitidezza') === 'alta'; } catch {}
 function watchSpeed(ms) {
@@ -2977,21 +3144,21 @@ function sharpBg() {
 }
 onresize = onResize;
 // qualunque cosa cambi misura (pannello, dati, schermo) i comandi si risistemano
-{ let k = '', t = 0; const key = () => [vw(), vh(), $('footer').offsetHeight, $('#stats').offsetHeight].join();
+{ let k = '', t = 0; const key = () => [vw(), vh()].join();
   const ro = new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => { const q = key(); if (q !== k) { k = q; onResize(); } }, 60); });
-  for (const e of [document.documentElement, $('footer'), $('#stats')]) ro.observe(e); }
+  for (const e of [document.documentElement, document.body]) ro.observe(e); }
 
 // messaggi della tacca: profondità, quanto manca all'incontro dei due tagli, cerniera
 function treeHint() {
   const push = ' \u00B7 spinta ' + Math.round(rig.push / 5) * 5 + ' N', cm = (v) => decimal(Math.max(0, v) * 100) + ' cm';
-  if (rig.slot && rig.slot.tilted) return rig.gap != null ? 'Taglio inclinato: mancano ' + cm(rig.gap) + ' all\u2019incontro col taglio in piano' + push : 'Taglio inclinato' + push;
+  if (rig.slot && rig.slot.tilted) return rig.gap != null ? 'Taglio inclinato: mancano ' + cm(rig.gap) + push : 'Taglio inclinato' + push;
   if (tree && tree.phase !== 'su') return doneMsg;
   const h = hinge();
   if (h != null && auto && (step3 === 'punta' || step3 === 'punta2')) return 'Taglio di punta dietro la cerniera: entra piano, con la parte bassa del puntale' + push;
   if (h != null && auto && (step3 === 'verso' || step3 === 'lembo')) return step3 === 'verso' ? 'Taglio verso dietro: resta un lembo di ' + Math.round(tree.strapA * 1e4) + ' cm\u00B2 che tiene la pianta' : 'Taglio il lembo da dietro \u00B7 cerniera ' + cm(h) + push;
-  if (h != null) return h < 2 * rad * HINGE * 0.98 ? 'Cerniera di soli ' + cm(h) + ': fermati, va lasciato 1/10 del diametro (' + cm(2 * rad * HINGE) + ')' : 'Abbattimento: cerniera ' + cm(h) + ', fermati a ' + cm(2 * rad * HINGE) + push;
+  if (h != null) return h < 2 * rad * HINGE * 0.98 ? 'Cerniera di soli ' + cm(h) + ': fermati, va lasciato 1/10 del diametro (' + cm(2 * rad * HINGE) + ')' : 'Cerniera ' + cm(h) + ', fermati a ' + cm(2 * rad * HINGE) + push;
   const dep = rad - latOf();
-  return dep >= 2 * rad * NOTCH - 0.002 && dep < rad ? 'Tacca profonda ' + cm(dep) + ': basta cos\u00EC (1/5 del diametro). Togli la barra e porta INCLINA a 60\u00B0' : 'Taglio in piano: profondit\u00E0 ' + cm(dep) + ' \u00B7 per la tacca ' + cm(2 * rad * NOTCH) + push;
+  return dep >= 2 * rad * NOTCH - 0.002 && dep < rad ? 'Tacca profonda ' + cm(dep) + ': basta cos\u00EC (1/5 del diametro). Togli la barra e porta INCLINA a 60\u00B0' : 'Tacca: ' + cm(dep) + ' di ' + cm(2 * rad * NOTCH) + push;
 }
 function nextHint() {
   if (rig.inLog()) return null;
@@ -3009,8 +3176,9 @@ function nextHint() {
 const decimal = (n) => n.toFixed(1).replace('.', ',');
 const sawM = new THREE.Matrix4(), sawL = new THREE.Matrix4();
 let last = performance.now(), ready = false, camFix = null;
-function frame(now) {
-  requestAnimationFrame(frame);
+let winT = 0;
+function frame(now) { requestAnimationFrame(frame); winT = performance.now(); step(now); }
+function step(now) {
   if (!ready) return;
   watchSpeed(now - last);
   const dt = Math.min(0.1, (now - last) / 1e3);
@@ -3078,8 +3246,10 @@ function frame(now) {
   const u = { jx, jy, aT: aTarget + (LOG.psi || 0), zT: LOG.vertical ? axisHeight() : zTarget, phi: incTarget, th: throttle, soft: true };
   // gas automatico: pieno mentre si tiene il joystick sinistro (o la muovi coi tasti), minimo quando lo lasci
   const holding = held2 || kx || ky || ta || auto || autoLift;
-  throttle += clamp2((holding ? 1 : 0) - throttle, -dt * 2.5, dt * 4);
+  if ((holding || (arm.on && arm.gas)) && document.querySelector('#drawer.open,.chip.open,#sensp:not([hidden])')) closePanels();
+  throttle += clamp2((holding || (arm.on && arm.gas) ? 1 : 0) - throttle, -dt * 2.5, dt * 4);
   u.th = throttle;
+  if (arm.on) armTick(dt, u);
   // taglio della pianta spingendo solo di lato: la catena tira i ramponi contro il fusto e il taglio si fermerebbe lì;
   // chi taglia trattiene la motosega senza pensarci. Per far leva sui ramponi basta spingere anche in avanti
   // E se il corpo della motosega è di fianco al fusto (barra tutta di là), prima la tira indietro da sola
@@ -3111,6 +3281,8 @@ function frame(now) {
     if (rig.breakNow) broke = true;
     u.release = false;
   }
+  // da leggere a schermo: solo quanto si preme nel taglio, non quanto si trattiene
+  if (u.FL != null) rig.push = u.FL;
   phase += rig.v * dt;
   elapsed = rig.time;
   if (broke) {
@@ -3145,11 +3317,12 @@ function frame(now) {
   }
   if (rig.brake || rig.stuck) auto = false;
   if (cut.textContent !== label()) { cut.textContent = label(); cut.classList.toggle('active', auto); }
+  if (arm.on) cut.classList.toggle('need', label() !== 'Taglio auto');
   const slot = rig.slot;
   stallT = held && rig.touch && rig.contactBody && rig.q && Math.abs(rig.q[1]) < 0.005 ? stallT + dt : 0;
-  if (rig.brake) status('Contraccolpo: il quarto superiore del puntale ha morso il legno e la barra \u00E8 scattata in su di ' + Math.round(rig.kmax * 180 / Math.PI) + '\u00B0 \u00B7 Freno catena inserito \u00B7 Di punta si entra con la parte bassa del puntale, punta un po\u2019 in su, spingendo poco');
-  else if (rig.stuck && LOG.vertical) status('Barra pizzicata: la pianta pende indietro e si \u00E8 seduta sul taglio con ' + Math.round(rig.pinchN) + ' N \u00B7 ' + (canWedge() ? 'Batti il cuneo dietro la barra' : 'Non c\u2019\u00E8 posto per il cuneo: spingi la pianta e togli la barra'));
-  else if (rig.stuck) status('Barra pizzicata: il legno stringe la catena con ' + Math.round(rig.pinchN) + ' N \u00B7 La catena \u00E8 ferma e la barra non esce');
+  if (rig.brake) status('Contraccolpo: il quarto superiore del puntale ha morso il legno e la barra \u00E8 scattata in su di ' + Math.round(rig.kmax * 180 / Math.PI) + '\u00B0 \u00B7 Freno catena inserito \u00B7 Di punta si entra con la parte bassa del puntale, punta un po\u2019 in su, spingendo poco', true);
+  else if (rig.stuck && LOG.vertical) status('Barra pizzicata: la pianta pende indietro e si \u00E8 seduta sul taglio con ' + Math.round(rig.pinchN) + ' N \u00B7 ' + (canWedge() ? 'Batti il cuneo dietro la barra' : 'Non c\u2019\u00E8 posto per il cuneo: spingi la pianta e togli la barra'), true);
+  else if (rig.stuck) status('Barra pizzicata: il legno stringe la catena con ' + Math.round(rig.pinchN) + ' N \u00B7 La catena \u00E8 ferma e la barra non esce', true);
   else if (arch && slot === arch.slot && rig.lever) status('La leva solleva il tronco: il taglio si riapre e la barra esce');
   else if (rig.zBlocked) status(LOG.vertical ? 'Togli la barra dal legno per cambiare altezza o inclinazione' : 'Togli la barra dal tronco per spostarti lungo il tronco');
   else if (rig.nearSupport && rig.touch) status('Qui sotto c\u2019\u00E8 l\u2019appoggio: spostati lungo il tronco per tagliare');
@@ -3162,12 +3335,13 @@ function frame(now) {
   else if (rig.bog) status('Motore sotto sforzo (' + Math.round(rig.ne / 100) * 100 + ' giri/min) \u00B7 Spingi meno');
   else if (LOG.vertical && rig.contact && rig.kd <= 0.03) status(treeHint());
   else if (rig.contact) status(rig.kd > 0.03 ? 'Il puntale tende a salire: tieni salda la motosega' : 'Taglio in corso \u00B7 spinta ' + Math.round(rig.push / 5) * 5 + ' N');
-  else if (woodOn) status('Joystick: cammina \u00B7 pad: guardati attorno \u00B7 avvicinati a una pianta, o tocca la sua etichetta');
+  else if (woodOn) status('Joystick: cammina \u00B7 trascina l\u2019immagine: guardati attorno \u00B7 avvicinati a una pianta, o tocca la sua etichetta');
   else if (doneMsg && slot && slot.sep) status(doneMsg);
   else if (hintHold > 0) hintHold -= dt;
   else if (LOG.vertical && nextHint()) status(nextHint());
-  else status(LOG.vertical ? 'Joystick sinistro: su avanti, gi\u00F9 indietro, destra e sinistra di lato \u00B7 destro: gira la punta \u00B7 LATO: giri attorno al fusto' : 'Joystick sinistro: muovi e dai gas \u00B7 destro: inclina \u00B7 pad sotto: visuale');
-  $('#degrees').textContent = (LOG.vertical ? 'Barra ' : 'Punta ') + (Math.sin(relA) > 0.004 ? '+' : '') + Math.round(Math.atan2(Math.sin(relA), Math.cos(relA)) * 180 / Math.PI) + '\u00B0' + (LOG.vertical && Math.abs(rig.phi) > 0.01 ? ' \u00B7 piano ' + Math.round(rig.phi * 180 / Math.PI) + '\u00B0' : '');
+  else status(LOG.vertical ? 'Joystick sinistro: su avanti, gi\u00F9 indietro, destra e sinistra di lato \u00B7 destro: gira la punta \u00B7 LATO: giri attorno al fusto \u00B7 trascina l\u2019immagine: visuale' : 'Joystick sinistro: muovi e dai gas \u00B7 destro: inclina \u00B7 trascina l\u2019immagine: visuale');
+  hintTick(dt, rig.contact || rig.touch);
+  $('#degrees').textContent = (Math.sin(relA) > 0.004 ? '+' : '') + Math.round(Math.atan2(Math.sin(relA), Math.cos(relA)) * 180 / Math.PI) + '\u00B0' + (LOG.vertical && Math.abs(rig.phi) > 0.01 ? ' \u00B7 piano ' + Math.round(rig.phi * 180 / Math.PI) + '\u00B0' : '');
   $('#load').style.color = rig.zBlocked ? '#ff785a' : '#ffb453';
   $('#rate').textContent = decimal(rig.v);
   $('#time').textContent = decimal(elapsed);
@@ -3230,7 +3404,7 @@ function frame(now) {
   // telecamera: da lontano guarda tutta la scena, avvicinandosi punta al taglio
   const port = camera.aspect < 1, near = clamp2((1 - zoom) / 0.55, 0, 1), dist = fitDist * zoom;
   // in verticale il centro sale verso il tronco e verso il corpo macchina, così la motosega resta nella fascia libera
-  const center = new THREE.Vector3((port ? -0.12 : 0.05) * (1 - near) + rig.x * 0.2 * near, (port ? cy - 0.06 : LOG.scene === 'terra' ? cy - 0.08 : cy - 0.32) * (1 - near) + (cy + rad * 0.4) * near, (rig.z * 0.5 + 0.12) * (1 - near) + rig.z * near);
+  const center = new THREE.Vector3((port ? -0.12 : 0.05) * (1 - near) + rig.x * 0.2 * near, (port ? cy - 0.06 : LOG.scene === 'terra' ? cy - 0.08 : cy - (vh() < 520 ? 0.06 : 0.32)) * (1 - near) + (cy + rad * 0.4) * near, (rig.z * 0.5 + 0.12) * (1 - near) + rig.z * near);
   // spostamento dal pad: lungo la destra e l'alto della telecamera
   center.x += panX * Math.cos(yaw) - panY * Math.sin(pitch) * Math.sin(yaw);
   center.y += panY * Math.cos(pitch);
@@ -3241,19 +3415,20 @@ function frame(now) {
     // pianta: la telecamera sta dietro e un po' a destra di chi taglia (lato psi) e guarda la motosega e il fusto
     const ps = LOG.psi || 0, wp = planeWorld(rig.x, rig.y, 0, new THREE.Vector3()), mx = wp.x * 0.55, my = -wp.z * 0.55, zv = rig.z + pivotV * Math.tan(rig.phi);
     // il centro sta sotto la motosega, così il taglio cade nella fascia libera fra i dati in alto e i joystick
-    center.set(mx, zv - (port ? 0.42 : 0.2) * (1 - near) + 0.05 * near, -my);
+    center.set(mx, zv - (port ? 0.14 : 0.2) * (1 - near) + 0.05 * near, -my);
     center.x += panX * Math.cos(yaw) - panY * Math.sin(pitch) * Math.sin(yaw);
     center.y += panY * Math.cos(pitch);
     yawC = Math.atan2(-Math.cos(ps), Math.sin(ps)) + (yaw - views[0][0]) + 0.55;
   }
-  const distC = LOG.vertical ? (port ? 2.1 : 1.7) * zoom : dist;
+  const distC = LOG.vertical ? (port ? 1.75 : 1.7) * zoom : dist;
   camera.position.set(distC * Math.cos(pitch) * Math.sin(yawC), distC * Math.sin(pitch), distC * Math.cos(pitch) * Math.cos(yawC)).add(center);
   camera.position.y = Math.max(0.15, camera.position.y);
   camera.lookAt(center);
+  if (arm.on) armCam(dt, center);
   // mentre la pianta cade la telecamera si allontana da sola, dietro e di lato, per vederla tutta; toccando il pad della
   // visuale si torna ai comandi a mano
   camAuto += ((camWant ? 1 : 0) - camAuto) * Math.min(1, dt * 1.6);
-  if (tree && camAuto > 0.002) {
+  if (tree && camAuto > 0.002 && !arm.on) {
     const d = tree.d0, e = tree.d, k = camAuto * camAuto * (3 - 2 * camAuto), sd = camSide, p = tree.at(0, 5.5);
     // se si appoggia a una vicina la telecamera va più lontano e guarda più in alto, dove le chiome si toccano
     const U = tree.urti, up = U && (tree.lodged || tree.pull || (U.grip > 100 && tree.th < 1.2));
@@ -3307,6 +3482,8 @@ window.__rig = () => rig;
 window.__slide = () => ({ stallT, held, logOff, slidePending: slidePending && slidePending.t, slide, start: LOG.start, end: LOG.end, cuts: rig.cuts.map((c) => +c.z.toFixed(3)) });
 window.__audio = () => ({ actx, master, engine, cutMix });
 window.__walk = (raw) => raw ? walk : { p: walk.p.map((v) => +v.toFixed(2)), yaw: +walk.yaw.toFixed(2), a: [bosco.active.x, bosco.active.z, bosco.active.d], near: walk.near && bosco.trees.indexOf(walk.near) };
+window.__arm = () => arm;
+window.__hand = hand;
 window.__aim = () => [rig.a - LOG.psi, rig.st || 0, aTarget];
 window.__pads = () => sticks;
 window.__pad = () => ({ L: [sticks.stickL.x, sticks.stickL.y], R: sticks.stickR.y, aTarget, throttle, zTarget, yaw, pitch, zoom, panX, panY });

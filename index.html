@@ -1,155 +1,112 @@
-<!doctype html><html lang="it"><head><meta charset="utf-8"><script id="aggiorna">(function(){var V="202612261507";fetch("versione.json?t="+Date.now(),{cache:"no-store"}).then(function(r){return r.json()}).then(function(j){if(j&&j.v&&j.v>V){var u=new URL(location.href);if(u.searchParams.get("v")!==j.v){u.searchParams.set("v",j.v);location.replace(u.href)}}}).catch(function(){})})();</script><meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><title>Taglio 3D</title>
-<meta name="claude:search" content="Simulatore di taglio di tronchi con la motosega in tempo reale, sul cavalletto, a terra o di una pianta in piedi: joystick sinistro per muovere e dare gas, destro (o giroscopio) per inclinare la punta, vibrazione opzionale, pad per la visuale. Si sceglie il legno, il diametro e l'appoggio (cavalletto o tronco a terra su due tronchetti) e si possono fare più tagli, anche di punta. La motosega è la scansione 3D di una vera Stihl 044; la fisica calcola motore, frizione, taglio dove passa la barra, trucioli, rottura delle ultime fibre, pizzicamento della barra e contraccolpo con il freno catena.">
+<!doctype html><html lang="it"><head><meta charset="utf-8"><script id="aggiorna">(function(){var V="202612261609";fetch("versione.json?t="+Date.now(),{cache:"no-store"}).then(function(r){return r.json()}).then(function(j){if(j&&j.v&&j.v>V){var u=new URL(location.href);if(u.searchParams.get("v")!==j.v){u.searchParams.set("v",j.v);location.replace(u.href)}}}).catch(function(){})})();</script><meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><title>Taglio 3D</title>
+<meta name="claude:search" content="Simulatore di taglio di tronchi con la motosega in tempo reale, sul cavalletto, a terra o di una pianta in piedi: joystick sinistro per muovere e dare gas, destro per inclinare la punta, visuale trascinando l'immagine, vibrazione opzionale; col telefono in mano si può anche usare come se fosse la motosega (realtà aumentata). Si sceglie il legno, il diametro e l'appoggio (cavalletto o tronco a terra su due tronchetti) e si possono fare più tagli, anche di punta. La motosega è la scansione 3D di una vera Stihl 044; la fisica calcola motore, frizione, taglio dove passa la barra, trucioli, rottura delle ultime fibre, pizzicamento della barra e contraccolpo con il freno catena.">
 <style>
-*{box-sizing:border-box;user-select:none;-webkit-touch-callout:none;touch-action:none}html{width:100%;height:100%;overflow:hidden}body{margin:0;position:relative;width:100%;height:100%;background:#23332d;color:white;font:16px Arial;overflow:hidden}canvas{display:block;position:absolute;left:0;top:0;width:100%;height:100%}header,footer,.row,button{display:flex;align-items:center;gap:10px}header,footer{position:absolute;left:0;right:0;padding:24px 4%;justify-content:space-between}header{top:0;background:linear-gradient(#10241fd9,transparent);padding-bottom:60px;pointer-events:none}strong{font-size:24px;letter-spacing:-1px;font-style:italic}em{color:#ff992f}svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}button{pointer-events:auto;background:#12211ef0;border:1px solid #fff3;border-radius:14px;color:white;font:bold 14px Arial;cursor:pointer;justify-content:center;height:46px;min-width:46px;padding:0 12px}button:hover{filter:brightness(1.15)}footer{bottom:0;flex-direction:column;background:linear-gradient(transparent,#0b1916de);padding-top:48px;pointer-events:none}section{display:flex;gap:20px;align-items:center;background:#12211ef5;padding:16px 18px;border:1px solid #fff3;border-radius:22px;box-shadow:0 10px 32px #0003;pointer-events:auto}small{display:block;color:#bbc8c2;font-size:12px;letter-spacing:1.6px;font-weight:bold;margin-bottom:8px}.opt{gap:4px}.opt button{background:#ffffff0b;height:36px;border-radius:9px}.opt .on{background:#f6faf1;color:#182420}#cut{background:#ff932b;height:62px;color:#161d17;font-size:17px;width:210px;border:none}#cut.active{background:#ffbe69;transform:scale(.97)}article{width:160px}aside{font-size:14px;text-shadow:0 1px 5px #000;background:#10201999;padding:7px 14px;border-radius:30px}b{float:right;color:white}progress{width:100%;height:9px;border:none;appearance:none;background:#48544f;border-radius:8px;overflow:hidden}progress::-webkit-progress-bar{background:#48544f}progress::-webkit-progress-value{background:#ff982e}progress::-moz-progress-bar{background:#ff982e}
-@media(max-width:680px){section{flex-wrap:wrap;width:min(380px,96vw);gap:14px;justify-content:space-between;padding:14px}article{width:34%}#cut{width:100%;height:52px}header,footer{padding:14px}strong{font-size:21px}.opt button{padding:0 8px}aside{font-size:13px}}@media(max-height:520px){header,footer{padding:7px 12px}aside,small{display:none}section{flex-wrap:nowrap;width:auto;padding:7px;gap:10px}#cut{height:42px;width:170px;font-size:14px}article{width:70px}}
-
-body{font-family:Arial,sans-serif;font-variant-numeric:tabular-nums}
-#stats{position:absolute;left:4%;top:84px;display:grid;grid-template-columns:repeat(3,auto);gap:14px;padding:13px 17px;border-radius:16px;background:#10201eea;border:1px solid #fff3;pointer-events:none}
-#stats div+div{padding-left:14px;border-left:1px solid #fff3}
-#stats strong{font-style:normal;font-size:20px;letter-spacing:0}
-#stats small{font-size:11px;margin-bottom:4px}
-#stats span{font-size:12px;color:#bfd0c5}
-#load{color:#ffb453}
-section{display:grid;grid-template-columns:auto auto 165px 210px;gap:18px;padding:16px 20px}
-footer{padding:10px 0 max(16px,env(safe-area-inset-bottom))}
-#cut{height:60px}
-#cut.active{background:#ffbf62}
-select{appearance:none;background:#273832;color:white;border:1px solid #fff4;padding:0 32px 0 12px;font:bold 15px Arial;border-radius:9px;width:100%;height:36px;cursor:pointer}
-label{position:relative;display:block}
-label:after{content:'';position:absolute;right:13px;bottom:15px;width:6px;height:6px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg);pointer-events:none}
-input{width:100%;height:32px;accent-color:#ff982e;margin:0;cursor:pointer}
-article{width:auto;position:absolute;bottom:0;left:0;right:0;height:5px}
-progress{display:block;width:100%;height:5px;border-radius:0}
-section{position:relative;overflow:hidden}
-aside{background:#0e201cde;max-width:96vw;text-align:center;line-height:1.35}
-#pct{color:#ffb453}
-@media(max-width:820px) and (min-height:521px){
-section{width:min(410px,95vw);grid-template-columns:1fr 1.15fr;gap:10px 16px;padding:14px}
-.opt button{flex:1;min-width:0;padding:0 6px}
-#cut{width:100%;font-size:15px;height:56px}
-#stats{top:72px;left:50%;transform:translateX(-50%);min-width:min(95vw,365px);justify-content:space-between;padding:10px 15px;gap:6px}
-#stats strong{font-size:17px}
-#stats small{letter-spacing:1px}
-#stats div+div{padding-left:10px}
-header{padding:12px 3%}
-header .row{gap:6px}
-header button{min-width:40px;height:40px;padding:0 8px}
-@media(max-width:440px){header .row{gap:4px}header button{min-width:34px;height:36px;padding:0 5px}header button svg{width:19px;height:19px}#scene{font-size:12px;padding:0 7px}header strong{font-size:16px!important}header .row svg[style]{width:30px!important;height:30px!important}}
-#mode.lock{background:linear-gradient(#ffb453,#ff8a1f);color:#1d1306;border-color:#ffe4ad}
-#mode:not(.lock) .shackle{transform:translate(5px,-2px) rotate(18deg);transform-origin:16px 11px}
-small{font-size:11px;letter-spacing:1px}
-}
-@media(max-height:520px){
-header{padding:6px}header strong,header .row:first-child{display:none}header{justify-content:flex-end}
-#stats{left:6px;top:6px;gap:7px;padding:7px 10px}
-#stats small{display:block;font-size:9px}
-#stats strong{font-size:14px}
-section{width:min(710px,98vw);grid-template-columns:1fr 1fr 1fr 1.4fr;padding:9px;gap:9px}
-#cut{height:44px;width:100%}footer{padding:4px}
-.opt button{min-width:0;flex:1;padding:0 4px}select{font-size:13px;padding-left:5px}
-#drive small{display:block;font-size:10px;letter-spacing:0;margin:0}
-input{height:24px}
-}
-
-#pads{z-index:3;position:absolute;inset:auto 3% max(24px,env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:end;pointer-events:none}
-.pad{text-align:center;width:clamp(115px,13vw,162px);color:white;filter:drop-shadow(0 3px 6px #0005)}
-.stick{--size:clamp(104px,11vw,148px);width:var(--size);height:var(--size);margin:7px auto;pointer-events:auto;position:relative;display:grid;place-items:center;cursor:grab;background:radial-gradient(circle,#253b36e8 0 42%,#11211ef0 43% 66%,#344b45eb 67%);border:1px solid #ffffff94;border-radius:50%;box-shadow:inset 0 0 0 5px #0f201da8}
-.stick:before,.stick:after{position:absolute;content:'';inset:10% 49.5%;background:#c9e6d04a}
-.stick:after{transform:rotate(90deg)}
-.stick i{position:absolute;background:radial-gradient(circle at 35% 20%,#ffbe64,#ff8e27 68%,#d06303 70%);width:40%;height:40%;border-radius:50%;border:2px solid #ffe4ad;box-shadow:0 6px 12px #0009;z-index:1}
-.stick:active{border-color:orange;cursor:grabbing}
-.pad span,.pad output{display:block;font:bold 12px Arial;letter-spacing:.3px;text-shadow:0 1px 5px #000;white-space:nowrap}
-.pad output{color:#ffe0a6}
-#hint{max-width:62vw}
-#cut{width:156px}
-section{grid-template-columns:112px auto 156px 156px}
-@media(min-width:821px) and (max-width:1020px){section{grid-template-columns:100px auto 120px 119px;gap:8px;padding:12px}#cut{width:119px}.opt button{padding:0 7px;min-width:36px}}
-@media(max-width:820px) and (min-height:521px){
- #pads{bottom:calc(226px + env(safe-area-inset-bottom));left:2%;right:2%}
- header strong{white-space:nowrap;font-size:19px}
- .pad{width:106px}.stick{--size:96px}.pad span,.pad output{font-size:11px}
- #gas button{padding:6px 7px;font-size:11px}
- section{grid-template-columns:1fr 1.15fr}
- #cut{width:100%}#hint{max-width:95vw;font-size:12px;padding:4px 11px}footer{padding-bottom:10px}
- #stats{top:64px}
-}
-@media(max-height:520px){
- #pads{bottom:8px;left:1%;right:1%}.pad{width:94px}.stick{--size:80px}.pad span,.pad output{font-size:10px}
- #gas button{padding:4px 6px;font-size:10px}#gas{margin-bottom:3px}
- section{width:min(72vw,600px);grid-template-columns:1fr 1.35fr 1fr 1fr;gap:6px;padding:7px}
- #cut{width:100%;font-size:12px;padding:2px}.opt button{font-size:12px;min-width:0;padding:0}
- #stats{gap:4px}#drive small{font-size:9px}
-}
-@media(max-width:580px) and (max-height:520px){#pads{bottom:65px}section{width:97vw}}
-@media(max-width:820px) and (min-height:521px) and (max-height:710px){.stick{--size:74px;margin:3px auto}#hint{display:none}#pads{bottom:164px}.pad{width:95px}}
-
-#zside{position:absolute;z-index:4;right:max(8px,env(safe-area-inset-right));top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;text-align:center}
-#zside span,#zside b{font:bold 10px Arial;letter-spacing:.4px;color:white;text-shadow:0 1px 5px #000;white-space:nowrap}
-#zside b{color:#ffe0a6;font-size:11px}
-#zside div{position:relative;width:46px;height:clamp(150px,32vh,300px);border-radius:23px;background:#11211ee6;border:1px solid #ffffff80;box-shadow:inset 0 0 0 4px #0f201da8;pointer-events:auto;touch-action:none;cursor:ns-resize}
-#zside div:before{content:'';position:absolute;left:50%;top:12px;bottom:12px;width:2px;margin-left:-1px;background:#c9e6d04a}
-#zside i{position:absolute;left:4px;right:4px;height:34px;border-radius:17px;background:radial-gradient(circle at 35% 20%,#ffbe64,#ff8e27 68%,#d06303 70%);border:2px solid #ffe4ad;box-shadow:0 5px 10px #0009}
-@media(max-height:520px){#zside div{height:clamp(110px,45vh,200px)}}
-#degrees{position:absolute;z-index:3;right:3%;top:120px;font:bold 12px Arial;color:#ffe0a6;text-shadow:0 1px 5px #000;pointer-events:none}
-#gas{display:flex;gap:3px;margin:0 0 6px;width:max-content;padding:3px;border-radius:12px;background:#11211ef0;border:1px solid #ffffff60;pointer-events:auto}
-#gas button{font:bold 12px Arial;color:#d9eee2;background:none;border:0;border-radius:9px;padding:7px 9px;cursor:pointer;pointer-events:auto}
-#gas button.on{background:linear-gradient(#ffb453,#ff8a1f);color:#1d1306}
-#gas small{display:block;font:bold 9px Arial;letter-spacing:.5px;color:#ffe0a6;align-self:center;padding:0 4px 0 6px}
-#loading{position:fixed;inset:0;z-index:20;background:#16241f;display:grid;place-items:center;transition:opacity .6s}
-#loading.done{opacity:0;visibility:hidden;transition:opacity .6s,visibility 0s .6s}#loading.done,#loading.done *{pointer-events:none!important}
-#loading div{width:min(260px,60vw);height:4px;background:#2c3c36;border-radius:4px;overflow:hidden}
-#loading i{display:block;height:100%;width:0;background:#ff992f;transition:width .2s}
-#loading svg{width:64px;height:64px;color:#ff992f;margin-bottom:22px}
-#loading section{background:none;border:none;box-shadow:none;flex-direction:column;gap:0}
-header,footer{text-shadow:0 1px 4px #0008}
-#viewpad{pointer-events:auto;touch-action:none;cursor:grab;width:min(720px,94vw);height:104px;margin-bottom:8px;border-radius:18px;border:1px solid #ffffff55;background:radial-gradient(circle,#ffffff14 1px,transparent 1.5px) 0 0/14px 14px,#12211ef2;box-shadow:inset 0 0 0 4px #0f201d80;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center}
-#viewpad small{margin:0;color:#ffe0a6;letter-spacing:1.5px}
-#viewpad span{font-size:11px;color:#bfd0c5;padding:0 10px}
-#viewpad.on{border-color:#ffb453;cursor:grabbing}
-#pads{bottom:300px}
-.stick{touch-action:none}
-.stick.vert{width:calc(var(--size)*.6);height:calc(var(--size)*1.12);border-radius:999px;background:radial-gradient(ellipse 30% 45%,#253b36e8 0 60%,#11211ef0 61%)}
-.stick.vert:after,.stick.horz:before{display:none}.stick.horz:after{inset:49% 10%;transform:none}.stick.horz{width:calc(var(--size)*1.12);height:calc(var(--size)*.6);border-radius:999px;background:radial-gradient(ellipse 45% 30%,#253b36e8 0 60%,#11211ef0 61%)}
-.stick i{width:calc(var(--size)*.4);height:calc(var(--size)*.4);transition:transform .12s ease-out}
+/* L'immagine occupa tutto lo schermo; i comandi stanno sui bordi, trasparenti, e si aprono solo quando servono */
+*{box-sizing:border-box;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none;-webkit-tap-highlight-color:transparent}
+:root{--or:linear-gradient(#ffb453,#ff8a1f);--sf:#0f1f1bb8;--sb:env(safe-area-inset-bottom,0px);--sr:env(safe-area-inset-right,0px);--sl:env(safe-area-inset-left,0px);--st:env(safe-area-inset-top,0px)}
+html{width:100%;height:100%;overflow:hidden}
+body{margin:0;position:relative;width:100%;height:100%;overflow:hidden;background:#23332d;color:#fff;font:14px Arial,sans-serif;font-variant-numeric:tabular-nums}
+canvas{display:block;position:absolute;left:0;top:0;width:100%;height:100%}
+[hidden]{display:none!important}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+button{pointer-events:auto;cursor:pointer;color:#fff;font:bold 14px Arial;border:1px solid #fff4;border-radius:12px;background:#273832;height:42px;padding:0 12px;display:flex;align-items:center;justify-content:center;gap:8px}
+button:disabled{opacity:.4}
+.or{background:var(--or)!important;color:#1d1306!important;border-color:#ffe4ad!important}
+#bar{position:absolute;left:0;top:0;width:100%;height:3px;z-index:6;border:0;appearance:none;background:#0004;pointer-events:none}#bar::-webkit-progress-bar{background:#0004}#bar::-webkit-progress-value{background:#ff982e}#bar::-moz-progress-bar{background:#ff982e}
+/* riga in alto: dati e pochi pulsanti */
+#top{position:absolute;z-index:5;left:calc(8px + var(--sl));right:calc(8px + var(--sr));top:calc(9px + var(--st));display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none}
+#stats{display:flex;align-items:baseline;gap:9px;height:32px;line-height:32px;padding:0 12px;border-radius:16px;background:var(--sf);font-size:12px;color:#cfe0d5;white-space:nowrap;pointer-events:auto;overflow:hidden}
+#stats strong{font-size:15px;color:#fff}#stats #pct{color:#ffb453}
+#btns{display:flex;gap:6px}#btns button{width:36px;height:32px;padding:0;border-radius:16px;background:var(--sf);border-color:#fff3}
+@media(max-width:374px){#stats{gap:6px;padding:0 9px}#stats .v{display:none}}
+/* messaggi: una riga; dopo qualche secondo resta solo una "i" */
+#hint{position:absolute;z-index:4;left:calc(8px + var(--sl));top:calc(47px + var(--st));max-width:calc(100% - 16px - var(--sl) - var(--sr));height:27px;line-height:27px;padding:0 13px;border-radius:14px;background:var(--sf);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto;cursor:pointer;text-shadow:0 1px 3px #000a}
+#hint.min{width:27px;padding:0;color:transparent;text-shadow:none;opacity:.75}#hint.min:after{content:'i';position:absolute;inset:0;text-align:center;color:#ffe0a6;font:italic bold 15px/27px Georgia,serif}
+#hint.full{height:auto;line-height:1.4;padding:7px 14px;white-space:normal;z-index:7;background:#0f1f1bee}
+#hint.warn{background:#7c2f12e0}
+@media(min-width:700px){#hint{max-width:62%}}
+/* bordo destro: bosco, altezza, lato, inclina */
+#quick{position:absolute;z-index:5;right:calc(8px + var(--sr));top:calc(84px + var(--st));display:flex;flex-direction:column;align-items:flex-end;gap:7px;pointer-events:none}
+.chip{position:relative;display:flex;justify-content:flex-end;align-items:center}
+.chip>button,#wood{width:66px;height:40px;flex-direction:column;gap:1px;padding:0 3px;background:var(--sf);border-color:#fff3;font-size:12px;line-height:1.1}
+.chip small{font:bold 9px Arial;letter-spacing:.5px;color:#c3d4ca}.chip b{font:bold 12px Arial;color:#ffe0a6;white-space:nowrap}
+.chip>div{display:none;position:absolute;right:73px;top:-2px;width:min(270px,calc(100vw - 104px));height:44px;padding:0 14px;border-radius:22px;background:#0f1f1be0;border:1px solid #fff3;pointer-events:auto;align-items:center}
+.chip.open>div{display:flex}.chip.open>button{border-color:#ffb453}
+input[type=range]{width:100%;height:40px;margin:0;accent-color:#ff982e;cursor:pointer}
+@media(max-height:520px){#quick{top:calc(48px + var(--st));gap:5px}.chip>button,#wood{height:36px}}
+/* joystick */
+#pads{z-index:3;position:absolute;left:calc(10px + var(--sl));right:calc(10px + var(--sr));bottom:calc(12px + var(--sb));display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none}
+.pad{text-align:center;opacity:.58;transition:opacity .25s}.pad:has(.on){opacity:.95}
+.pad span{display:block;font:bold 10px Arial;letter-spacing:.4px;margin-bottom:5px;text-shadow:0 1px 3px #000;white-space:nowrap}
+#degrees{color:#ffe0a6}
+.stick{--size:108px;width:var(--size);height:var(--size);margin:0 auto;pointer-events:auto;position:relative;display:grid;place-items:center;cursor:grab;background:radial-gradient(circle,#ffffff1f 0 40%,#0f1f1b99 41%);border:1.5px solid #ffffffa0;border-radius:50%}
+.stick:before,.stick:after{position:absolute;content:'';inset:10% 49.6%;background:#ffffff40}.stick:after{transform:rotate(90deg)}
+.stick i{position:absolute;background:radial-gradient(circle at 35% 20%,#ffbe64,#ff8e27 68%,#d06303 70%);width:calc(var(--size)*.4);height:calc(var(--size)*.4);border-radius:50%;border:2px solid #ffe4ad;z-index:1;transition:transform .12s ease-out}
 .stick.on i{transition:none}
-@media(max-width:820px) and (min-height:521px){#viewpad{width:min(410px,95vw);height:92px}.stick{--size:104px}.pad{width:112px}}
-@media(max-height:520px){#viewpad{width:min(72vw,600px);height:58px;margin-bottom:4px}#viewpad span{display:none}#viewpad small{display:block;font-size:10px}.stick{--size:84px}}
-#sensp{position:absolute;top:78px;right:4%;z-index:20;width:min(330px,92vw);background:#12211ef5;border:1px solid #fff3;border-radius:18px;padding:10px 12px;box-shadow:0 10px 32px #0005;font-size:14px}#sensp[hidden]{display:none}.srow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0}.srow span{display:flex;flex-direction:column;gap:2px}.srow i{font-style:normal;color:#bbc8c2;font-size:12px}.sw{height:38px;min-width:64px}.sw.on{background:linear-gradient(#ffb453,#ff8a1f);color:#1d1306;border:0}.sw:disabled{opacity:.4}#sensp p{margin:6px 0 2px;color:#ffcf96;font-size:12px;line-height:1.4}#sensp p:empty{display:none}#sensp p.ver{color:#8fa39b;text-align:right;margin-top:4px}@media(max-width:440px){#sensp{top:62px;right:3vw}}
-#side[hidden],#incl[hidden],#leanL[hidden],#d50[hidden]{display:none}#incl small{white-space:nowrap}#side small,#drive small{white-space:nowrap}@media(min-width:681px){section.vert{grid-template-columns:auto auto auto 130px 110px 140px 150px}}@media(max-width:680px){section.vert{grid-template-columns:repeat(24,minmax(0,1fr));gap:10px 6px}section.vert>*{grid-column:span 12}section.vert>:nth-child(1){grid-column:span 8}section.vert>:nth-child(2){grid-column:span 7}section.vert>:nth-child(3){grid-column:span 9}section.vert>:nth-child(-n+2) select{width:100%;padding-left:8px;padding-right:16px;font-size:13px;text-overflow:ellipsis}section.vert label:after{right:9px}section.vert .opt{gap:4px}section.vert .opt button{padding:0;min-width:0;flex:1}section.vert article{position:absolute}section.vert #cut{height:46px;align-self:end}}
-@media(max-width:680px) and (orientation:portrait){footer #hint{position:fixed;top:var(--hint-top,156px);left:3vw;width:94vw;max-width:94vw;margin:0;text-align:center}}
-@media(orientation:landscape) and (max-height:520px){section.vert{grid-template-columns:52px 60px auto minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 92px;gap:7px}section.vert>*{grid-column:auto!important}section.vert label:after{display:none}section.vert select{padding:0 2px 0 5px;font-size:12px;width:100%}footer #hint{display:block;position:fixed;top:54px;left:50%;transform:translateX(-50%);width:fit-content;max-width:58vw;margin:0;font-size:12px}section.vert #side small,section.vert #incl small{display:block;font-size:9px;letter-spacing:0;margin:0}section.vert #cut{width:100%;min-width:0;padding:0 4px;font-size:13px}}
-#wood{position:absolute;z-index:4;left:3%;top:120px;height:27px;padding:0 12px;border-radius:14px;font:bold 12px Arial;color:#1d1306;background:linear-gradient(#ffb453,#ff8a1f);border:0;cursor:pointer;pointer-events:auto}#wood[hidden],#wcard[hidden],#wbar[hidden]{display:none}
-#tags{position:absolute;inset:0;z-index:2;pointer-events:none;overflow:hidden}#tags button{position:absolute;left:0;top:0;transform:translate(-50%,-50%);font:bold 12px Arial;color:#fff;background:#12211ed9;border:1px solid #ffffff66;border-radius:13px;padding:6px 9px;min-width:0;height:auto;white-space:nowrap;pointer-events:auto;cursor:pointer}#tags button.on{background:#ff9a35;color:#1d1306;border-color:#ffe4ad}#tags button[hidden]{display:none}
-#wcard{position:absolute;z-index:6;left:50%;bottom:120px;transform:translateX(-50%);width:min(340px,92vw);box-sizing:border-box;background:#12211ef5;border:1px solid #fff4;border-radius:16px;padding:12px 14px;color:#fff;font:14px/1.4 Arial;box-shadow:0 10px 32px #0008;pointer-events:auto}#wcard strong{display:block;font-size:16px;color:#ffb453}#wcard span{display:block;margin:2px 0 10px;color:#d9eee2}#wcard .row,#wbar{display:flex;gap:8px}#wcard button,#wbar button{height:44px;border-radius:11px;font:bold 14px Arial;border:1px solid #fff4;background:#273832;color:#fff;cursor:pointer;padding:0 14px}#wcard #wgo,#wbar #wclose{flex:1;background:linear-gradient(#ffb453,#ff8a1f);color:#1d1306;border-color:#ffe4ad}
-#wcard.side{transform:none;right:3vw;width:auto;padding:9px 11px}#wcard.side span{font-size:12.5px;margin-bottom:7px}#wcard.side button{padding:0 9px;font-size:13px}
-#wbar{position:absolute;z-index:5;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(340px,92vw);pointer-events:auto}
-#fade{position:fixed;inset:0;z-index:15;background:#0c1512;opacity:0;pointer-events:none;transition:opacity .25s}#fade.on{opacity:1}
-body.wood #pads .pad+.pad,body.wood footer section,body.wood #degrees,body.wood #wood{display:none}@media(min-width:700px){body.wood #wcard{left:auto;right:3%;bottom:auto;top:34%;transform:none;width:280px}}body.wood footer{padding-bottom:calc(70px + env(safe-area-inset-bottom))}@media(orientation:landscape) and (max-height:520px){body.wood #wcard{left:auto;right:2%;bottom:auto;top:118px;transform:none;width:236px;padding:9px 11px}}
+.stick.vert{width:calc(var(--size)*.58);height:calc(var(--size)*1.12);border-radius:999px}.stick.vert:after,.stick.horz:before{display:none}
+.stick.horz{width:calc(var(--size)*1.12);height:calc(var(--size)*.58);border-radius:999px}.stick.horz:after{inset:49.4% 10%;transform:none}
+@media(max-height:520px){.stick{--size:92px}}@media(max-width:374px){.stick{--size:94px}#cut{width:114px!important;font-size:13px!important}}@media(min-width:900px) and (min-height:600px){.stick{--size:128px}}
+/* in basso al centro: taglio e linguetta della tendina */
+#dock{position:absolute;z-index:4;left:50%;transform:translateX(-50%);bottom:calc(8px + var(--sb));display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+#cut{width:132px;height:44px;border-radius:22px;font-size:14px;padding:0 6px;opacity:.9}#cut.active{filter:saturate(.6) brightness(1.15)}
+#tab{height:28px;border-radius:14px;padding:0 13px;font-size:12px;background:var(--sf);border-color:#fff3}#tab:before{content:'';width:8px;height:8px;border:solid #fff;border-width:2px 0 0 2px;transform:translateY(2px) rotate(45deg)}
+#drawer{position:absolute;z-index:9;left:50%;bottom:0;width:min(470px,100%);transform:translate(-50%,105%);visibility:hidden;transition:transform .22s ease-out,visibility 0s .22s;background:#12211ef5;border:1px solid #fff3;border-bottom:0;border-radius:20px 20px 0 0;padding:8px 14px calc(14px + var(--sb));display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;pointer-events:auto}
+#drawer.open{transform:translate(-50%,0);visibility:visible;transition:transform .22s ease-out}
+#grip{grid-column:1/-1;height:24px;border:0;background:none}#grip:before{content:'';width:46px;height:5px;border-radius:3px;background:#fff6}
+#drawer small{display:block;font:bold 11px Arial;letter-spacing:.6px;color:#bbc8c2;margin-bottom:5px}
+#drawer .wide{grid-column:1/-1}#scene{width:100%;justify-content:space-between}#scene:after{content:'cambia';font:12px Arial;color:#ffcf96}
+select{appearance:none;-webkit-appearance:none;width:100%;height:42px;padding:0 28px 0 12px;border-radius:12px;border:1px solid #fff4;background:#273832;color:#fff;font:bold 14px Arial}
+label{position:relative;display:block}label:after{content:'';position:absolute;right:13px;bottom:17px;width:6px;height:6px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg);pointer-events:none}
+.opt{display:flex;gap:6px}.opt button{flex:1;padding:0}.opt .on{background:#f6faf1;color:#182420}
+/* menu */
+#sensp{position:absolute;z-index:10;top:calc(47px + var(--st));right:calc(8px + var(--sr));width:min(350px,calc(100% - 16px));max-height:calc(100% - 60px);overflow:auto;background:#12211ef5;border:1px solid #fff3;border-radius:18px;padding:8px 12px;box-shadow:0 10px 32px #0006;pointer-events:auto}#sensp,#sensp *{touch-action:pan-y}
+.srow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0}.srow+.srow{border-top:1px solid #ffffff14}.srow span{display:flex;flex-direction:column;gap:2px}.srow i{font-style:normal;color:#bbc8c2;font-size:12px;line-height:1.3}.sw{height:38px;min-width:70px;flex:none}.sw.on{background:var(--or);color:#1d1306}
+#sensp p{margin:6px 0 2px;color:#ffcf96;font-size:12px;line-height:1.4}#sensp p:empty{display:none}#sensp p.ver{color:#8fa39b;text-align:right}
+/* bosco: si cammina fra le piante */
+#tags{position:absolute;inset:0;z-index:2;pointer-events:none;overflow:hidden}#tags button{position:absolute;left:0;top:0;transform:translate(-50%,-50%);font:bold 12px Arial;background:#12211ed9;border-color:#fff6;border-radius:13px;padding:6px 9px;height:auto;white-space:nowrap}#tags button.on{background:#ff9a35;color:#1d1306;border-color:#ffe4ad}
+#wbox{position:absolute;z-index:6;right:calc(10px + var(--sr));bottom:calc(12px + var(--sb));width:min(270px,calc(100% - 138px));display:flex;flex-direction:column;gap:8px;pointer-events:none}
+#wcard{background:#12211eea;border:1px solid #fff4;border-radius:16px;padding:9px 11px;pointer-events:auto}#wcard strong{display:block;font-size:15px;color:#ffb453}#wcard span{display:block;margin:2px 0 8px;font-size:12.5px;color:#d9eee2}
+#wcard .row,#wbar{display:flex;gap:7px}#wgo,#wclose{flex:1}#wbar button,#wcard button{font-size:13px;padding:0 9px}#wbar button{background:var(--sf)}
+body.wood #quick,body.wood #dock,body.wood #pads .pad+.pad{display:none}
+/* telefono come motosega */
+#arm{position:absolute;inset:auto calc(14px + var(--sr)) calc(18px + var(--sb)) calc(14px + var(--sl));z-index:6;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none}
+#arm button{border-radius:50%;text-align:center;flex-direction:column;opacity:.82;line-height:1.15}#armGas{width:122px;height:122px;font-size:20px}#armFree{width:96px;height:96px;font-size:12.5px;background:var(--sf)}#arm button.on{opacity:1;filter:brightness(1.2)}#armFree.on{border-color:#ffb453;color:#ffb453}
+body.arm.ar #quick,body.arm #tab,body.arm #btns button:not(#menuB){display:none}body.arm #cut:not(.need){display:none}
+body.arm.ar #pads,body.arm.rot #pads .pad+.pad{display:none}body.arm.rot #armFree{display:none}body.arm.rot #arm{justify-content:flex-end}
+#fade{position:absolute;inset:0;z-index:15;background:#0c1512;opacity:0;pointer-events:none;transition:opacity .25s}#fade.on{opacity:1}
+#loading{position:absolute;inset:0;z-index:20;background:#16241f;display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity .6s}#loading.done{opacity:0;visibility:hidden;transition:opacity .6s,visibility 0s .6s}#loading.done,#loading.done *{pointer-events:none!important}
+#loading div{width:min(260px,60vw);height:4px;background:#2c3c36;border-radius:4px;overflow:hidden}#loading i{display:block;height:100%;width:0;background:#ff992f;transition:width .2s}#loading svg{width:64px;height:64px;color:#ff992f;margin-bottom:22px}
 </style></head><body>
-<div id="loading"><section><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 2 32 6 38 19 34 31 21 38 8 34 2 21 6 8Z M18 8Q34 9 31 23T10 28Q4 14 18 8 M17 15Q26 12 25 22T15 22Z M22 17 35 9"/></svg><div><i id="loadbar"></i></div></section></div>
-<header><div class="row"><svg style="width:38px;height:38px;color:#ff992f" viewBox="0 0 40 40"><path d="M19 2 32 6 38 19 34 31 21 38 8 34 2 21 6 8Z M18 8Q34 9 31 23T10 28Q4 14 18 8 M17 15Q26 12 25 22T15 22Z M22 17 35 9"/></svg><strong>TAGLIO <em>3D</em></strong></div><div class="row">
-<button id="scene" aria-label="Appoggio del tronco: tocca per cambiare" title="Appoggio del tronco">Cavalletto</button>
+<div id="loading"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 2 32 6 38 19 34 31 21 38 8 34 2 21 6 8Z M18 8Q34 9 31 23T10 28Q4 14 18 8 M17 15Q26 12 25 22T15 22Z M22 17 35 9"/></svg><div><i id="loadbar"></i></div></div>
+<progress id="bar" max="1" value="0"></progress>
+<div id="top"><div id="stats"><strong id="pct">0%</strong><span id="depth">2500 giri</span><span class="v"><b id="rate">0,0</b> m/s</span><span><b id="time">0,0</b> s</span></div><div id="btns">
 <button id="audio" aria-label="Audio" title="Audio"><svg viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z"/><path id="waves" d="M16 10L21 15M21 10L16 15"/></svg></button>
-<button id="sens" aria-label="Vibrazione, giroscopio e nitidezza" title="Vibrazione, giroscopio e nitidezza"><svg viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="18" rx="2"/><path d="M4 8V16M20 8V16M11 18H13"/></svg></button>
-<button id="cam" aria-label="Cambia vista" title="Cambia vista"><svg viewBox="0 0 24 24"><path d="M2 7H7L9 4H15L17 7H22V20H2Z"/><circle cx="12" cy="13" r="4"/></svg></button>
-<button id="reset" title="Ricomincia" aria-label="Ricomincia"><svg viewBox="0 0 24 24"><path d="M4 10A8.5 8.5 0 1 1 5 17M4 4V10H10"/></svg></button></div></header>
-<div id="sensp" hidden><div class="srow"><span>Vibrazione<i>leggera al minimo, più forte quanto più carichi la motosega nel taglio</i></span><button id="vibOn" class="sw">No</button></div><div class="srow"><span>Vibra al minimo<i>leggera con la motosega solo accesa; con No vibra quando dai gas o tagli</i></span><button id="vibIdle" class="sw">Sì</button></div><div class="srow"><span>Giroscopio<i>tieni il telefono dritto e inclinalo in avanti per abbassare la punta, indietro per alzarla</i></span><button id="gyroOn" class="sw">No</button></div><div class="srow"><span><i id="gyroState">tieni il telefono come preferisci e tocca Azzera</i></span><button id="gyroZero" class="sw">Azzera</button></div><div class="srow"><span>Nitidezza<i>automatica: si adatta alla velocità del telefono; alta: più dettagli, ma può andare a scatti</i></span><button id="sharp" class="sw">Auto</button></div><p id="sensNote"></p><p id="ver" class="ver">versione 26/12 16:07</p></div>
-<div id="stats">
-<div><small>TAGLIO</small><strong id="pct">0%</strong> <span id="depth">0 cm</span></div>
-<div><small>CATENA</small><strong id="rate">0,0</strong> <span>m/s</span></div>
-<div><small>TEMPO</small><strong id="time">0,0</strong> <span>s</span></div>
-</div><button id="wood" class="pill" hidden>Scegli pianta</button><div id="tags"></div><div id="wcard" hidden><strong></strong><span></span><div class="row"><button id="wgo">Vai a questa pianta</button><button id="wno">No</button></div></div><div id="wbar" hidden><button id="wnew">Bosco nuovo</button><button id="wclose">Torna al taglio</button></div><div id="fade"></div><div id="degrees">Punta 0°</div><div id="pads"><div class="pad"><span>MUOVI · GAS</span><div class="stick" id="stickL" aria-label="Joystick sinistro: sposta la motosega su, giù, avanti e indietro; dà gas finché lo tieni"><i></i></div></div><div class="pad"><span>INCLINA</span><div class="stick vert" id="stickR" aria-label="Joystick destro: punta su e giù"><i></i></div></div></div>
-</div>
-</div><footer><aside id="hint">Joystick sinistro: muovi e dai gas · destro: inclina la punta</aside><div id="viewpad" aria-label="Pad della visuale: un dito ruota, due dita ingrandiscono e spostano, doppio tocco ripristina"><small>VISUALE</small><span>un dito ruota · due dita zoom e sposta · doppio tocco: ripristina</span></div><section>
+<button id="reset" title="Ricomincia" aria-label="Ricomincia"><svg viewBox="0 0 24 24"><path d="M4 10A8.5 8.5 0 1 1 5 17M4 4V10H10"/></svg></button>
+<button id="menuB" title="Menu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7H20M4 12H20M4 17H20"/></svg></button></div></div>
+<div id="hint" role="status">Joystick sinistro: muovi e dai gas · destro: inclina la punta · trascina l’immagine per girare la visuale</div>
+<div id="sensp" hidden>
+<div class="srow"><span>Telefono come motosega<i id="armInfo">muovi e gira il telefono come se avessi in mano la motosega</i></span><button id="armOn" class="sw or">Prova</button></div>
+<div class="srow"><span>Visuale<i>cambia punto di vista</i></span><button id="cam" class="sw">Cambia</button></div>
+<div class="srow"><span>Nitidezza<i>auto: si adatta alla velocità del telefono; alta: più dettagli, ma può andare a scatti</i></span><button id="sharp" class="sw">Auto</button></div>
+<div class="srow"><span>Vibrazione<i>leggera al minimo, più forte quanto più carichi la motosega nel taglio</i></span><button id="vibOn" class="sw">No</button></div>
+<div class="srow"><span>Vibra al minimo<i>con No vibra solo quando dai gas o tagli</i></span><button id="vibIdle" class="sw">Sì</button></div>
+<div class="srow"><span>Giroscopio per la punta<i id="gyroInfo">coi joystick: inclina il telefono in avanti o indietro per muovere la punta</i></span><button id="gyroOn" class="sw">No</button></div>
+<div class="srow" id="gyroRow" hidden><span><i id="gyroState">tieni il telefono come preferisci e tocca Azzera</i></span><button id="gyroZero" class="sw">Azzera</button></div>
+<p id="sensNote"></p><p id="ver" class="ver">versione 26/12 17:09</p></div>
+<div id="tags"></div>
+<div id="quick"><button id="wood" hidden><svg viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M12 3L6 11H9L5 17H19L15 11H18ZM12 17V21"/></svg>Bosco</button>
+<div class="chip" id="drive"><button><small>POSIZIONE</small><b id="load">30 cm</b></button><div><input type="range" min="0" max="1000" step="1" value="800" id="pos" aria-label="Posizione della motosega lungo il tronco"></div></div>
+<div class="chip" id="side" hidden><button><small>LATO</small><b id="sideLbl">0°</b></button><div><input type="range" min="0" max="359" step="1" value="0" id="psi" aria-label="Lato del fusto da cui si taglia"></div></div>
+<div class="chip" id="incl" hidden><button><small>INCLINA</small><b id="incLbl">in piano</b></button><div><input type="range" min="-60" max="60" step="5" value="0" id="inc" aria-label="Inclinazione del piano della barra"></div></div></div>
+<div id="pads"><div class="pad"><span>MUOVI · GAS</span><div class="stick" id="stickL" aria-label="Joystick sinistro: sposta la motosega; dà gas finché lo tieni"><i></i></div></div><div class="pad"><span><em id="stickRL" style="font-style:normal">INCLINA</em> <b id="degrees">0°</b></span><div class="stick vert" id="stickR" aria-label="Joystick destro: gira la punta"><i></i></div></div></div>
+<div id="dock"><button id="cut" class="or">Taglio auto</button><button id="tab" aria-label="Apri la tendina: dove, legno, diametro">Legno</button></div>
+<div id="wbox"><div id="wcard" hidden><strong></strong><span></span><div class="row"><button id="wgo" class="or">Vai a questa pianta</button><button id="wno">No</button></div></div><div id="wbar" hidden><button id="wnew">Bosco nuovo</button><button id="wclose">Torna al taglio</button></div></div>
+<div id="arm" hidden><button id="armFree">Tieni per<br>riposizionarti</button><button id="armGas" class="or">GAS</button></div>
+<div id="drawer"><button id="grip" aria-label="Chiudi la tendina"></button>
+<div class="wide"><small>DOVE</small><button id="scene" aria-label="Appoggio del tronco: tocca per cambiare">Cavalletto</button></div>
 <label><small>LEGNO</small><select id="species" aria-label="Tipo di legno"><option>Abete</option><option>Faggio</option><option>Quercia</option><option>Pino silvestre</option><option>Castagno</option><option>Frassino</option><option>Ciliegio</option><option>Platano</option></select></label>
 <label id="leanL" hidden><small>PENDE</small><select id="lean" aria-label="Pendenza della pianta"><option>Dritta</option><option>Avanti</option><option>Indietro</option><option>Di lato</option><option id="leanOwn" hidden>Sua</option></select></label>
-<div><small>DIAMETRO (CM)</small><div class="row opt"><button>20</button><button class="on">30</button><button>40</button><button id="d50" hidden>50</button></div></div>
-<div id="drive"><small>POSIZIONE <b id="load">pezzo 30 cm</b></small><input type="range" min="0" max="1000" step="1" value="800" id="pos" aria-label="Posizione della motosega lungo il tronco"></div>
-<div id="side" hidden><small>LATO <b id="sideLbl">0°</b></small><input type="range" min="0" max="359" step="1" value="0" id="psi" aria-label="Lato del fusto da cui si taglia"></div>
-<div id="incl" hidden><small>INCLINA <b id="incLbl">in piano</b></small><input type="range" min="-60" max="60" step="5" value="0" id="inc" aria-label="Inclinazione del piano della barra"></div>
-<article><progress id="bar" max="1" value="0"></progress></article>
-<button id="cut">Taglio auto</button></section></footer>
-
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/","./js/body.js":"./js/body.js?v=202612261507","./js/bosco.js":"./js/bosco.js?v=202612261507","./js/chioma.js":"./js/chioma.js?v=202612261507","./js/fall.js":"./js/fall.js?v=202612261507","./js/physics.js":"./js/physics.js?v=202612261507","./js/sawdust.js":"./js/sawdust.js?v=202612261507","./js/sensori.js":"./js/sensori.js?v=202612261507","./js/urti.js":"./js/urti.js?v=202612261507"}}</script>
-<script type="module" src="js/main.js?v=202612261507"></script></body></html>
+<div class="wide"><small>DIAMETRO (CM)</small><div class="opt"><button>20</button><button class="on">30</button><button>40</button><button id="d50" hidden>50</button></div></div></div>
+<div id="fade"></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/","./js/body.js":"./js/body.js?v=202612261609","./js/bosco.js":"./js/bosco.js?v=202612261609","./js/chioma.js":"./js/chioma.js?v=202612261609","./js/fall.js":"./js/fall.js?v=202612261609","./js/mano.js":"./js/mano.js?v=202612261609","./js/physics.js":"./js/physics.js?v=202612261609","./js/sawdust.js":"./js/sawdust.js?v=202612261609","./js/sensori.js":"./js/sensori.js?v=202612261609","./js/urti.js":"./js/urti.js?v=202612261609"}}</script>
+<script type="module" src="js/main.js?v=202612261609"></script></body></html>
