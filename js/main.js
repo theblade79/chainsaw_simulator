@@ -2715,6 +2715,9 @@ const TURN = 0.5;
 const curve = (v) => Math.sign(v) * Math.pow(Math.max(0, Math.abs(v) - 0.06) / 0.94, 1.4);
 // joystick sinistro (spinta): più dolce nella prima metà, così le spinte leggere (tuffo, ~20-50 N) si dosano bene:
 // a metà corsa ~26 N, a tre quarti ~62 N, a fondo 120 N
+// Tirare fuori la barra non è una spinta da dosare: la risposta è quasi proporzionale alla corsa
+const curveOut = (v) => Math.pow(Math.max(0, v - 0.06) / 0.94, 1.1);
+let pulling = false;
 const curveL = (v) => Math.sign(v) * Math.pow(Math.max(0, Math.abs(v) - 0.06) / 0.94, 2);
 // verso sullo schermo dell'asse x del piano di taglio (+1 se andando verso x crescenti si va a destra)
 let xSign = 1;
@@ -2731,6 +2734,15 @@ function screenX() {
 // giro corrispondono. 0: la barra punta lontano da chi guarda, 1: a destra, 2: verso chi guarda, 3: a sinistra. Si
 // cambia solo quando la vista è girata di oltre 55° e mai mentre si tiene uno stick o un tasto
 let quarter = 0;
+// direzione della barra (dal motore alla punta) come appare a terra sullo schermo: [a destra, in su]
+function barOnScreen() {
+  const a = rig.a + SAW.axis;
+  if (!LOG.vertical) return [Math.cos(a) * screenX(), Math.sin(a)];
+  const f = planeDir(Math.cos(a), Math.sin(a), 0, new THREE.Vector3()), r = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), n = Math.hypot(r.x, r.z) || 1, l = Math.hypot(f.x, f.z) || 1;
+  return [(f.x * r.x + f.z * r.z) / n / l, (f.x * r.z - f.z * r.x) / n / l];
+}
+// verso del joystick che tira fuori la motosega, in parole
+function outWord() { const [x, y] = barOnScreen(); return Math.abs(y) >= Math.abs(x) ? (y > 0 ? 'in basso' : 'in alto') : x > 0 ? 'a sinistra' : 'a destra'; }
 function screenQuarter(free) {
   if (!free) return quarter;
   const f = planeDir(Math.cos(rig.a), Math.sin(rig.a), 0, new THREE.Vector3()), r = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
@@ -2855,7 +2867,7 @@ function notchTick(dt) {
 // vedi physics.js). Un colpo d'accetta sul bordo vale ~3 kN; la barra infilata nel taglio a catena ferma fa da leva: ~300 N
 // sull'impugnatura con ~40 cm di braccio, 120 N m (stime)
 const KNOCK = 3000, PRY = 120;
-let nearTried = false, pryT = 0, missT = 0, halfWarn = null;
+let nearTried = false, pryT = 0, missT = 0, halfWarn = null, sitWarn = false;
 const missG = new THREE.Group(), missMat = new THREE.MeshBasicMaterial({ color: 0xff8a1f, transparent: true, opacity: 0.6, depthTest: false, depthWrite: false });
 frameG.add(missG);
 const wedgeHeld = () => LOG.vertical && !pz && !woodOn && !moving && !(tree && tree.felled) && rig.near && rig.near.done > 0.55 ? rig.near : null;
@@ -2916,6 +2928,11 @@ function wedgeTick(dt, tilt) {
   else if (pryT >= 0 && (pryT += dt) > 0.5) { pryT = -1; pullWedge('barra'); }
   // taglio inclinato quasi passante: il legno rimasto deve tenere il peso che spinge lungo il taglio (vedi physics.js)
   if (LOG.vertical && !pz && !rig.treeW && rig.slot && rig.slot.tilted && rig.slot.p > 0.8) rig.treeW = makeTree({ h: rig.slot.z, t0: rad * 0.95, close: 0.02, d: [1, 0] }, rig.slot.z).m * 9.81;
+  // la pianta sta per sedersi sulla barra
+  if (tree && tree.phase === 'su' && tree.sits && !auto && rig.slot === tree.cut && rig.inLog() && !rig.stuck) {
+    if (!sitWarn) haptics.aBody = 25;
+    sitWarn = true; warn('La pianta sta per sedersi sulla barra: ' + (canWedge() ? 'tocca Batti il cuneo' : 'tirala fuori adesso, joystick sinistro ' + outWord()), 0.5);
+  } else if (!tree || !tree.sits) sitWarn = false;
   // oltre metà fusto senza tacca
   const sl = rig.slot;
   if (LOG.vertical && !pz && !auto && !tree && sl && !sl.sep && sl.p > 0.5 && halfWarn !== sl && !rig.voids.length) {
@@ -3419,7 +3436,7 @@ function updateFibres() {
 // con la barra nel taglio, solo se la pianta pende indietro e dietro la barra ci sono almeno 5,5 cm
 const canWedge = () => {
   if (!LOG.vertical || !tree || tree.phase !== 'su' || tree.strapA) return false;
-  const back = tree.load(0) < 0 && (tree.qc < -0.05 || rig.stuck);
+  const back = tree.load(0) < 0 && (tree.qc < -0.05 || rig.stuck || tree.sits);
   if (rig.inLog()) return back && rig.slot === tree.cut && roomBack() > 0.055;
   return tree.t <= 0.16 * 2 * rad || (back && rad + tree.t0 - tree.t > 0.06);
 };
@@ -3620,7 +3637,7 @@ cut.onclick = () => {
   // barra pizzicata: una leva (o un aiutante) solleva il tronco quanto basta perché il taglio si riapra
   // pianta: si batte il cuneo dietro la barra o, se non c'è posto, si spinge il fusto quel tanto che basta per uscire
   if (canPz()) return startPz();
-  if (rig.stuck && LOG.vertical) { if (canWedge()) hitWedge(); else { tree.help = 4; knock(); } return stop(); }
+  if (rig.stuck && LOG.vertical) { if (canWedge()) hitWedge(); else { tree.help = 0.7; knock(); } return stop(); }
   if (rig.stuck) { rig.lever = true; return stop(); }
   if (tree && tree.lodged) { tree.winch(); camWant = true; doneMsg = 'Il verricello sposta il piede di lato e lo tira indietro: stai lontano, fuori dalla linea del cavo'; status(doneMsg); hintHold = 4; return stop(); }
   if (tree && tree.poised) { tree.shove(); camWant = true; knock(); doneMsg = tree.hard ? 'Troppo pesante per la stanga: la alzo coi cunei da dietro' : 'La spingo con la stanga, da dietro'; status(doneMsg); hintHold = 4; return stop(); }
@@ -3858,6 +3875,14 @@ function step(now) {
     const X = clamp2(kx + L.x * cL, -1, 1), Y = clamp2(ky + L.y * cL, -1, 1), q = screenQuarter(!held2 && !kx && !ky && R.id == null);
     [jx, jy] = [[Y, -X], [X, Y], [-Y, X], [-X, -Y]][q];
   } else { jx = clamp2(kx + L.x * cL * screenX(), -1, 1); jy = clamp2(ky + L.y * cL, -1, 1); }
+  // Barra nel legno e joystick verso il motore (entro ~40° da come si vede la barra, o secondo i quarti di giro): chi taglia
+  // vuole uscire. Si tira dritto lungo la barra: la parte di traverso la premeva contro la parete del taglio e la frenava
+  {
+    const X = kx + L.x, Y = ky + L.y, m = Math.min(1, Math.hypot(X, Y)), b = barOnScreen(), jm = Math.hypot(jx, jy);
+    const back = m > 0.1 && (-(X * b[0] + Y * b[1]) / Math.hypot(X, Y) > 0.77 || (jm > 0 && -jx / jm > 0.85));
+    pulling = back && (inWood || pulling);
+    if (pulling) { jx = -curveOut(m); jy = 0; } // jx è già lungo la barra
+  }
   // joystick destro: in aria la punta gira fino a ~50°/s; nel legno la corsa del joystick è la leva (fino a 30 N m)
   if (tilt) {
     if (rig.touch || rig.contactBody || inWood) aTarget = clamp2(relA + tilt * 0.15, aLo, aHi);
@@ -3897,6 +3922,9 @@ function step(now) {
   // chi taglia trattiene la motosega senza pensarci. Per far leva sui ramponi basta spingere anche in avanti
   // E se il corpo della motosega è di fianco al fusto (barra tutta di là), prima la tira indietro da sola
   if (LOG.vertical && !auto && Math.abs(jx) < 0.35) clearBody(rig, u);
+  // tronco coricato: premendo dritto in giù col corpo appoggiato alla corteccia, chi taglia arretra seguendo la curva del
+  // tronco; senza, i ramponi restavano appesi e la barra scendeva pianissimo
+  if (!LOG.vertical && !auto && !arm.on && rig.bodyT > 0 && jy < -0.1 && Math.abs(jx) < 0.12) u.jx = -0.35 * Math.abs(jy);
   if (window.__u) Object.assign(u, window.__u); // solo per le prove automatiche
   if (auto && (kx || ky || ta || held2 || tilt)) stop();
   // taglio automatico: barra dritta e giù appena la catena è a pieni giri. Come fa chi taglia di mestiere, la spinta
@@ -3972,12 +4000,14 @@ function step(now) {
   const slot = rig.slot;
   stallT = held && rig.touch && rig.contactBody && rig.q && Math.abs(rig.q[1]) < 0.005 ? stallT + dt : 0;
   if (rig.brake) status('Contraccolpo: il quarto superiore del puntale ha morso il legno e la barra \u00E8 scattata in su di ' + Math.round(rig.kmax * 180 / Math.PI) + '\u00B0 \u00B7 Freno catena inserito \u00B7 Di punta si entra con la parte bassa del puntale, punta un po\u2019 in su, spingendo poco', true);
+  else if (tree && tree.phase === 'su' && tree.help > 0 && rig.inLog()) status('Pianta sollevata: tira fuori la motosega, joystick sinistro ' + outWord());
   else if (alarmT > 0 && !rig.stuck) { alarmT -= dt; status(alarm); }
   else if (rig.stuck && LOG.vertical) status('Barra pizzicata: la pianta pende indietro e si \u00E8 seduta sul taglio con ' + Math.round(rig.pinchN) + ' N \u00B7 ' + (canWedge() ? 'Batti il cuneo dietro la barra' : 'Non c\u2019\u00E8 posto per il cuneo: spingi la pianta e togli la barra'), true);
   else if (rig.stuck) status('Barra pizzicata: il legno stringe la catena con ' + Math.round(rig.pinchN) + ' N \u00B7 La catena \u00E8 ferma e la barra non esce', true);
   else if (arch && slot === arch.slot && rig.lever) status('La leva solleva il tronco: il taglio si riapre e la barra esce');
   else if (rig.zBlocked) status(LOG.vertical ? 'Togli la barra dal legno per cambiare altezza o inclinazione' : 'Togli la barra dal tronco per spostarti lungo il tronco');
   else if (rig.nearSupport && rig.touch) status('Qui sotto c\u2019\u00E8 l\u2019appoggio: spostati lungo il tronco per tagliare');
+  else if (rig.touch && rig.v < 1 && !rig.brake && !auto && (pulling || throttle < 0.3 && rig.slot && rig.slot.cutIn > 0 && rig.inLog())) status('Barra nel taglio, catena ferma \u00B7 Per uscire joystick sinistro ' + outWord());
   else if (rig.touch && rig.v < 1 && !rig.brake && throttle < 0.3) status('Catena ferma: dai gas prima di appoggiare la barra');
   else if (rig.slip || (rig.touch && rig.v < 1)) status('Catena ferma: la frizione slitta \u00B7 Spingi meno');
   else if ((tilt < 0 || (gyroTilt && aTarget < relA - 0.03)) && rig.touch && !rig.contactBody && !rig.bog) status('Per fare leva appoggia i ramponi al tronco: joystick sinistro in avanti');

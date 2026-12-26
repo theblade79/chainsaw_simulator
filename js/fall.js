@@ -128,7 +128,7 @@ export class TreeFall {
   // bar: posizione del bordo posteriore della barra lungo la direzione della tacca, se è nel taglio
   static(dt, bar) {
     const lever = this.r + this.pivot, k = Math.max(this.k, 1), W = this.m * G * this.Lc, Mp = this.Mp;
-    this.barN = 0;
+    this.barN = 0; this.sits = false;
     let L0 = this.load(0);
     if (this.t < 1.5e-3 && !this.strapA) return this.go();
     if (this.strapA && L0 > 0) {
@@ -147,7 +147,10 @@ export class TreeFall {
     let floor = -this.kerf / lever, on = 'solco';
     if (bar != null && this.pivot - bar > 0.03) { const f = -(this.kerf - BARTH) / (this.pivot - bar); if (f > floor) { floor = f; on = 'barra'; } }
     if (this.wedged && this.wedge / lever > floor) { floor = this.wedge / lever; on = 'cuneo'; }
-    if (this.help > 0) { this.help -= dt; floor = Math.max(floor, 0); on = 'spinta'; } // qualcuno spinge il fusto
+    // qualcuno spinge il fusto e lo tiene su finché la barra non è uscita (help: secondi che restano dopo l'uscita)
+    if (this.help > 0) { if (bar == null) this.help -= dt; floor = Math.max(floor, 0); on = 'spinta'; }
+    // sta per sedersi: il peso piega indietro la cerniera con oltre un terzo del momento che regge
+    this.sits = L0 < 0 && !(this.help > 0) && !this.wedged && -L0 > 0.35 * Mp;
     let e = k > 1.02 * W ? L0 / (k - W) : L0 > 0 ? 1 : -1;
     if (Math.abs(k * e) > Mp) e = L0 > 0 ? 1 : -1;
     e = Math.max(e, floor);

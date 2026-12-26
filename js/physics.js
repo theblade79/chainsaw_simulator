@@ -985,8 +985,13 @@ export class Saw {
       brace = top > bot && u.jx > -0.1;
       const back = Math.max(0, Lx * ca + Ly * sa) * this.kHand;
       this.ease = brace ? clamp((this.ease ?? 0.45) + (0.75 - back / OP.Fbody) * 5 * dt, 0.12, 1) : top + bot ? 1 : 0.45;
-      Px = OP.Fmax * jx * (brace ? this.ease : 1);
-      Py = OP.Fmax * jy * (brace ? this.ease : 1);
+      // Se la catena si pianta (frizione che slitta, meno di ~6 m/s) chi taglia alleggerisce subito, la lascia ripartire e
+      // torna a premere quando ha ripreso giri: a joystick a fondo prima restava ferma per sempre contro il legno
+      const v = this.v, slow = th > 0.3 && this.touch;
+      this.lift = clamp((this.lift ?? 1) + (slow && v < 6 ? -5 : v > 15 || !this.touch ? 1.5 : 0) * dt, 0.12, 1);
+      const eased = slow || this.lift < 1 ? this.lift : 1;
+      Px = OP.Fmax * jx * (brace ? this.ease : 1) * eased;
+      Py = OP.Fmax * jy * (brace ? this.ease : 1) * eased;
     }
     // le mani spingono al massimo con 120 N, ma per trattenere (per esempio la catena che tira la motosega verso il
     // tronco) tengono un po' di più, fino a 150 N: quando la catena tira più forte la motosega arriva ai ramponi (stima)
@@ -1064,7 +1069,20 @@ export class Saw {
     if (!LOG.vertical && low < ground) { this.y += ground - low; this.q[1] = Math.max(0, this.q[1]); F = this.frame(); this.place(F); }
     // con la catena ferma la barra non entra nel legno intero, ma si può sempre tirare fuori: si annulla solo un
     // movimento che aumenta il legno intero sotto la barra
-    if (!run && this.overlap(F) > this.lastOverlap + 2) { this.x = x0; this.y = y0; this.a = a0; this.q = [0, 0, 0]; F = this.frame(); this.place(F); }
+    if (!run && this.overlap(F) > this.lastOverlap + 2) {
+      // tirata indietro lungo sé stessa la barra esce anche a catena ferma: sfila nel solco già aperto, scostandosi di
+      // 1-2 mm dalla parete che tocca. Prima bastava sfiorarla e restava dentro
+      const g = a0 + SAW.axis, bx = -Math.cos(g), by = -Math.sin(g), out = Math.max(0, q[0] * bx + q[1] * by) * dt;
+      let best = 1e9, at = 0;
+      this.a = a0;
+      if (out > 0) for (const e of [0, 1e-3, -1e-3, 2e-3, -2e-3]) {
+        this.x = x0 + bx * out - by * e; this.y = y0 + by * out + bx * e;
+        const o = this.overlap(this.frame());
+        if (o < best) { best = o; at = e; }
+      }
+      this.x = x0 + (out > 0 ? bx * out - by * at : 0); this.y = y0 + (out > 0 ? by * out + bx * at : 0);
+      this.q = [bx * out / dt, by * out / dt, 0]; F = this.frame(); this.place(F);
+    }
     this.lastOverlap = run ? 0 : this.overlap(F);
     // Col dito fermo la pressione resta: chi taglia non tiene le mani ferme nello spazio, tiene la spinta e accompagna
     // la motosega mentre affonda nel legno. Quindi, nel legno, il punto delle mani avanza quanto avanza la motosega
