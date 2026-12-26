@@ -18,6 +18,8 @@ export const crownAt = (o, h) => {
   // pino: ombrello, largo a metà chioma; latifoglie: ovale; abete: cono
   return k * (o.kind === 3 ? 0.4 + 1.9 * Math.sin(Math.PI * (0.1 + 0.68 * f)) : S.L ? S.L[0] + S.L[1] * Math.sin(Math.PI * Math.min(1, f * 1.1)) : 0.25 + 2.4 * Math.pow(f, 0.9));
 };
+// raggio alla base di un ramo lungo L: 1,3-2,2 cm nelle conifere, 2,5-3,7 cm nelle latifoglie (stima)
+export const branchR = (kind, L) => (0.012 + 0.01 * L / 2.6) * (isBroad(kind) ? 1.4 : 1);
 export const branchColor = (kind) => kind === 3 ? 0x8a5a38 : kind === 7 ? 0x8f8a78 : 0x5d5042;
 // Foglie delle latifoglie: contorno (metà destra, x larghezza e y dalla base alla punta, unità della lunghezza), lunghezza
 // in punti del disegno (512 punti = ~45 cm), quante per rametto, colore
@@ -115,7 +117,7 @@ export function treeParts(o, seed) {
       if (pine) {
         for (let i = 0, n = Math.max(4, Math.round(L / 0.075)); i < n; i++) {
           const t = 0.4 + 0.6 * (i + rnd()) / n, off = 0.28 * L * (rnd() - 0.5) * (1.3 - t), px = dx * (rr + L * t) - dy * off, py = dy * (rr + L * t) + dx * off, pz = h + slope * L * t + 0.12 * rnd();
-          for (let q2 = 0; q2 < 3; q2++) cards.push([px, py, pz, rnd() * 6.283, (rnd() - 0.5) * 2.4, 0.2 + 0.1 * rnd(), 0.2 + 0.9 * rnd(), 0.35 + 0.65 * t]);
+          for (let q2 = 0; q2 < 3; q2++) cards.push([px, py, pz, rnd() * 6.283, (rnd() - 0.5) * 2.4, 0.2 + 0.1 * rnd(), 0.2 + 0.9 * rnd(), 0.35 + 0.65 * t, branches.length - 1]);
         }
         continue;
       }
@@ -123,14 +125,14 @@ export function treeParts(o, seed) {
       for (let i = 0; i < n; i++) {
         const t = 0.1 + 0.9 * (i + rnd() * 0.6) / n, px = dx * (rr + L * t), py = dy * (rr + L * t), pz = h + slope * L * t - (broad || pine ? 0 : 0.45) * L * t * (1 - t);
         const s = (broad ? 0.6 : 0.4) * (0.7 + 0.5 * rnd()) * (0.45 + 0.55 * (1 - t)) * (0.6 + 0.5 * Math.min(1, L / 1.5));
-        for (const sd of [-1, 1]) cards.push([px, py, pz, ph + sd * (0.9 + 0.35 * rnd()), (rnd() - 0.5) * 0.7, s, slope * 0.5 - 0.1 - (broad ? 0 : 0.5 * rnd()), t]);
+        for (const sd of [-1, 1]) cards.push([px, py, pz, ph + sd * (0.9 + 0.35 * rnd()), (rnd() - 0.5) * 0.7, s, slope * 0.5 - 0.1 - (broad ? 0 : 0.5 * rnd()), t, branches.length - 1]);
         // rametti che pendono sotto il ramo, tipici dell'abete rosso
-        if (!broad) cards.push([px, py, pz, ph + (rnd() < 0.5 ? 1 : -1) * (0.6 + 0.8 * rnd()), (rnd() - 0.5) * 1.5, s * 0.8, -1.2 - rnd(), t * 0.8]);
-        cards.push([px, py, pz, ph + (rnd() - 0.5) * 0.3, (rnd() - 0.5) * 0.4, s * 0.9, slope, t]);
+        if (!broad) cards.push([px, py, pz, ph + (rnd() < 0.5 ? 1 : -1) * (0.6 + 0.8 * rnd()), (rnd() - 0.5) * 1.5, s * 0.8, -1.2 - rnd(), t * 0.8, branches.length - 1]);
+        cards.push([px, py, pz, ph + (rnd() - 0.5) * 0.3, (rnd() - 0.5) * 0.4, s * 0.9, slope, t, branches.length - 1]);
       }
     }
   }
-  return { stubs, branches, cards, rAt, rnd };
+  return { kind: o.kind, stubs, branches, cards, rAt, rnd };
 }
 // shift(h): spostamento del fusto alla quota h, per le piante che pendono e non usano la curva nello shader
 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3(), NONE = () => [0, 0];
@@ -151,7 +153,7 @@ export function branchMesh(P, mat, shift = NONE, far = false) {
   P.branches.forEach(([h, ph, slope, L, rr], i) => {
     const d = shift(h);
     e.set(0, -Math.atan(slope), ph, 'ZYX'); q.setFromEuler(e);
-    m4.compose(v.set(Math.cos(ph) * rr * 0.9 + d[0], Math.sin(ph) * rr * 0.9 + d[1], h), q, sc.set(L * Math.hypot(1, slope), 0.012 + 0.01 * L / 2.6, 0.012 + 0.01 * L / 2.6));
+    m4.compose(v.set(Math.cos(ph) * rr * 0.9 + d[0], Math.sin(ph) * rr * 0.9 + d[1], h), q, sc.set(L * Math.hypot(1, slope), branchR(P.kind, L), branchR(P.kind, L)));
     brM.setMatrixAt(i, m4);
   });
   return brM;
@@ -176,5 +178,14 @@ export function cardMesh(P, mat, shift = NONE, every = 1, grow = 1) {
     m4.compose(v.set(px + d[0], py + d[1], pz), q, sc.setScalar(s * grow));
     cardM.setMatrixAt(i, m4);
   });
+  cardM.userData.br = Int16Array.from(cards, (c) => c[8]);
   return cardM;
+}
+// ramo i spezzato: resta un moncone corto e se ne vanno le sue foglie. br: mesh dei rami, card: mesh delle foglie
+const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+export function breakBranch(br, card, i) {
+  br.getMatrixAt(i, m4); br.setMatrixAt(i, m4.scale(v.set(0.12, 1, 1))); br.instanceMatrix.needsUpdate = true;
+  const b = card.userData.br; let on = false;
+  for (let k = 0; k < b.length; k++) if (b[k] === i) { card.setMatrixAt(k, zero); on = true; } else if (on && b[k] > i) break;
+  if (on) card.instanceMatrix.needsUpdate = true;
 }

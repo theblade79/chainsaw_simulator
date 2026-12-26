@@ -38,6 +38,7 @@ export class Bosco {
     this.ground();
     this.blobTex = this.blob();
     this.plants = new THREE.Group(); this.g.add(this.plants);
+    this.bits = []; this.bitN = 0;
     this.fern = o.fern;
   }
   // ---------------------------------------------------------------- terreno
@@ -167,6 +168,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   // first: specie, diametro e pendenza della pianta da cui si parte; kinds: specie presenti (3-4, per non scaricare troppo)
   create(first, kinds) {
     for (const t of this.trees) this.drop(t);
+    for (const b of this.bits) this.g.remove(b.o); this.bits = [];
     const R = this.rand, D = [20, 25, 30, 30, 35, 35, 40, 45, 50], out = [{ x: 0, z: 0, ...first }];
     this.kinds = kinds;
     for (let i = 0; out.length < COUNT && i < 4000; i++) {
@@ -193,6 +195,61 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   }
   // resti della pianta abbattuta: restano dove sono caduti
   leave(root) { const t = this.active; root.position.set(t.x, 0, t.z); root.add(this.shadowAt(t.d / 100 + 0.75)); t.relic = root; t.state = 'giu'; this.g.add(root); }
+  // ramo spezzato: cade girando, frenato dall'aria, e resta a terra (al massimo 70, poi si riusano i più vecchi)
+  litter(x, y, z, k, L) {
+    const R = this.rand, old = this.bits.length >= 70 ? this.bits.shift() : null;
+    if (old) this.g.remove(old.o);
+    const o = new THREE.Group(), l = Math.min(L, 2.2);
+    this.brGeo = this.brGeo || new THREE.CylinderGeometry(0.3, 1, 1, 4, 1).rotateZ(-Math.PI / 2);
+    this.lfGeo = this.lfGeo || new THREE.PlaneGeometry(0.75, 1).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2);
+    const b = new THREE.Mesh(this.brGeo, this.wood(k)); b.scale.set(l, 0.012, 0.012); o.add(b);
+    for (const s of [-1, 1]) { const c = new THREE.Mesh(this.lfGeo, this.flat(k)); c.scale.set(l * 0.75, 1, l * 0.75); c.position.set(l * 0.12, 0.02, 0); c.rotation.x = s * 0.35; o.add(c); }
+    o.position.set(x, y, z); o.rotation.set(R() * 6, R() * 6, R() * 6);
+    this.g.add(o);
+    this.bits.push({ o, v: [(R() - 0.5) * 1.5, 0, (R() - 0.5) * 1.5], w: [(R() - 0.5) * 6, (R() - 0.5) * 4, (R() - 0.5) * 6], on: true, y0: 0.03 + 0.05 * R(), a: R() * 6.283 });
+  }
+  flat(k) { this.flatMats = this.flatMats || []; return this.flatMats[k] || (this.flatMats[k] = new THREE.MeshPhysicalMaterial({ map: sprayTexture(k), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1, specularIntensity: 0, color: 0xb0b0a8 })); }
+  tick(dt) {
+    for (const b of this.bits) {
+      if (!b.on) continue;
+      // velocità limite di un rametto con le foglie: ~4 m/s
+      const v = Math.hypot(...b.v), k = 9.81 / 16 * v;
+      b.v[1] -= 9.81 * dt; for (let i = 0; i < 3; i++) b.v[i] -= Math.min(1 / dt, k) * b.v[i] * dt;
+      const p = b.o.position, r = b.o.rotation;
+      p.x += b.v[0] * dt; p.y += b.v[1] * dt; p.z += b.v[2] * dt; r.x += b.w[0] * dt; r.y += b.w[1] * dt; r.z += b.w[2] * dt;
+      if (p.y < b.y0) { p.y = b.y0; r.set(0, b.a, (b.y0 - 0.05) * 0.6); b.on = false; }
+    }
+  }
+  // zolla delle radici di una pianta sradicata: disco di terra largo ~5 volte il fusto per parte, che si alza con lui.
+  // Sopra resta il terreno del bosco, sotto terra smossa e radici spezzate
+  plate(t) {
+    const R = this.rand, r = t.d / 200, R0 = 0.5 + 4.2 * r, N = 64, M = 14, H = 0.22 + 1.0 * r, inner = t.g.children[0], f = Array.from({ length: 9 }, () => [2 + Math.floor(R() * 9), R() * 6.283, 0.3 + R()]);
+    const lump = (a, u) => f.reduce((q, [n, p, k], i) => q + k * Math.sin(n * a + p + (i % 3) * 7 * u) / (n + 2), 0);
+    const make = (under) => {
+      const pos = [], uv = [], ix = [];
+      for (let j = 0; j <= M; j++) for (let i = 0; i <= N; i++) {
+        const u = j / M, a = 6.283185 * i / N, b = 6.283185 * (i % N) / N, rim = R0 * (1 + 0.16 * lump(b, 0)), q = rim * u;
+        const z = under ? -H * Math.sqrt(Math.max(0, 1 - u ** 3)) * (1 + 0.55 * lump(b, u) * u) - 0.05 * Math.sin(b * 23 + u * 31) * Math.min(1, 4 * u) * (1 - u) - 0.01 : 0.012 + 0.03 * lump(b, u) * u;
+        pos.push(q * Math.cos(a), q * Math.sin(a), z); uv.push(q * Math.cos(a) / 0.9, q * Math.sin(a) / 0.9);
+        if (j && i < N) { const c = j * (N + 1) + i, d = c - N - 1; under ? ix.push(d, d + 1, c, c, d + 1, c + 1) : ix.push(d, c, d + 1, c, c + 1, d + 1); }
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals();
+      return g;
+    };
+    const U = this.gU, mat = (m, n, c) => new THREE.MeshPhysicalMaterial({ map: U[m].value, normalMap: U[n].value, normalScale: new THREE.Vector2(1.6, 1.6), color: c, roughness: 1, specularIntensity: 0.15, side: THREE.DoubleSide });
+    this.dirt = this.dirt || [mat('mA', 'nA', new THREE.Color(0.62, 0.74, 0.42)), mat('mB', 'nB', new THREE.Color(0.23, 0.15, 0.1))];
+    inner.add(new THREE.Mesh(make(false), this.dirt[0]), new THREE.Mesh(make(true), this.dirt[1]));
+    // radici: escono dal bordo e da sotto, grosse vicino al fusto, spezzate
+    const n = 70, g = this.rootGeo = this.rootGeo || (() => { const q = new THREE.CylinderGeometry(0.25, 1, 1, 6, 6).rotateZ(-Math.PI / 2).translate(0.5, 0, 0), a = q.attributes.position; for (let i = 0; i < a.count; i++) { const x = a.getX(i); a.setY(i, a.getY(i) + 2.6 * Math.sin(x * 4)); a.setZ(i, a.getZ(i) + 2 * Math.sin(x * 6 + 1)); } q.computeVertexNormals(); return q; })();
+    const I = new THREE.InstancedMesh(g, this.rootMat = this.rootMat || new THREE.MeshPhysicalMaterial({ color: 0x5a3f2a, roughness: 1, specularIntensity: 0.2 }), n), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      const a = R() * 6.283, u = 0.35 + 0.62 * Math.sqrt(R()), w = 0.004 + 0.022 * R() ** 3 * (r / 0.15), z = -H * Math.sqrt(1 - u ** 3) * (0.35 + 0.7 * R());
+      m.compose(new THREE.Vector3(R0 * u * Math.cos(a), R0 * u * Math.sin(a), z), q.setFromEuler(e.set(R() * 6, 0.1 + 0.9 * R() * (1.2 - u), a + (R() - 0.5) * 0.9, 'ZYX')), new THREE.Vector3(0.2 + 0.55 * R() + 10 * w, w, w));
+      I.setMatrixAt(i, m); I.setColorAt(i, c.setScalar(0.6 + 0.8 * R()));
+    }
+    inner.add(I);
+    t.g.children[1].visible = false;
+  }
   // felci a gruppi e rametti secchi, lontani dai fusti per non intralciare
   scatter() {
     const R = this.rand, P = this.plants, m = new THREE.Matrix4(), e = new THREE.Euler(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();

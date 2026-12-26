@@ -187,10 +187,11 @@ export class TreeFall {
     if (f < this.fib - 0.06 || f === 0) this.fib = f;
     // finché la piega è piccola la cerniera è elastica (con pochi mm di legno si flette senza cedere)
     const M = Math.min(this.Mp * f, this.k * Math.max(this.th, 0)), a = this.load(this.th) - Math.sign(this.om) * this.D * this.om ** 2;
-    const I = this.Ih + this.m * this.pivot ** 2;
-    this.om = Math.max(0, this.om + (a - M) / I * h);
+    const I = this.Ih + this.m * this.pivot ** 2, U = this.urti;
+    if (U) U.step(h);
+    this.om = Math.max(0, this.om + (a - M + (U ? U.tTh : 0)) / I * h);
     // di traverso: il peso fuori asse contro la larghezza della cerniera; col fusto che si abbassa il peso non spinge più
-    const Ls = this.m * G * (this.Lc * Math.sin(this.sg) + this.yc * Math.cos(this.sg)) * Math.cos(this.th), Rs = this.Ms * f;
+    const Ls = this.m * G * (this.Lc * Math.sin(this.sg) + this.yc * Math.cos(this.sg)) * Math.cos(this.th) + (U ? U.tSg : 0), Rs = this.Ms * f;
     if (this.os === 0 && Math.abs(Ls) <= Rs) this.os = 0;
     else {
       const was = this.os;
@@ -205,16 +206,28 @@ export class TreeFall {
     // senza cerniera il piede resta appoggiato al ceppo per attrito finché il fusto è abbastanza inclinato (~35°)
     const loose = this.t < 1.5e-3 ? this.th > 0.6 : f <= 0;
     // la cima tocca terra prima che la cerniera ceda (pendii, tacche molto aperte): comunque si passa al corpo libero
-    if (loose || this.th > 1.45) {
-      this.fib = 0;
-      this.events.push(['strappo', 1]);
-      const p = this.com();
-      this.phase = 'libera';
-      this.X = p[0]; this.Z = p[1];
-      const rx = p[0] - this.pivot, rz = p[1] - this.hb;
-      this.vx = this.om * rz; this.vz = -this.om * rx;
-      this.loose = true;
-    }
+    if (loose || this.th > 1.45) return this.release();
+    // ferma contro una vicina con la cerniera ancora attaccata
+    this.rest = U && U.hold > 0 && this.om < 0.004 && this.th - this.th0 > 0.03 && !U.moving ? (this.rest || 0) + h : 0;
+    if (this.rest > 1.2) { this.phase = 'fermo'; this.lodged = true; }
+  }
+  // la cerniera non c'è più: corpo libero
+  release() {
+    this.fib = 0;
+    this.events.push(['strappo', 1]);
+    const p = this.com();
+    this.phase = 'libera'; this.rest = 0;
+    this.X = p[0]; this.Z = p[1];
+    const rx = p[0] - this.pivot, rz = p[1] - this.hb;
+    this.vx = this.om * rz; this.vz = -this.om * rx;
+    this.loose = true;
+  }
+  // pianta impigliata: il verricello prende il piede, lo sposta di fianco al ceppo e lo tira indietro (fino a 30 kN)
+  winch() {
+    if (!this.lodged) return;
+    this.lodged = false; this.rest = 0;
+    if (this.X == null) { this.phase = 'cerniera'; this.release(); } else this.phase = 'libera';
+    this.pull = { x: null, off: 0, side: this.pull ? this.pull.side : 1 };
   }
   // punta della lamina rimasta sul ceppo, piegata ad arco di un angolo a: spostamento e altezza
   arc(a) { const c = this.c; return Math.abs(a) < 1e-4 ? [c * a / 2, c] : [c * (1 - Math.cos(a)) / a, c * Math.sin(a) / a]; }
@@ -258,6 +271,14 @@ export class TreeFall {
     this.rest = Math.abs(this.om) < 0.02 && this.th > 1 ? (this.rest || 0) + h : 0;
     if (this.rest > 0.5) { this.phase = 'fermo'; this.chair = true; }
   }
+  // rotazione di tutta la pianta attorno alla verticale del piede
+  turnBy(a) {
+    if (!a) return;
+    const c = Math.cos(a), s = Math.sin(a), d = this.d, p = this.at(0, 0)[0], b = [this.org[0] + d[0] * p, this.org[1] + d[1] * p];
+    this.d = [d[0] * c - d[1] * s, d[0] * s + d[1] * c];
+    this.org = [b[0] - this.d[0] * p, b[1] - this.d[1] * p];
+    if (this.roll) { const q = this.roll, w = Math.cos(a / 2), z = Math.sin(a / 2); const { x: X, y: Y, z: Z, w: W } = q; q.set(w * X - z * Y, w * Y + z * X, w * Z + z * W, w * W - z * Z); }
+  }
   // rotto in alto: la pianta gira attorno alla cima della lamina
   get hung() { return this.phase === 'spacco' || this.phase === 'sedia' || this.chair; }
   com() { return this.at(this.qc, this.Lc); }
@@ -269,7 +290,7 @@ export class TreeFall {
       const [xt, zt] = this.arc(this.ths), x = q - this.pivot, z = l - this.c;
       return [this.pivot + xt + x * c + z * s, this.hb + zt - x * s + z * c];
     }
-    if (this.phase !== 'libera' && this.phase !== 'fermo') {
+    if (this.X == null) { // ancora sulla cerniera
       const x = q - this.pivot;
       return [this.pivot + x * c + l * s, this.hb - x * s + l * c];
     }
@@ -289,8 +310,14 @@ export class TreeFall {
     // terreno: fusto (davanti e dietro) e rami. Contatto del fusto: cede qualche cm e smorza molto (suolo di bosco)
     const K = this.m * G / 0.02 / 6, C = 2 * 0.7 * Math.sqrt(K * this.m / 8);
     let hit = 0;
-    const ground = (q, l) => {
-      const [px, pz] = this.at(q, l);
+    const U = this.urti;
+    // fusti e ceppi già a terra sotto la pianta: si rialza il terreno in quel punto (ricalcolato ogni 20 ms)
+    if (U && U.logs.length && (this.bk = (this.bk || 0) - 1) <= 0) {
+      this.bk = 100;
+      for (const b of this.br) { const p = this.at(b.r, b.s); b.z = p[1] < 1.2 ? U.bump(this.org[0] + this.d[0] * p[0], this.org[1] + this.d[1] * p[0]) : 0; }
+    }
+    const ground = (q, l, b) => {
+      const p = this.at(q, l), px = p[0], pz = p[1] - (b && b.z ? b.z : 0);
       if (pz >= 0) return;
       const v = vel(px, pz), N = Math.max(0, -K * pz - C * v[1]);
       add(px, pz, -0.6 * N * Math.tanh(v[0] / 0.05), N);
@@ -299,9 +326,9 @@ export class TreeFall {
     ground(this.r, 0); ground(-this.r, 0);
     for (const b of this.br) {
       const off = this.bend(b.s);
-      ground(off + b.r, b.s);
+      ground(off + b.r, b.s, b);
       if (b.L <= 0.05) continue;
-      const [px, pz] = this.at(off, b.s), gap = pz - b.r;
+      const [px, pz] = this.at(off, b.s), gap = pz - b.r - (b.z || 0);
       const u = b.L - Math.max(gap, 0);
       if (u <= 0 || s < 0.3) continue;
       // ogni mezzo metro ci sono 2-3 rami rivolti a terra, grossi ~2,5 cm alla base: legno fresco a ~36 MPa e braccio di
@@ -324,8 +351,20 @@ export class TreeFall {
       const tx = -wz, tz = wx, vt = v[0] * tx + v[1] * tz, Ff = -0.4 * N * Math.tanh(vt / 0.05);
       add(cx, cz, -N * wx + Ff * tx, -N * wz + Ff * tz);
     };
-    corner(this.r, this.h); corner(this.t0, this.hb);
-    for (const q of [-this.r, 0, this.t0]) {
+    // urti con le vicine: calcolati ogni millisecondo
+    let yaw = 0;
+    if (U) {
+      this.uk = (this.uk || 0) - 1;
+      if (this.uk <= 0) { this.uk = 8; U.step(8 * h); }
+      Fx += U.fx; Fz += U.fz; T += U.tq; yaw = U.tYaw;
+    }
+    if (this.pull) {
+      const w = this.pull, b = this.at(0, 0.3);
+      if (w.off < 2 * this.r + 0.15) { w.off += 0.25 * h; const e = [-this.d[1] * w.side, this.d[0] * w.side]; this.org = [this.org[0] + 0.25 * h * e[0], this.org[1] + 0.25 * h * e[1]]; }
+      else { if (w.x == null) w.x = b[0]; w.x -= 0.45 * h; const F = Math.max(-30e3, Math.min(0, 6e4 * (w.x - b[0]))); add(b[0], b[1], F * 0.98, -F * 0.2); }
+    }
+    else { corner(this.r, this.h); corner(this.t0, this.hb); }
+    if (!this.pull) for (const q of [-this.r, 0, this.t0]) {
       const [px, pz] = this.at(q, 0), top = px > this.t0 ? this.h : this.hb;
       if (Math.abs(px) > this.r || pz > top || pz < top - 0.1) continue;
       const v = vel(px, pz), N = Math.max(0, 6 * K * Math.min(top - pz, 0.05) - C * v[1]);
@@ -334,8 +373,16 @@ export class TreeFall {
     this.vx += Fx / this.m * h; this.vz += Fz / this.m * h; this.om += T / this.I * h;
     this.X += this.vx * h; this.Z += this.vz * h; this.th += this.om * h;
     if (hit > 1.2 && this.time - (this.lastHit || -1) > 0.15) { this.lastHit = this.time; this.events.push(['terra', hit]); }
-    const still = Math.abs(this.om) < 0.01 && Math.hypot(this.vx, this.vz) < 0.04 && this.th > 1;
+    // deviazione di lato: la pianta gira attorno al piede; l'attrito col terreno la frena quando è giù
+    if (U) {
+      const Iy = this.Ih * Math.max(s * s, 0.05), low = this.br.reduce((a, b) => a + (this.at(b.r, b.s)[1] < 0.05 ? 1 : 0), 0) / this.br.length, Mf = 0.5 * this.m * G * this.Lc * (0.05 + low);
+      const w = U.oz + yaw / Iy * h, f = Mf / Iy * h;
+      U.oz = Math.abs(w) <= f ? 0 : w - Math.sign(w) * f;
+      this.turnBy(U.oz * h);
+    }
+    const held = U && U.hold > 0.02 * this.m * G, still = Math.abs(this.om) < 0.01 && Math.hypot(this.vx, this.vz) < 0.04 && (this.th > 1 || held) && !(U && (U.moving || Math.abs(U.oz) > 0.01)) && !this.pull;
     this.rest = still ? (this.rest || 0) + h : 0;
-    if (this.rest > 0.5) this.phase = 'fermo';
+    if (this.pull && this.th > 1.35 && Math.abs(this.om) < 0.02 && this.com()[1] < 1.2 * this.r + 0.6) this.pull = null;
+    if (this.rest > (held ? 1 : 0.5)) { this.phase = 'fermo'; this.lodged = !!held && this.com()[1] > 1.2; }
   }
 }
