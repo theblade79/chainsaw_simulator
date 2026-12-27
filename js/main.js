@@ -1261,6 +1261,7 @@ function settleSegments() {
     const group = new THREE.Group();
     scene.add(group);
     const piece = { body, group, z0: s.z0, z1: s.z1, zRef: (s.z0 + s.z1) / 2 };
+    { const sl = rig.slot, f = sl && sl.fold; if (f && (s.slot0 === sl || s.slot1 === sl)) { body.fold([0, cy + f.y, sl.z], f.t, f.M); crack(0.35, 1500); } }
     buildSegment(s, group, 0, -piece.zRef, true);
     group.traverse((o) => o.isMesh && (o.castShadow = o.receiveShadow = true));
     pieces.push(piece);
@@ -2373,6 +2374,7 @@ function world() {
 // gruppi: minimo, rilascio del gas, gas a vuoto, taglio, spunto in aria (motore-worklet.js); il motore seduto nel legno
 // viene da un'altra motosega (Stefan021, Freesound n. 431741, CC0). I livelli sono quelli
 // misurati dalla DLG sulla 044 C all'orecchio dell'operatore: minimo 83 dB(A), pieno gas nel legno 103, a vuoto 105.
+let bass = null;
 let actx = null, audible = false, engine = null, master = null, cutMix = 0, woodMix = 0;
 const BANKS = ['minimo', 'rilascio', 'vuoto', 'taglio', 'spunto', 'sforzo'];
 async function startAudio() {
@@ -2391,7 +2393,12 @@ async function startAudio() {
   });
   engine = new AudioWorkletNode(actx, 'motore', { numberOfInputs: 0, outputChannelCount: [1] });
   engine.port.postMessage({ type: 'dati', audio, sr: meta.sr, banks });
-  engine.connect(master);
+  if (noBuzz) {
+    // altoparlante del telefono: sotto i ~200 Hz non si sente nulla, il corpo del suono sta fra 200 e 500 Hz
+    bass = actx.createBiquadFilter(); bass.type = 'peaking'; bass.frequency.value = 300; bass.Q.value = 0.7; bass.gain.value = 0;
+    const lim = actx.createDynamicsCompressor(); lim.threshold.value = -10; lim.ratio.value = 8;
+    engine.connect(bass).connect(lim).connect(master);
+  } else engine.connect(master);
 }
 const ss = (a, b, x) => { const t = clamp2((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 function updateAudio(dt) {
@@ -2407,6 +2414,7 @@ function updateAudio(dt) {
   woodMix += ((rig.touch ? 1 : 0) - woodMix) * Math.min(1, dt * 8);
   const idle = 1 - ss(3800, 5500, n), wl = ss(0.25, 0.85, L), lug = (1 - ss(5600, 7200, n)) * woodMix, rest = f * wl * (1 - lug);
   const w = [(1 - f) * idle, (1 - f) * (1 - idle), f * (1 - wl), rest * cutMix, rest * (1 - cutMix), f * wl * lug];
+  if (bass) bass.gain.setTargetAtTime(9 * L * woodMix, actx.currentTime, 0.08);
   engine.port.postMessage({ type: 'stato', rpm: n, w, vol: 1 });
 }
 $('#audio').onclick = async () => {
@@ -2473,7 +2481,7 @@ function sensUI() {
   $('#sharp').textContent = sharp ? 'Alta' : 'Auto'; $('#sharp').classList.toggle('on', sharp);
   $('#sensNote').textContent = framed
     ? 'Dentro la pagina di Claude il browser blocca vibrazione e sensori di movimento: funzionano aprendo il simulatore da solo (per esempio da GitHub Pages) o nell\u2019app.'
-    : (!haptics.ok ? 'Questo browser non ha la vibrazione (Safari su iPhone non la supporta): arriver\u00E0 con l\u2019app. ' : '') + (!gyro.ok ? 'Questo browser non d\u00E0 l\u2019orientamento del telefono. ' : '') + gyroMsg;
+    : (!haptics.ok ? noBuzz ? 'Su iPhone e iPad i siti non possono far vibrare il telefono, con nessun browser: qui lo sforzo si vede e si sente di pi\u00F9. ' : 'Questo dispositivo non ha la vibrazione. ' : '') + (!gyro.ok ? 'Questo browser non d\u00E0 l\u2019orientamento del telefono. ' : '') + gyroMsg;
   sensState();
 }
 function sensState() {
@@ -2716,8 +2724,31 @@ const curve = (v) => Math.sign(v) * Math.pow(Math.max(0, Math.abs(v) - 0.06) / 0
 // joystick sinistro (spinta): più dolce nella prima metà, così le spinte leggere (tuffo, ~20-50 N) si dosano bene:
 // a metà corsa ~26 N, a tre quarti ~62 N, a fondo 120 N
 // Tirare fuori la barra non è una spinta da dosare: la risposta è quasi proporzionale alla corsa
+// In aria: la velocità voluta, a metà corsa ~40% di quella a fondo. A dosare la spinta ci pensa curveL, nel legno
+const curveAir = (v) => Math.pow(clamp2((v - 0.06) / 0.94, 0, 1), 1.35);
+const TURN_AIR = 2.1; // rad/s
 const curveOut = (v) => Math.pow(Math.max(0, v - 0.06) / 0.94, 1.1);
 let pulling = false;
+// ---- peso e motore che si vedono: l'appoggio sul legno (colpo, scossa) e il tremolio del motore. Dove il telefono non può
+// vibrare (iPhone) il tremolio e i bassi sono più forti, così lo sforzo si vede e si sente
+const noBuzz = typeof navigator.vibrate !== 'function' && navigator.maxTouchPoints > 0;
+let jolt = 0, joltT = 9, caught = false;
+function touchDown() {
+  if (!rig.hit) return;
+  const v = rig.hit; rig.hit = 0;
+  if (joltT < 0.25) return;
+  jolt = Math.min(1, v / 0.6); joltT = 0; haptics.aBody = Math.max(haptics.aBody, 30 * jolt);
+  thud(0.7 * jolt); noise(0.12, 'bandpass', 420, 1.2, 0.5 * jolt, 0.08);
+}
+const tremor = new THREE.Vector3();
+function trembling(dt) {
+  joltT += dt;
+  const L = clamp2((rig.Te || 0) / SAW.Tpk, 0, 1), on = rig.ne > 500 ? 1 : 0, cutting = rig.touch && rig.v > 1;
+  // ampiezza (m): al minimo 0,25 mm, gas a vuoto 0,35, sotto sforzo fino a 0,9
+  const a = on * (cutting ? 4e-4 + 5e-4 * L : rig.ne > 4200 ? 3.5e-4 : 2.5e-4) * (noBuzz ? (cutting ? 3.5 : 2) : 1);
+  const d = -0.006 * jolt * Math.exp(-joltT / 0.05) * Math.sin(joltT * 60);
+  tremor.set((Math.random() - 0.5) * 2 * a, (Math.random() - 0.5) * 2 * a + d, (Math.random() - 0.5) * 6 * a);
+}
 const curveL = (v) => Math.sign(v) * Math.pow(Math.max(0, Math.abs(v) - 0.06) / 0.94, 2);
 // verso sullo schermo dell'asse x del piano di taglio (+1 se andando verso x crescenti si va a destra)
 let xSign = 1;
@@ -3865,7 +3896,8 @@ function step(now) {
   const gyroTilt = gyro.on && gyro.mode === 'punta' && gyro.valid && !tilt && !ta, inWood = rig.inLog();
   gyroInc(dt, inWood && rig.deep());
   wedgeTick(dt, tilt);
-  if (tiltWas && !ta && !tilt && !gyroTilt) aTarget = relA;
+  // lasciato il joystick la punta si ferma dove la porta la sua inerzia, senza tornare indietro
+  if (tiltWas && !ta && !tilt && !gyroTilt) aTarget = clamp2(relA + (inWood || rig.touch ? 0 : rig.q[2] * Math.abs(rig.q[2]) / 52), aLo, aHi);
   tiltWas = !!(ta || tilt);
   // joystick sinistro: in coordinate del piano di taglio (x avanti o indietro come appare sullo schermo, y su)
   // la curva di risposta vale sulla corsa (distanza dal centro), la direzione resta quella del dito
@@ -3886,7 +3918,7 @@ function step(now) {
   // joystick destro: in aria la punta gira fino a ~50°/s; nel legno la corsa del joystick è la leva (fino a 30 N m)
   if (tilt) {
     if (rig.touch || rig.contactBody || inWood) aTarget = clamp2(relA + tilt * 0.15, aLo, aHi);
-    else aTarget = clamp2(clamp2(aTarget + tilt * dt * 0.9, relA - 0.15, relA + 0.15), aLo, aHi);
+    else aTarget = clamp2(clamp2(aTarget + tilt * dt * TURN_AIR, relA - 0.05, relA + 0.05), aLo, aHi);
   } else if (gyroTilt) {
     // in avanti la punta scende, indietro sale. In aria la barra segue l'angolo; nel legno la differenza fra telefono
     // e barra è la leva (fino a 30 N m)
@@ -3912,6 +3944,14 @@ function step(now) {
   }
   // l'inclinazione voluta è rispetto a chi taglia; la fisica la vuole nel sistema del tronco
   const u = { jx, jy, aT: aTarget + (LOG.psi || 0), zT: LOG.vertical ? axisHeight() : zTarget, phi: incTarget, th: throttle, soft: true, wMax: inWood && (tilt || ta) ? TURN * Math.tanh(1.5 * Math.abs(tilt || ta)) / Math.tanh(1.5) : 0 };
+  if (!auto && !autoLift && !arm.on) {
+    u.live = kx || ky ? 1 : curveAir(Math.min(1, mL));
+    u.wT = rig.touch || rig.contactBody || inWood ? 0 : aTarget >= aHi && tilt > 0 || aTarget <= aLo && tilt < 0 ? 0 : (tilt || ta) * TURN_AIR;
+  }
+  // Taglio appena finito col joystick ancora giù: chi taglia si aspetta il vuoto e trattiene la motosega, non la lascia
+  // piombare a terra. Si riprende a scendere rilasciando il joystick
+  if (caught && (!held2 && !ky || u.jy > -0.1)) caught = false;
+  if (caught && !LOG.vertical) { u.live *= 0.3; if (rig.y < -rig.r - 0.12) { u.jy = 0; u.jx = 0; u.live = 0; } }
   // gas automatico: pieno mentre si tiene il joystick sinistro (o la muovi coi tasti), minimo quando lo lasci
   const holding = held2 || kx || ky || ta || auto || autoLift;
   if ((holding || (arm.on && arm.gas)) && !pz && document.querySelector('#drawer.open,.chip.open,#sensp:not([hidden])')) closePanels();
@@ -3944,12 +3984,14 @@ function step(now) {
   }
   held = u.jy < -0.03;
   const count = rig.cuts.length;
-  let broke = false;
+  let broke = false, kx0 = rig.x, ky0 = rig.y;
   for (let rem = dt; rem > 1e-9; rem -= 1 / 240) {
     // di punta le mani correggono di continuo: comandi ricalcolati a ogni passo, non a ogni immagine
     if (rem < dt && auto && (step3 === 'punta' || step3 === 'punta2') && !rig.brake) treeAuto(1 / 240, u);
     rig.tick(Math.min(rem, 1 / 240), u);
     if (rig.breakNow) broke = true;
+    // la motosega in aria è veloce: gli ostacoli si controllano ogni 2 cm, non solo a fine immagine
+    if ((LOG.vertical || pz) && Math.hypot(rig.x - kx0, rig.y - ky0) > 0.02) { keepOut(); kx0 = rig.x; ky0 = rig.y; }
     u.release = false;
   }
   if (LOG.vertical || pz) keepOut();
@@ -3958,11 +4000,12 @@ function step(now) {
   phase += rig.v * dt;
   elapsed = rig.time;
   if (broke) {
+    caught = true;
     if (pz) pz.cutLen = pzLen(rig.slot.z);
     if (auto && LOG.scene !== 'terra') autoLift = true;
     stop();
     let msg = 'Taglio completato in ' + decimal(elapsed) + ' s';
-    if (rig.torn > 0.05) msg += ' \u00B7 ultimi ' + decimal(rig.torn) + ' mm strappati';
+    if (rig.torn > 0.05) msg += ' \u00B7 ultimi ' + decimal(rig.torn) + ' mm piegati e strappati';
     doneMsg = msg;
     status(msg);
     rig.time = 0;
@@ -4047,20 +4090,23 @@ function step(now) {
       const b = pc2.body;
       if (b.asleep) continue;
       for (let rem = dt; rem > 1e-9; rem -= 1 / 240) b.step(Math.min(rem, 1 / 240), env);
+      if (b.snapped) { b.snapped = false; crack(0.6, 700); haptics.aBody = 20; }
       if (b.impact > 0) { thud(b.impact * Math.sqrt(b.m) / 10); b.impact = 0; }
       pc2.group.position.set(...b.toWorld([0, 0, pc2.zRef]));
       pc2.group.quaternion.set(b.q[0], b.q[1], b.q[2], b.q[3]);
     }
   }
   if (rig.chips.size) spray(dt);
+  touchDown(); trembling(dt);
   // motosega: sistema dei ramponi più la rotazione del contraccolpo attorno all'impugnatura posteriore
   const F = rig.frame();
   if (LOG.vertical) {
     planeMatrix(rig.E, rig.z, sawM).multiply(sawL.makeRotationZ(F.th).setPosition(F.ox, F.oy + 4e-4 * rig.speed * Math.sin(now * 0.9), 0));
     sawM.decompose(saw.position, saw.quaternion, saw.scale);
+    saw.position.x += tremor.x; saw.position.y += tremor.z / 6; saw.position.z += tremor.y; saw.rotateZ(tremor.z);
   } else {
-    saw.rotation.set(0, 0, F.th);
-    saw.position.set(F.ox, cy + F.oy + 4e-4 * rig.speed * Math.sin(now * 0.9), rig.z);
+    saw.rotation.set(0, 0, F.th + tremor.z);
+    saw.position.set(F.ox + tremor.x, cy + F.oy + tremor.y, rig.z);
   }
   // sfocatura della catena: spostamento durante l'otturatore (1/120 s) rispetto alla distanza fra due maglie
   const blur = clamp2((rig.v / 120 / DLS - 0.6) / 1.6, 0, 1);
@@ -4082,6 +4128,8 @@ function step(now) {
     // al minimo: sotto i ~4.200 giri la frizione non trascina la catena; sopra, taglio se la barra tocca il legno
     const hs = rig.ne < 4200 ? 0 : rig.touch ? 2 : 1;
     haptics.update(dt, rig.ne, rig.Te || 0, hs, F.ox - 0.40 * c - 0.09 * s2, F.oy - 0.40 * s2 + 0.09 * c, now);
+    // portandola in giro in aria non deve ronzare a ogni partenza e fermata
+    if (!rig.touch && !rig.contactBody && !rig.brake && joltT > 0.12) haptics.aBody = Math.min(haptics.aBody, 5);
   }
   if (!$('#sensp').hidden) sensState();
   // telecamera: da lontano guarda tutta la scena, avvicinandosi punta al taglio
@@ -4181,6 +4229,7 @@ window.__set = (o) => { if (o.gas != null) setGas(o.gas); if (o.aT != null) aTar
 window.__dbg = () => ({ scene: LOG.scene, kd: rig.kd, kmax: rig.kmax, brake: rig.brake, stuck: rig.stuck, pinchN: rig.pinchN, chips: dust.rest.count, air: dust.airborne, cy, ne: rig.ne, v: rig.v, p: rig.p, x: rig.x, y: rig.y, a: rig.a, z: rig.z, cuts: rig.cuts.length, pieces: pieces.map((p) => ({ z0: p.z0, z1: p.z1, x: p.body.x, asleep: p.body.asleep })), arch: !!arch, touch: rig.touch });
 window.__step = () => step3;
 window.__tree = () => tree;
+window.__pieces = () => pieces;
 window.__onWedge = (e) => onWedge(e);
 window.__lean = (x, y) => setLean(x, y);
 window.__fallM = () => fallM.elements.slice();

@@ -120,8 +120,28 @@ export class Body {
   }
   // env: statics (tratti di tronco fermi: z0, z1, R, cy), poles (pali e tronchetti: segmenti a, b con raggio r),
   // bodies (gli altri pezzi)
+  // Ultime fibre: finché tengono, il pezzo gira attorno a loro (o: punto della cerniera nella scena, asse lungo x). Il momento
+  // che oppongono cala mentre si allungano (cedono dopo ~1,5 mm) e mentre la catena finisce di tagliarle (~0,3 s)
+  fold(o, t, M) {
+    this.hinge = { o, M, th: 0, om: 0, T: 0, max: clamp2(0.003 / t, 0.12, 0.45), r: [this.x[0] - o[0], this.x[1] - o[1], this.x[2] - o[2]], free: false };
+    this.hinge.I = this.I[0] + this.m * (this.hinge.r[1] ** 2 + this.hinge.r[2] ** 2);
+  }
+  foldStep(h) {
+    const H = this.hinge, c = Math.cos(H.th), s = Math.sin(H.th), dz = H.r[1] * s + H.r[2] * c, W = this.m * GRAV * dz, sg = Math.sign(H.r[2]) || 1;
+    H.T += h;
+    const left = Math.max(0, 1 - Math.abs(H.th) / H.max) * Math.max(0, 1 - H.T / 0.3);
+    H.om += (W - sg * Math.min(Math.abs(W), H.M * left)) / H.I * h;
+    H.th += H.om * h;
+    const c2 = Math.cos(H.th), s2 = Math.sin(H.th), y = H.r[1] * c2 - H.r[2] * s2, z = H.r[1] * s2 + H.r[2] * c2;
+    this.x = [H.o[0] + H.r[0], H.o[1] + y, H.o[2] + z];
+    this.q = [Math.sin(H.th / 2), 0, 0, Math.cos(H.th / 2)];
+    this.w = [H.om, 0, 0];
+    this.v = [0, -H.om * z, H.om * y];
+    if (left <= 0 && Math.abs(H.th) > 0.6 * H.max || Math.abs(H.th) > H.max) { this.hinge = null; this.snapped = true; }
+  }
   step(h, env = {}) {
     if (this.asleep) return;
+    if (this.hinge) return this.foldStep(h);
     this.v[1] -= GRAV * h;
     const cs = [], q = this.q;
     for (const { p: p2, key } of this.pts) {
