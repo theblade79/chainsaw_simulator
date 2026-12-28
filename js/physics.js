@@ -149,6 +149,9 @@ SAW.aNose = -0.2;
 // massimo 120 N); la leva sposta quel punto fino a 0,35 m/s e intanto spinge nella sua direzione, a leva tutta spostata
 // con 120 N (una spinta decisa: con tutta la barra nel legno il motore si siede già oltre ~90 N). Inclinazione: fino
 // a 40 N m verso l'angolo voluto. Stime.
+// Altezza, posizione lungo il tronco e inclinazione, con la barra fuori dal legno: m/s e rad/s. Prima (0,4 e 1,5) arrivavano
+// ben dopo il dito
+const Zv = 1.3, PHIv = 3.5;
 // Corpo della motosega di fianco al fusto (barra tutta oltre la pianta): tornando di lato sbatterebbe contro il legno.
 // Come farebbe chi taglia, prima si scosta e si tira indietro la motosega finché il corpo è libero, poi si torna di lato con la barra
 export function clearBody(rig, u) {
@@ -182,6 +185,13 @@ OP.cr = 28;
 // (~80 N): forza netta 200 N, 140 in su, 220 per frenare. Rotazione dei polsi fino a 2,1 rad/s con 14 N m. Vicino al legno
 // chi taglia rallenta da sé, fino a 0,45 m/s all'appoggio, quanto riesce a frenare in quello spazio (stime).
 OP.live = { side: 1.2, down: 1.35, up: 1.1, F: 200, Fup: 140, Fstop: 220, kv: 260, near: 0.45, dec: 9, T: 14, kw: 160, cw: 9, dip: 1 };
+// Presa diretta (u.trk): le dita tengono la motosega e le mani la portano esattamente lì. Il ritardo non è peso: una motosega in
+// mano va dove va la mano. Il peso si vede dalla punta, che nelle partenze e nelle fermate resta indietro e poi si assesta (sag),
+// e dal contatto, che ferma di colpo. a: accelerazione massima (m/s²); k: richiamo verso il bersaglio (1/s); v: velocità massima;
+// near, dec: velocità massima all'appoggio sul legno e frenata per arrivarci (agisce solo negli ultimi millimetri); aa, ka, w: lo
+// stesso per la rotazione (rad); sagW, sagZ: assestamento della punta (~2,4 Hz, metà dello smorzamento critico); sagC: quanto
+// resta indietro (stima: ~2° a 10 m/s²), al massimo sagMax
+OP.trk = { a: 220, k: 75, v: 5, near: 1.1, dec: 70, aa: 500, ka: 70, w: 9, sagW: 15, sagZ: 0.5, sagC: 0.05, sagMax: 0.07 };
 // Baricentro (nel sistema della barra, dai ramponi): corpo motore 6,6 kg (scheda Stihl 044) col baricentro ~13 cm
 // dietro i ramponi e ~6 cm sopra l'asse della barra (cilindro e albero motore); barra da 45 cm e catena ~1,5 kg a metà
 // del tratto sporgente (~22 cm davanti). Insieme: ~6,5 cm dietro e ~5 cm sopra (stima). Una spinta o una coppia
@@ -553,7 +563,7 @@ export class Saw {
     const J = SAW.Je, Jc = SAW.Jc, w0 = this.ne * Math.PI / 30, c0 = this.wc;
     let we = w0, wc = c0;
     if (this.brake) th = 0;
-    const f = Math.pow(th, 1.5), closed = we > wI ? -0.35 - 0.15 * (this.ne - SAW.nIdle) / 7000 : (wI - we) * 0.01;
+    const f = Math.pow(th, 1.5), closed = we > wI ? -0.95 - 0.5 * (this.ne - SAW.nIdle) / 7000 : (wI - we) * 0.01;
     const Te = f * torque(this.ne) + (1 - f) * closed;
     this.thEff = f;
     this.Te = Te;
@@ -926,17 +936,16 @@ export class Saw {
         this.zBlocked = (off && !ok) || (u.zT != null && Math.abs(u.zT - this.z) > 3 * KH && !ok);
       }
       else {
-        if (off) this.setPhi(this.phi + clamp(want - this.phi, -1.5 * dt, 1.5 * dt));
+        if (off) this.setPhi(this.phi + clamp(want - this.phi, -PHIv * dt, PHIv * dt));
         else if (this.phi) this.E = planeBasis(LOG.psi || 0, this.phi);
-        if (u.zT != null) this.z += clamp(u.zT - this.z, -0.4 * dt, 0.4 * dt);
+        if (u.zT != null) this.z += clamp(u.zT - this.z, -Zv * dt, Zv * dt);
         F = this.frame();
         this.place(F);
       }
     } else if (u.zT != null && Math.abs(u.zT - this.z) > 1e-4) {
       if (this.inLog()) this.zBlocked = true;
       else {
-        const far = LOG.rAt && Math.abs(u.zT - this.z) > 0.35 ? 1.3 : 0.4, dz = clamp(u.zT - this.z, -far * dt, far * dt); // lungo un fusto si cammina
-        this.z += dz;
+        this.z += clamp(u.zT - this.z, -Zv * dt, Zv * dt);
       }
     }
     const En = this.E;
@@ -988,7 +997,7 @@ export class Saw {
       for (let i = 0; i < this.W.length; i++) if (this.W[i].con) { if (SAMPLES[i].kind === 0) top++; else if (SAMPLES[i].kind === 2) bot++; }
       if (u.jx <= 0 && top <= bot) { const fw = Lx * ca + Ly * sa; if (fw > 0) { Lx -= fw * ca; Ly -= fw * sa; } }
       brace = top > bot && u.jx > -0.1;
-      const back = Math.max(0, Lx * ca + Ly * sa) * this.kHand;
+      const back = this.trkF ?? Math.max(0, Lx * ca + Ly * sa) * this.kHand;
       this.ease = brace ? clamp((this.ease ?? 0.45) + (0.75 - back / OP.Fbody) * 5 * dt, 0.12, 1) : top + bot ? 1 : 0.45;
       // Se la catena si pianta (frizione che slitta, meno di ~6 m/s) chi taglia alleggerisce subito, la lascia ripartire e
       // torna a premere quando ha ripreso giri: a joystick a fondo prima restava ferma per sempre contro il legno
@@ -1021,7 +1030,98 @@ export class Saw {
       this.kRot = OP.kr;
       La = clamp(err, -(u.Tm || OP.Tmax) / OP.kr, (u.Tm || OP.Tmax) / OP.kr);
     }
-    const fly = u.live != null && !u.A && !this.stuck && air && !this.inLog();
+    // con la catena in moto contro il legno si taglia: lì comandano la spinta e la leva, non la posizione
+    // (anche con la catena in moto, finché è solo il corpo della motosega a toccare)
+    const trk = u.trk && !u.A && !this.stuck && (!this.touch || !run) ? u.trk : null;
+    if (trk) {
+      const V = OP.trk, q0 = this.q, sT = trk.s ?? 1, TX = trk.x0 + (trk.x1 - trk.x0) * sT, TY = trk.y0 + (trk.y1 - trk.y0) * sT, TA = trk.a0 + (trk.a1 - trk.a0) * sT;
+      let wx = trk.vx + V.k * (TX - this.x), wy = trk.vy + V.k * (TY - this.y);
+      const wm = Math.hypot(wx, wy); if (wm > V.v) { wx *= V.v / wm; wy *= V.v / wm; }
+      // punta: segue l'angolo voluto; accelerando di traverso resta indietro e poi si assesta (non se un dito tiene la barra)
+      const S = this.sag || (this.sag = [0, 0, 0]);
+      let wT = clamp(trk.w + V.ka * (TA - this.a + (air && !trk.two ? S[0] : 0)), -V.w, V.w);
+      if (air && !this.isGone) {
+        // arrivo sul legno: niente cuscino, si frena solo negli ultimi millimetri per non attraversarlo
+        let d = 9, nx = 0, ny = 0;
+        const near = (X, Y) => { const e = this.radial(X, Y) - this.r; if (e < d) { d = e; const h = Math.hypot(X, Y) || 1; nx = X / h; ny = Y / h; } };
+        for (const w of this.W) near(w.x, w.y);
+        for (let i = 0; i < SAW.hull.length; i += 4) { const [px, py] = SAW.hull[i]; near(F.ox + px * F.c - py * F.s, F.oy + px * F.s + py * F.c); }
+        const lim = Math.sqrt(V.near ** 2 + 2 * V.dec * Math.max(0, d)), vn = -(wx * nx + wy * ny);
+        if (vn > lim) { wx += (vn - lim) * nx; wy += (vn - lim) * ny; }
+        wT = clamp(wT, -lim / 0.4, lim / 0.4);
+      }
+      // appoggiata al legno a catena ferma: si toglie la parte del movimento che lo attraverserebbe (rotazione compresa), il
+      // resto scivola sulla corteccia
+      if (this.touch) for (let it = 0; it < 4; it++) for (const w of this.W) if (w.con) {
+        const un = wx * w.nx + wy * w.ny + (-w.nx * (w.y - F.oy) + w.ny * (w.x - F.ox)) * wT;
+        if (un > 0) { wx -= un * w.nx; wy -= un * w.ny; }
+      }
+      // lo stesso per il corpo macchina contro la corteccia: ci si appoggia e ci scivola attorno
+      if (this.contactBody && this.bn) { const un = wx * this.bn[0] + wy * this.bn[1]; if (un < 0) { wx -= un * this.bn[0]; wy -= un * this.bn[1]; } }
+      let dx = wx - q0[0], dy = wy - q0[1]; const dm = Math.hypot(dx, dy), am = V.a * dt; if (dm > am) { dx *= am / dm; dy *= am / dm; }
+      const dw = clamp(wT - q0[2], -V.aa * dt, V.aa * dt), vx = q0[0] + dx, vy = q0[1] + dy, w1 = q0[2] + dw, m = OP.M / dt;
+      S[2] += ((dx * -F.s + dy * F.c) / dt - S[2]) * Math.min(1, dt / 0.03);
+      S[1] += (-2 * V.sagZ * V.sagW * S[1] - V.sagW ** 2 * S[0] - V.sagC * V.sagW * clamp(S[2], -40, 40)) * dt; S[0] = clamp(S[0] + S[1] * dt, -V.sagMax, V.sagMax);
+      // forze che danno proprio questa velocità (il baricentro è dietro i ramponi: traslare e girare insieme si influenzano)
+      const gx = SAW.com[0] * ca - SAW.com[1] * sa, gy = SAW.com[0] * sa + SAW.com[1] * ca;
+      this.kHand = 1e-6; Lx = Ly = 0; this.A = [this.x, this.y];
+      Px = (m + OP.ch) * vx - m * q0[0] - m * gy * dw; Py = (m + OP.ch) * vy - m * q0[1] + m * gx * dw;
+      this.kRot = OP.kr;
+      La = ((OP.I / dt + OP.cr + OP.kr * dt) * w1 - OP.I / dt * q0[2] - m * gy * dx + m * gx * dy) / OP.kr;
+    } else if (this.sag) this.sag[0] = this.sag[1] = this.sag[2] = 0;
+    // La catena taglia e un dito tiene la motosega: verso il legno comanda la spinta (la distanza del dito, qui sopra); nelle
+    // direzioni in cui il legno non la trattiene (lungo la barra, fuori dal taglio) la motosega resta sotto il dito, con la
+    // forza con cui la si tiene davvero (150 N, 220 col corpo dietro). Prima anche lì andava solo a spinta e scivolava dietro al dito
+    this.bodyR = this.contactBody ? 1.5 : Math.max(0, (this.bodyR || 0) - dt);
+    this.trkF = null; this.turnFree = false;
+    if (u.trk && !trk && !u.A && !this.stuck && !this.isGone) {
+      const V = OP.trk, T = u.trk, q0 = this.q, sT = T.s ?? 1, ex = T.x0 + (T.x1 - T.x0) * sT - this.x, ey = T.y0 + (T.y1 - T.y0) * sT - this.y;
+      const cap = brace ? OP.Fbody : OP.Fhold, acc = 0.7 * cap / OP.M, m = OP.M / dt, wx = T.vx + V.k * ex, wy = T.vy + V.k * ey;
+      // si toglie la parte che entra nel legno (r): lì resta la spinta
+      let fx = wx, fy = wy;
+      for (let it = 0; it < 4; it++) for (const w of this.W) if (w.con) { const un = fx * w.nx + fy * w.ny; if (un > 0) { fx -= un * w.nx; fy -= un * w.ny; } }
+      let rx = wx - fx, ry = wy - fy; const rm = Math.hypot(rx, ry), fm = Math.hypot(fx, fy);
+      // la punta girata dal secondo dito: verso il legno è la leva (sopra); dove il legno non la trattiene segue il dito. Si gira
+      // attorno all'impugnatura, che sta sotto l'altro dito
+      if (T.turn) {
+        const ea = T.a0 + (T.a1 - T.a0) * sT - this.a, aa = OP.Tlev / OP.I, wt = clamp(T.w + Math.sign(ea) * Math.min(V.ka * Math.abs(ea), Math.sqrt(1.4 * aa * Math.abs(ea))), -V.w, V.w), Gx = F.ox - 0.22 * ca - 0.12 * sa, Gy = F.oy - 0.22 * sa + 0.12 * ca;
+        let hold = false;
+        for (const w of this.W) if (w.con && (w.ny * (w.x - Gx) - w.nx * (w.y - Gy)) * wt > 1e-3 * Math.abs(wt)) { hold = true; break; }
+        if (!hold) { const w1 = q0[2] + clamp(wt - q0[2], -aa * dt, aa * dt); La = ((OP.I / dt + OP.cr + this.kRot * dt) * w1 - OP.I / dt * q0[2]) / this.kRot; this.turnFree = true; }
+      }
+      // Ramponi o corpo contro la corteccia e dito più avanti: la catena tira la motosega contro il tronco e resterebbe appesa lì.
+      // Se si preme soprattutto verso il legno chi taglia la trattiene e arretra (6 cm/s) quanto basta per seguire la curva del
+      // tronco, e la presa scorre di altrettanto (slipA, metri); se si spinge in avanti i ramponi premono e basta
+      const al = ex * ca + ey * sa, dogs = this.contactBody && al > -0.004, back = dogs && rm > 1e-4 && al < 0.8 * (ex * rx + ey * ry) / rm;
+      if (back && al > 0) this.slipA = al;
+      if (back || !dogs) {
+        let vx, vy, Pn = 0;
+        if (rm > 1e-4) {
+          rx /= rm; ry /= rm; Pn = Math.max(0, Px * rx + Py * ry);
+          const tx = fm > 1e-3 ? fx / fm : -ry, ty = fm > 1e-3 ? fy / fm : rx, et = ex * tx + ey * ty, tb = tx * ca + ty * sa;
+          const vt = back && Math.abs(tb) > 0.3 ? -0.06 / tb : T.vx * tx + T.vy * ty + Math.sign(et) * Math.min(V.k * Math.abs(et), Math.sqrt(2 * acc * Math.abs(et)));
+          vx = vt * tx; vy = vt * ty;
+        } else {
+          const e = Math.hypot(ex, ey), g = e > 1e-9 ? Math.min(V.k, Math.sqrt(2 * acc / e)) : 0;
+          vx = T.vx + g * ex; vy = T.vy + g * ey;
+        }
+        // appena staccata dalla corteccia ci torna piano, senza batterci contro
+        const fw = vx * ca + vy * sa;
+        if (this.bodyR > 0 && fw > 0.15) { vx -= (fw - 0.15) * ca; vy -= (fw - 0.15) * sa; }
+        const vm = Math.hypot(vx, vy); if (vm > V.v) { vx *= V.v / vm; vy *= V.v / vm; }
+        // forza che dà quella velocità nella direzione libera; quella verso il legno la decide il taglio
+        const q0x = rm > 1e-4 ? q0[0] - (q0[0] * rx + q0[1] * ry) * rx : q0[0], q0y = rm > 1e-4 ? q0[1] - (q0[0] * rx + q0[1] * ry) * ry : q0[1];
+        // (lo smorzamento delle braccia, OP.ch, qui non frena: accompagnano il movimento)
+        let dx = vx - q0x, dy = vy - q0y; const Hm = m * Math.hypot(dx, dy);
+        if (Hm > cap) { dx *= cap / Hm; dy *= cap / Hm; }
+        const gx = SAW.com[0] * ca - SAW.com[1] * sa, gy = SAW.com[0] * sa + SAW.com[1] * ca, Hx = m * dx + OP.ch * (q0x + dx), Hy = m * dy + OP.ch * (q0y + dy);
+        La += (-m * gy * dx + m * gx * dy) / this.kRot;
+        Px = Pn * rx * (rm > 1e-4 ? 1 : 0) + Hx; Py = Pn * ry * (rm > 1e-4 ? 1 : 0) + Hy;
+        this.trkF = Math.max(0, m * (dx * ca + dy * sa)); this.push = Pn;
+        this.kHand = 1e-6; Lx = Ly = 0; this.A = [this.x, this.y];
+      }
+    }
+    const fly = !trk && u.live != null && !u.A && !this.stuck && air && !this.inLog();
     if (fly) {
       const V = OP.live, q0 = this.q, m = jm0 > 1e-6 ? Math.min(1, u.live) : 0, dx = m ? jx0 / jm0 : 0, dy = m ? jy0 / jm0 : 0;
       // più svelta in giù che in su (solo dove il piano della barra è verticale)
@@ -1053,7 +1153,7 @@ export class Saw {
     if (air && this.touch && v0 > 0.15) this.hit = Math.max(this.hit || 0, v0 * (run ? 0.5 : 1));
     // nel legno chi taglia accompagna la punta alla stessa velocità dai due lati: verso il taglio già aperto non c'è niente
     // che la freni e scatterebbe via al doppio della velocità con cui taglia dall'altra parte (u.wMax, rad/s)
-    if (u.wMax && !this.stuck && q[2] * La > 0 && Math.abs(q[2]) > u.wMax) {
+    if (u.wMax && !this.stuck && !this.turnFree && q[2] * La > 0 && Math.abs(q[2]) > u.wMax) {
       q = this.solve(F, Lx, Ly, La * u.wMax / Math.abs(q[2]), run, veff, dt, Px, Py);
       q[2] = clamp(q[2], -u.wMax, u.wMax);
     }
@@ -1100,6 +1200,7 @@ export class Saw {
     // il terreno nel piano di taglio (solo per il tronco orizzontale: per la pianta in piedi il terreno è sotto il piano)
     const ground = LOG.dig ? -LOG.cy - LOG.dig : -LOG.cy + 0.012;
     this.soil = LOG.dig > 0 && low < -LOG.cy;
+    this.low = !LOG.vertical && low < ground + 1.5e-3; // posata a terra
     if (!LOG.vertical && low < ground) { this.y += ground - low; this.q[1] = Math.max(0, this.q[1]); F = this.frame(); this.place(F); }
     // con la catena ferma la barra non entra nel legno intero, ma si può sempre tirare fuori: si annulla solo un
     // movimento che aumenta il legno intero sotto la barra
@@ -1228,6 +1329,7 @@ export class Saw {
       if (pen > best && d > 1e-9) { best = pen; nx = X / d; ny = Y / d; hx = px; hy = py; }
     }
     if (best <= 0) return false;
+    this.bn = [nx, ny];
     // spinta fuori dal tronco lungo il raggio; la velocità verso il tronco si annulla
     this.x += nx * best;
     this.y += ny * best;

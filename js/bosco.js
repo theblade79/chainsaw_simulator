@@ -4,6 +4,7 @@
 // dettaglio (fusto a 20 lati, una carta di foglie ogni 3-4 ma più grande).
 import * as THREE from 'three';
 import { sweep } from './fall.js';
+import { TURN, SKY_GLSL } from './luce.js';
 import { SHAPE, heightOf, trunkAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor } from './chioma.js';
 
 // disturbo a 4 ottave già pronto in una foto da 256 punti che si ripete: per il telefono costa molto meno che calcolarlo in
@@ -91,14 +92,16 @@ export class Bosco {
       mB: { value: tex('tex/suolo_aghi_col.jpg', true) }, nB: { value: tex('tex/suolo_aghi_nor.jpg') },
       nz: { value: noiseMap() }, off: this.off, turn: this.turn, mid: this.mid, tA: { value: new THREE.Color(0.62, 0.74, 0.42) }, tB: { value: new THREE.Color(0.42, 0.36, 0.27) }
     };
-    const m = new THREE.MeshPhysicalMaterial({ roughness: 1, specularIntensity: 0.25, transparent: true, depthWrite: false });
+    // terra, aghi e muschio sono opachi: luce del cielo in armoniche sferiche (vedi luce.js) invece del calcolo completo, che da
+    // solo pesava un quarto dell'immagine
+    const m = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, U);
+      Object.assign(sh.uniforms, U, TURN);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvG = (modelMatrix * vec4(position, 1.0)).xz;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
 uniform sampler2D mA, nA, mB, nB, nz; uniform vec2 off, turn, mid; uniform vec3 tA, tB; varying vec2 vG;
-vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y); }`)
+vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y); }${SKY_GLSL}`)
         .replace('#include <map_fragment>', `
   vec2 w = vG + off; w = vec2(turn.x * w.x - turn.y * w.y, turn.y * w.x + turn.x * w.y); vec2 q = vec2(w.x, -w.y);
   vec2 a1 = q / 1.3, a2 = rot(q, 0.65) / 1.75 + 0.37, b1 = q / 2.0, b2 = rot(q, -0.8) / 2.6 + 0.21;
@@ -110,12 +113,11 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   diffuseColor.rgb = mix(cb, ca, moss) * (0.72 + 0.6 * z2.r);
   float dm = length(vG - mid);
   diffuseColor.a = 1.0 - smoothstep(0.36, 0.64, smoothstep(13.0, 35.0, dm) + 1.0 * (z2.r - 0.5));
-  if (diffuseColor.a < 0.004) discard;`)
-        .replace('#include <normal_fragment_maps>', `
+  if (diffuseColor.a < 0.004) discard;
   vec3 nn = mix(texture2D(nB, b1).xyz, texture2D(nA, a1).xyz, moss) * 2.0 - 1.0;
   if (t > 0.0) { vec3 n2 = mix(texture2D(nB, b2).xyz, texture2D(nA, a2).xyz, moss) * 2.0 - 1.0; n2.xy = rot(n2.xy, mix(0.8, -0.65, moss)); nn = mix(nn, n2, t); }
   nn = normalize(nn * vec3(1.3, 1.3, 1.0));
-  { vec2 h = vec2(nn.x, -nn.y); h = vec2(turn.x * h.x + turn.y * h.y, -turn.y * h.x + turn.x * h.y); normal = normalize(mat3(viewMatrix) * vec3(h.x, nn.z, h.y)); }`);
+  { vec2 h = vec2(nn.x, -nn.y); h = vec2(turn.x * h.x + turn.y * h.y, -turn.y * h.x + turn.x * h.y); vec3 L = skyD(vec3(h.x, nn.z, h.y)); float gz = 1.0 - clamp(cameraPosition.y / length(cameraPosition - vec3(vG.x, 0.0, vG.y)), 0.0, 1.0); diffuseColor.rgb = (diffuseColor.rgb * 1.035 + 0.0045 + 0.012 * gz * gz * gz * gz) * L; }`);
     };
     const g = this.floor = new THREE.Mesh(new THREE.CircleGeometry(38, 48).rotateX(-Math.PI / 2), m);
     g.position.y = -0.003; g.renderOrder = -1;
@@ -233,13 +235,13 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     if (best !== this.nearT) {
       this.unnear();
       if (!best) return;
-      const N = 112, M = 190, n = (N + 1) * (M + 1);
+      const N = this.o.mobile ? 88 : 112, M = this.o.mobile ? 140 : 190, n = (N + 1) * (M + 1);
       this.nearT = best;
-      this.job = { t: best, j: 0, N, M, pos: new Float32Array(n * 3), uv: new Float32Array(n * 2), col: new Float32Array(n * 3), ax: new Float32Array(n * 3) };
+      this.job = { t: best, j: 0, N, M, pos: new Float32Array(n * 3), uv: new Float32Array(n * 2), col: new Float32Array(n * 3), ax: new Float32Array(n * 3), nor: new Float32Array(n * 3), jn: 0 };
     }
     const J = this.job; if (!J) return;
-    const { t, N, M } = J, k = t.kind, { rep, tileV, relief, disp } = this.o, o = { kind: k, r: t.r, H: t.H, c0: SHAPE[k].c0 * t.H }, R = rep(k, t.r), rl = relief(k), tv = tileV(k), t0 = performance.now();
-    for (; J.j <= M && performance.now() - t0 < 3; J.j++) {
+    const { t, N, M } = J, k = t.kind, { rep, tileV, relief, disp } = this.o, o = { kind: k, r: t.r, H: t.H, c0: SHAPE[k].c0 * t.H }, R = rep(k, t.r), rl = relief(k), tv = tileV(k), t0 = performance.now(), slot = this.o.mobile ? 1.5 : 3;
+    for (; J.j <= M && performance.now() - t0 < slot; J.j++) {
       const h = 3 * J.j / M, s = sweep(h), rr = trunkAt(o, h), dark = h < 0.8 ? 0.62 + 0.38 * h / 0.8 : 1, e = Math.min(1, (3 - h) / 0.25);
       for (let i = 0, c = J.j * (N + 1); i <= N; i++, c++) {
         const a = 6.283185 * i / N, u = i / N * R, v = (h + 5) / tv, q = rr * (1 + 0.012 * Math.cos(2 * a + t.ph)) + rl * (disp(k, u, v) - 0.75) * e - 0.25 * rl * (1 - e) + 0.0004 * e, w = t.tone * dark * (0.94 + 0.1 * Math.sin(h * 1.7 + a + t.ph)), x = q * Math.cos(a), y = q * Math.sin(a);
@@ -247,10 +249,19 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
       }
     }
     if (J.j <= M) return;
+    // normali dalla griglia stessa, anche queste un pezzetto per immagine: calcolarle tutte insieme dava uno scatto
+    const Q = J.pos, W = N + 1;
+    for (; J.jn <= M && performance.now() - t0 < slot; J.jn++) for (let i = 0; i <= N; i++) {
+      const j = J.jn, a = 3 * (j * W + (i === N ? 1 : i + 1)), b = 3 * (j * W + (i === 0 ? N - 1 : i - 1)), c = 3 * (Math.min(M, j + 1) * W + i), d = 3 * (Math.max(0, j - 1) * W + i);
+      const ux = Q[a] - Q[b], uy = Q[a + 1] - Q[b + 1], uz = Q[a + 2] - Q[b + 2], vx = Q[c] - Q[d], vy = Q[c + 1] - Q[d + 1], vz = Q[c + 2] - Q[d + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1, k3 = 3 * (j * W + i);
+      J.nor[k3] = nx / l; J.nor[k3 + 1] = ny / l; J.nor[k3 + 2] = nz / l;
+    }
+    if (J.jn <= M) return;
     this.job = null;
     if (!this.nearIx) { const ix = []; for (let j = 0; j < M; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + N + 1; ix.push(a, a + 1, b, b, a + 1, b + 1); } this.nearIx = new THREE.Uint16BufferAttribute(ix, 1); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(J.pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(J.uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(J.col, 3)); g.setAttribute('ax', new THREE.BufferAttribute(J.ax, 3)); g.setIndex(this.nearIx);
-    g.computeVertexNormals(); this.seam(g, N, M + 1);
+    g.setAttribute('normal', new THREE.BufferAttribute(J.nor, 3));
     this.nearM = new THREE.Mesh(g, this.bark(k)); t.g.children[0].add(this.nearM);
     // il fusto semplice comincia sotto la cima del pezzo dettagliato (anelli 0; 0,8; 1,6; 2,1; 2,6 m...)
     t.g.children[0].children[0].geometry.setDrawRange(4 * 32 * 6, Infinity);

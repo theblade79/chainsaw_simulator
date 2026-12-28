@@ -14,6 +14,7 @@
 // la copertura vera di quelli che rappresenta (vedi Sawdust); il loro volume va nel mucchio.
 import * as THREE from 'three';
 import { GRAV } from './physics.js';
+import { TURN, skyAt, SKY_GLSL, VERT_LIGHT, noiseTile, VN_GLSL } from './luce.js';
 
 // otturatore di un telefono alla luce del giorno: nel video dell'abbattimento le scaglie si vedono quasi ferme, come
 // trattini lunghi due o tre volte il truciolo
@@ -66,39 +67,36 @@ function segBox(a, b, box) {
   return t0;
 }
 
+// Luce dei trucioli: quella del cielo misurata una volta sola (vedi luce.js). Il riflesso (5%, superficie ruvida) è la stessa
+// luce vista nella direzione riflessa
+// I trucioli in volo girano su sé stessi: in media sono illuminati come una superficie rivolta un po' in su e un po' verso chi
+// guarda. La luce è quindi la stessa per tutti: si calcola una volta per immagine
+const FLY = { ...TURN, luD: { value: new THREE.Vector3() }, luS: { value: new THREE.Vector3() }, shutter: { value: SHUTTER } };
+function flyLight(cam) {
+  const e = cam.matrixWorld.elements, n = [0.4 * e[8], 0.6 + 0.4 * e[9], 0.4 * e[10]], l = Math.hypot(...n); for (let i = 0; i < 3; i++) n[i] /= l;
+  const v = [e[8], e[9], e[10]], d = 2 * (n[0] * v[0] + n[1] * v[1] + n[2] * v[2]);
+  FLY.luD.value.fromArray(skyAt(...n)); FLY.luS.value.fromArray(skyAt(d * n[0] - v[0], d * n[1] - v[1], d * n[2] - v[2]).map((x) => 0.05 * x));
+}
+const flyMat = (vertexShader, fragmentShader) => new THREE.ShaderMaterial({ uniforms: FLY, vertexShader, fragmentShader, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 function streakMaterial() {
-  const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-  m.onBeforeCompile = (sh) => {
-    sh.uniforms.shutter = { value: SHUTTER };
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>
+  return flyMat(`${VERT_LIGHT}
 attribute vec3 iPos; attribute vec3 iVel; attribute vec3 iSize; attribute vec3 iCol; attribute float iW; attribute float iSeed;
-uniform float shutter; varying vec3 vCol; varying float vA; varying vec2 vQ; varying float vDust;`)
-      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 0.0, 1.0);')
-      // i trucioli girano su se stessi: in media sono illuminati come una superficie rivolta un po' in su e un po'
-      // verso chi guarda
-      .replace('#include <defaultnormal_vertex>', 'vec3 transformedNormal = normalize(mat3(viewMatrix) * vec3(0.0, 0.6, 0.0) + vec3(0.0, 0.0, 0.4));')
-      .replace('#include <project_vertex>', `
+uniform float shutter; uniform vec3 luD, luS; varying vec3 vC; varying float vA; varying vec2 vQ; varying float vDust;
+void main() {
   vec3 dsp = iVel * shutter;
   vec4 pa = viewMatrix * vec4(iPos - 0.5 * dsp, 1.0), pb = viewMatrix * vec4(iPos + 0.5 * dsp, 1.0);
   vec2 ax = pb.xy - pa.xy; float L = length(ax);
   // una scaglia lenta si vede ferma e rotola su se stessa: a volte larga, a volte di taglio
   float tum = iSeed + dot(iPos, vec3(9.0, 7.0, 11.0)), slow = iSize.z > 0.0 && L < 0.6 * iSize.x ? 1.0 : 0.0;
   vec2 dn = slow > 0.5 ? vec2(cos(tum), sin(tum)) : L > 1e-7 ? ax / L : vec2(1.0, 0.0), pn = vec2(-dn.y, dn.x);
-  vec4 mvPosition = mix(pa, pb, position.x + 0.5);
-  mvPosition.xy += dn * position.x * iSize.x + pn * position.y * iSize.y * (slow > 0.5 ? 0.35 + 0.65 * abs(sin(tum * 1.7 + iSeed)) : 1.0);
-  gl_Position = projectionMatrix * mvPosition;
+  vec4 mv = mix(pa, pb, position.x + 0.5);
+  mv.xy += dn * position.x * iSize.x + pn * position.y * iSize.y * (slow > 0.5 ? 0.35 + 0.65 * abs(sin(tum * 1.7 + iSeed)) : 1.0);
+  gl_Position = projectionMatrix * mv;
   vA = clamp(iW * iSize.x / (iSize.x + length(dsp)), 0.0, 1.0) * abs(iSize.z);
   vDust = iSize.z < 0.0 ? 1.0 : 0.0;
-  vCol = iCol * (slow > 0.5 ? 0.85 + 0.35 * abs(cos(tum * 1.7 + iSeed)) : 1.0); vQ = position.xy * 2.0;`);
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vCol; varying float vA; varying vec2 vQ; varying float vDust;')
-      .replace('#include <color_fragment>', `diffuseColor.rgb = vCol;
-  float shape = vDust > 0.5 ? smoothstep(1.0, 0.0, length(vQ)) : smoothstep(1.0, 0.45, abs(vQ.y)) * smoothstep(1.0, 0.7, abs(vQ.x));
-  diffuseColor.a *= vA * shape;
-  if (diffuseColor.a < 0.003) discard;`);
-  };
-  return m;
+  vC = shown(iCol * (slow > 0.5 ? 0.85 + 0.35 * abs(cos(tum * 1.7 + iSeed)) : 1.0) * luD + luS); vQ = position.xy * 2.0;
+}`, `varying vec3 vC; varying float vA; varying vec2 vQ; varying float vDust;
+void main() { gl_FragColor = vec4(vC, vA * (vDust > 0.5 ? smoothstep(1.0, 0.0, length(vQ)) : smoothstep(1.0, 0.45, abs(vQ.y)) * smoothstep(1.0, 0.7, abs(vQ.x)))); }`);
 }
 
 // Compagni di un truciolo disegnato: i trucioli veri che rappresenta si disegnano sulla scheda grafica, VEIL per ogni
@@ -107,19 +105,15 @@ uniform float shutter; varying vec3 vCol; varying float vA; varying vec2 vQ; var
 // ±15%. Ognuno porta la copertura di (compagni veri / VEIL) trucioli (iW), così la copertura totale è quella vera.
 // Il seme (iSeed) è del truciolo del campione: i compagni restano gli stessi da un fotogramma all'altro.
 function veilMaterial(K) {
-  const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-  m.onBeforeCompile = (sh) => {
-    sh.uniforms.shutter = { value: SHUTTER };
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>
+  return flyMat(`${VERT_LIGHT}
 attribute vec3 iPos; attribute vec3 iVel; attribute vec3 iSize; attribute vec3 iCol; attribute float iW; attribute float iH; attribute float iSeed;
-uniform float shutter; varying vec3 vCol; varying float vA; varying vec2 vQ;
-vec3 hv(float n) { return fract(sin(vec3(n, n + 1.31, n + 2.77)) * vec3(43758.5453, 22578.1459, 19642.3490)); }`)
-      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 0.0, 1.0);')
-      .replace('#include <defaultnormal_vertex>', 'vec3 transformedNormal = normalize(mat3(viewMatrix) * vec3(0.0, 0.6, 0.0) + vec3(0.0, 0.0, 0.4));')
-      .replace('#include <project_vertex>', `
-  float kc = float(gl_InstanceID % ${K}), sd = iSeed * 7.31 + kc * 13.7;
-  vec3 r1 = hv(sd), r2 = hv(sd + 5.3), r3 = hv(sd + 9.1);
+uniform float shutter; uniform vec3 luD, luS; varying vec3 vC; varying float vA; varying vec2 vQ;
+// tre numeri a caso per volta, con soli interi (pcg3d)
+vec3 rn(uvec3 v) { v = v * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; return vec3(v) * (1.0 / 4294967296.0); }
+void main() {
+  if (iW <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vC = vec3(0.0); vA = 0.0; vQ = vec2(0.0); return; }
+  uvec3 sd = uvec3(floatBitsToUint(iSeed), uint(gl_InstanceID % ${K}), 7u);
+  vec3 r1 = rn(sd), r2 = rn(sd + uvec3(0u, 0u, 1u)), r3 = rn(sd + uvec3(0u, 0u, 2u));
   vec3 P = iPos + (r1 - r2) * iH;
   vec2 sz = iSize.xy * (0.6 + 0.8 * r3.x);
   vec3 dsp = iVel * shutter;
@@ -127,18 +121,13 @@ vec3 hv(float n) { return fract(sin(vec3(n, n + 1.31, n + 2.77)) * vec3(43758.54
   vec2 ax = pb.xy - pa.xy; float L = length(ax);
   // da fermo o quasi un truciolo è girato a caso
   vec2 dn = L > 2e-3 ? ax / L : vec2(cos(r3.y * 6.2832), sin(r3.y * 6.2832)), pn = vec2(-dn.y, dn.x);
-  vec4 mvPosition = mix(pa, pb, position.x + 0.5);
-  mvPosition.xy += dn * position.x * sz.x + pn * position.y * sz.y;
-  gl_Position = iW > 0.0 ? projectionMatrix * mvPosition : vec4(2.0, 2.0, 2.0, 1.0);
+  vec4 mv = mix(pa, pb, position.x + 0.5);
+  mv.xy += dn * position.x * sz.x + pn * position.y * sz.y;
+  gl_Position = projectionMatrix * mv;
   vA = clamp(iW * sz.x / (sz.x + L), 0.0, 1.0);
-  vCol = iCol * (0.85 + 0.3 * r3.z); vQ = position.xy * 2.0;`);
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vCol; varying float vA; varying vec2 vQ;')
-      .replace('#include <color_fragment>', `diffuseColor.rgb = vCol;
-  diffuseColor.a *= vA * smoothstep(1.0, 0.45, abs(vQ.y)) * smoothstep(1.0, 0.7, abs(vQ.x));
-  if (diffuseColor.a < 0.003) discard;`);
-  };
-  return m;
+  vC = shown(iCol * (0.85 + 0.3 * r3.z) * luD + luS); vQ = position.xy * 2.0;
+}`, `varying vec3 vC; varying float vA; varying vec2 vQ;
+void main() { gl_FragColor = vec4(vC, vA * smoothstep(1.0, 0.45, abs(vQ.y)) * smoothstep(1.0, 0.7, abs(vQ.x))); }`);
 }
 
 // Trucioli a terra. Piastrella di 24 cm: scaglie arricciate di 3-14 mm, schegge e pezzetti di corteccia, coi colori della
@@ -148,7 +137,7 @@ let CT = null;
 function chipTex() {
   if (CT) return CT;
   const tl = new THREE.TextureLoader(), T = (u, srgb) => { const t = tl.load(u); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return { value: t }; };
-  CT = { sCol: T('tex/trucioli_col.jpg', true), sNor: T('tex/trucioli_nor.jpg'), sRank: T('tex/trucioli_rango.png') };
+  CT = { sCol: T('tex/trucioli_col.jpg', true), sNor: T('tex/trucioli_nor.jpg'), sRank: T('tex/trucioli_rango.png'), vnT: { value: noiseTile() } };
   CT.sRank.value.magFilter = THREE.NearestFilter;
   return CT;
 }
@@ -159,8 +148,7 @@ uniform sampler2D shMap; uniform vec3 shBox; uniform float shK, shD;
 float contactShade(vec2 p) { vec2 u = (p - shBox.xy) / shBox.z * 0.5 + 0.5; vec2 e = step(abs(u - 0.5), vec2(0.5)); return shD * (1.0 - texture2D(shMap, u).a * shK * e.x * e.y); }`;
 const CHIPS_GLSL = `
 uniform vec3 tint; uniform sampler2D sCol, sNor, sRank;
-float hsh2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float vn2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hsh2(i), hsh2(i + vec2(1.0, 0.0)), f.x), mix(hsh2(i + vec2(0.0, 1.0)), hsh2(i + 1.0), f.x), f.y); }
+${VN_GLSL}
 ${SHADE_GLSL}
 // p: punto a terra (m), h: spessore dello strato (m). Due copie della piastrella, girate e sfalsate, scelte a chiazze: la
 // ripetizione non si vede. Dove lo strato è sottile si vedono solo i trucioli arrivati per primi, uno per uno, e fra loro
@@ -177,27 +165,29 @@ ${SHADE_GLSL}
   diffuseColor.rgb = mix(vec3(0.018, 0.014, 0.010), tint * cc, cover / max(diffuseColor.a, 1e-3)) * csh; \
   if (diffuseColor.a < 0.02) discard;
 #define CHIPN(wn0) vec3 dn = texture2D(sNor, suv).xyz * 2.0 - 1.0; dn.xy = pick > 0.5 ? dn.xy : vec2(-dn.y, dn.x); \
-  normal = normalize((viewMatrix * vec4(normalize((wn0) + vec3(dn.x, 0.0, dn.y) * 1.3), 0.0)).xyz);
+  vec3 wn = normalize((wn0) + vec3(dn.x, 0.0, dn.y) * 1.3), vv = normalize(cameraPosition - vP); \
+  gl_FragColor = vec4(diffuseColor.rgb * skyD(wn) + 0.05 * csh * skyD(reflect(-vv, wn)), diffuseColor.a);
 `;
+const groundMat = (uniforms, vertexShader, fragmentShader, more = {}) => new THREE.ShaderMaterial({ uniforms: { ...TURN, ...uniforms }, vertexShader, fragmentShader: SKY_GLSL + CHIPS_GLSL + fragmentShader, transparent: true, ...more });
 // segatura rimasta attorno a un ceppo (raggio r del fusto, m): la stessa, fitta al ceppo e sempre più rada
 export function chipPatch(r, tint) {
-  const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, transparent: true, depthWrite: false }), seed = new THREE.Vector3(rand() * 5, rand() * 5, r);
-  mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, chipTex(), SHADE);
-    sh.uniforms.tint = { value: tint.clone() };
-    sh.uniforms.seed = { value: seed };
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vXZ;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vXZ = position.xz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vXZ; uniform vec3 seed;\n${CHIPS_GLSL}`)
-      .replace('#include <color_fragment>', `float csh = shD * 0.9, a0 = atan(vXZ.y, vXZ.x), rr = length(vXZ) - seed.z;
+  const mat = groundMat({ ...chipTex(), ...SHADE, tint: { value: tint.clone() }, seed: { value: new THREE.Vector3(rand() * 5, rand() * 5, r) } },
+    'varying vec2 vXZ; varying vec3 vP; void main() { vXZ = position.xz; vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+    `varying vec2 vXZ; varying vec3 vP; uniform vec3 seed;
+void main() {
+  float csh = shD * 0.9, a0 = atan(vXZ.y, vXZ.x), rr = length(vXZ) - seed.z;
+  if (rr > 0.75) discard;
+  vec4 diffuseColor = vec4(1.0);
   // più da una parte (dove usciva il getto) e a chiazze
   float hh = 0.010 * exp(-rr / (0.10 + 0.16 * (0.5 + 0.5 * cos(a0 - seed.x)))) * (0.25 + 1.1 * vn2(vXZ * 7.0 + seed.xy)) * smoothstep(1.0, 0.6, rr / 0.75);
   vec2 q0 = vXZ + seed.xy;
-  CHIPS(q0, hh)`)
-      .replace('#include <normal_fragment_maps>', 'CHIPN(vec3(0.0, 1.0, 0.0))');
-  };
-  mat.customProgramCacheKey = () => 'chipPatch';
+  CHIPS(q0, hh)
+  CHIPN(vec3(0.0, 1.0, 0.0))
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`, { depthWrite: false });
   const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).scale(2 * r + 1.5, 1, 2 * r + 1.5), mat);
-  m.renderOrder = 1; m.receiveShadow = true;
+  m.renderOrder = 1;
   return m;
 }
 // Mucchio a terra: griglia di altezze. Ogni truciolo che arriva aggiunge il suo volume sciolto; dove la pendenza supera
@@ -212,48 +202,51 @@ class Pile {
     this.nz = Math.round(3.4 / this.cell) + 1;
     this.h = new Float32Array(this.nx * this.nz);
     this.active = 0;
+    this.j0 = this.nz; this.j1 = -1;
     this.tex = new THREE.DataTexture(this.h, this.nx, this.nz, THREE.RedFormat, THREE.FloatType);
     this.tex.magFilter = this.tex.minFilter = THREE.NearestFilter;
     this.tex.needsUpdate = true;
     const g = new THREE.PlaneGeometry((this.nx - 1) * this.cell, (this.nz - 1) * this.cell, this.nx - 1, this.nz - 1).rotateX(-Math.PI / 2);
     g.translate(this.x0 + (this.nx - 1) * this.cell / 2, 0, this.z0 + (this.nz - 1) * this.cell / 2);
     this.tint = { value: new THREE.Color(1, 1, 1) };
-    const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, transparent: true });
-    mat.onBeforeCompile = (sh) => {
-      sh.uniforms.hMap = { value: this.tex };
-      sh.uniforms.grid = { value: new THREE.Vector4(this.x0, this.z0, this.cell, 0) };
-      sh.uniforms.dims = { value: new THREE.Vector2(this.nx, this.nz) };
-      sh.uniforms.tint = this.tint;
-      Object.assign(sh.uniforms, chipTex(), SHADE);
-      sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform sampler2D hMap; uniform vec4 grid; uniform vec2 dims; varying float vH; varying vec2 vXZ; varying vec3 vWN;')
-        .replace('#include <beginnormal_vertex>', `
-  ivec2 t = ivec2(round((position.x - grid.x) / grid.z), round((position.z - grid.y) / grid.z));
-  ivec2 hi = ivec2(dims) - 1;
+    const mat = groundMat({ ...chipTex(), ...SHADE, tint: this.tint, hMap: { value: this.tex }, grid: { value: new THREE.Vector4(this.x0, this.z0, this.cell, 0) }, dims: { value: new THREE.Vector2(this.nx, this.nz) } }, `
+uniform sampler2D hMap; uniform vec4 grid; uniform vec2 dims; varying float vH; varying vec2 vXZ; varying vec3 vWN, vP;
+void main() {
+  ivec2 t = ivec2(round((position.x - grid.x) / grid.z), round((position.z - grid.y) / grid.z)), hi = ivec2(dims) - 1;
   float hC = texelFetch(hMap, t, 0).r;
   float hL = texelFetch(hMap, clamp(t - ivec2(1, 0), ivec2(0), hi), 0).r, hR = texelFetch(hMap, clamp(t + ivec2(1, 0), ivec2(0), hi), 0).r;
   float hD = texelFetch(hMap, clamp(t - ivec2(0, 1), ivec2(0), hi), 0).r, hU = texelFetch(hMap, clamp(t + ivec2(0, 1), ivec2(0), hi), 0).r;
-  vec3 objectNormal = normalize(vec3(hL - hR, 2.0 * grid.z, hD - hU)); vWN = objectNormal;`)
-        .replace('#include <begin_vertex>', 'vec3 transformed = position + vec3(0.0, hC + 4e-4, 0.0); vH = hC; vXZ = position.xz;');
-      sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>
-varying float vH; varying vec2 vXZ; varying vec3 vWN;
-${CHIPS_GLSL}`)
-        .replace('#include <color_fragment>', `
+  vWN = normalize(vec3(hL - hR, 2.0 * grid.z, hD - hU));
+  vP = position + vec3(0.0, hC + 4e-4, 0.0); vH = hC; vXZ = position.xz;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
+}`, `
+varying float vH; varying vec2 vXZ; varying vec3 vWN, vP;
+void main() {
+  // fuori dallo strato non c'è niente da disegnare
+  if (vH < 2e-5) discard;
+  vec4 diffuseColor = vec4(1.0);
   float csh = contactShade(vXZ);
-  CHIPS(vXZ, vH)`)
-        .replace('#include <normal_fragment_maps>', `
-  CHIPN(vWN)`);
-    };
+  CHIPS(vXZ, vH)
+  CHIPN(vWN)
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`);
     this.mesh = new THREE.Mesh(g, mat);
     this.mesh.frustumCulled = false;
-    this.mesh.receiveShadow = true;
     scene.add(this.mesh);
+    this.rows();
   }
   reset() {
     this.h.fill(0);
     this.tex.needsUpdate = true;
     this.active = 0;
+    this.j0 = this.nz; this.j1 = -1; this.rows();
+  }
+  // si disegnano solo le righe della griglia dove c'è segatura
+  rows() {
+    const g = this.mesh.geometry, a = Math.max(0, this.j0 - 2), b = Math.min(this.nz - 1, this.j1 + 2), k = (this.nx - 1) * 6;
+    this.any = this.j1 >= 0;
+    g.setDrawRange(this.any ? a * k : 0, this.any ? (b - a) * k : 0);
   }
   height(x, z) {
     const i = Math.round((x - this.x0) / this.cell), j = Math.round((z - this.z0) / this.cell);
@@ -269,13 +262,16 @@ ${CHIPS_GLSL}`)
     H[(j + 1) * n + i] += dh * (1 - ax) * az;
     H[(j + 1) * n + i + 1] += dh * ax * az;
     this.active = 1.5;
+    if (j < this.j0) this.j0 = j;
+    if (j + 1 > this.j1) this.j1 = j + 1;
   }
   // scivolamento: fra due celle vicine la differenza di quota non supera cella·tan(angolo di riposo)
   relax(dt) {
     if (this.active <= 0) return;
     this.active -= dt;
+    this.j0 = Math.max(0, this.j0 - 1); this.j1 = Math.min(this.nz - 1, this.j1 + 1); this.rows();
     const H = this.h, n = this.nx, m = this.nz, lim = REPOSE * this.cell;
-    for (let pass = 0; pass < 2; pass++) for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+    for (let pass = 0; pass < 2; pass++) for (let j = this.j0; j <= Math.min(m - 1, this.j1); j++) for (let i = 0; i < n; i++) {
       const k = j * n + i, h0 = H[k];
       if (h0 <= 0) continue;
       if (i + 1 < n) { const d = h0 - H[k + 1]; if (Math.abs(d) > lim) { const q = (Math.abs(d) - lim) * 0.25 * Math.sign(d); H[k] -= q; H[k + 1] += q; } }
@@ -315,6 +311,7 @@ export class Sawdust {
     this.maxRest = mobile ? 12000 : 30000;
     this.rate = mobile ? 24000 : 45000; // trucioli del campione al secondo, al massimo
     this.restRate = mobile ? 5000 : 12000; // scaglie posate disegnate al secondo, al massimo
+    this.load = 1; // quota della nuvola disegnata davvero (cala se il telefono rallenta: ogni truciolo ne vale di più)
     const N = this.maxAir, K = this.K = 8; // compagni disegnati per ogni truciolo del campione
     const q = new THREE.PlaneGeometry(1, 1);
     const dyn = (n) => new THREE.InstancedBufferAttribute(new Float32Array(N * n), n).setUsage(THREE.DynamicDrawUsage);
@@ -353,14 +350,19 @@ export class Sawdust {
     // scaglie posate (in cima al mucchio e sul tronco): le ultime arrivate, ognuna nella sua posizione
     // scaglia: nastro ad arco in 4 tratti; scala x = lunghezza, y = altezza dell'arco (da quasi piatta a ricciolo),
     // z = larghezza. Sotto, spostata di lato, la sua ombra a terra (due triangoli scuri)
-    this.rest = new THREE.InstancedMesh(flakeGeometry(), new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide, vertexColors: true }), this.maxRest);
-    this.rest.material.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, SHADE);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying float vSh;${SHADE_GLSL}`).replace('#include <color_vertex>', '#include <color_vertex>\n vSh = position.y < 0.02 ? 0.12 : 1.0; vec4 w0 = instanceMatrix[3]; vColor.rgb *= w0.y < 0.1 ? contactShade(w0.xz) : 1.0;');
-      // l'ombra non riflette il cielo
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSh;').replace('#include <opaque_fragment>', 'outgoingLight *= vSh;\n#include <opaque_fragment>');
-    };
-    this.rest.receiveShadow = true;
+    this.rest = new THREE.InstancedMesh(flakeGeometry(), new THREE.ShaderMaterial({ uniforms: { ...SHADE, ...TURN }, side: THREE.DoubleSide, vertexColors: true,
+      vertexShader: `${VERT_LIGHT}${SHADE_GLSL}
+varying vec3 vC;
+void main() {
+  mat3 im = mat3(instanceMatrix); vec4 w = instanceMatrix * vec4(position, 1.0), w0 = instanceMatrix[3];
+  vec3 n = normalize(im * (normal / vec3(dot(im[0], im[0]), dot(im[1], im[1]), dot(im[2], im[2])))), v = normalize(cameraPosition - w.xyz);
+  if (dot(n, v) < 0.0) n = -n;
+  // la faccia in basso è l'ombra sul terreno: scura, non riflette il cielo
+  float k = w0.y < 0.1 ? contactShade(w0.xz) : 1.0, sh = position.y < 0.02 ? 0.12 : 1.0;
+  vC = shown((color * instanceColor * k * skyD(n) + 0.05 * k * skyD(reflect(-v, n))) * sh);
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`, fragmentShader: 'varying vec3 vC; void main() { gl_FragColor = vec4(vC, 1.0); }' }), this.maxRest);
+    this.rest.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * this.maxRest).fill(1), 3);
     this.restDirty = 0;
     this.restN = 0;
     this.rest.count = 0;
@@ -386,6 +388,8 @@ export class Sawdust {
     this.tmp = new THREE.Vector3();
     this.dirty = true;
   }
+  // luce dei trucioli in volo per questa inquadratura
+  light(camera) { flyLight(camera); }
   get meshes() { return [this.air, this.veil, this.rest, this.pile.mesh]; }
   get airborne() { return this.n; }
   reset(tint) {
@@ -474,8 +478,8 @@ export class Sawdust {
     // quanti disegnarne: al massimo rate al secondo, e meno quando lo spazio per i trucioli in volo si riempie (in modo
     // da riempire il posto libero in non meno di 0,3 s), così il campione si dirada con continuità invece di
     // interrompersi; ogni disegnato rappresenta allora più trucioli veri
-    const nReal = vol / (meanLW * th), free = Math.max(0, this.maxAir - this.n - 200);
-    const nRate = Math.min(nReal, 0.5 * this.rate * dt, 0.5 * free * dt / 0.3);
+    const nReal = vol / (meanLW * th), free = Math.max(0, this.maxAir * this.load - this.n - 200);
+    const nRate = Math.min(nReal, 0.5 * this.rate * this.load * dt, 0.5 * free * dt / 0.3);
     this.carry[kd] += nRate;
     const n = Math.floor(this.carry[kd]);
     this.carry[kd] -= n;
