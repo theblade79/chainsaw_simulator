@@ -18,7 +18,7 @@ void main() {
   vec2 P = box.xy + (vUv * 2.0 - 1.0) * box.z; float V = 1.0;
   for (int i = 0; i < ${MAXC}; i++) {
     if (i >= nC) break;
-    vec4 A = cA[i], B = cB[i]; float ra = abs(A.w), rb = abs(B.w), ya = max(A.y, 0.012), yb = max(B.y, 0.012);
+    vec4 A = cA[i], B = cB[i]; float tr = 1.0; if (A.w > 5.0) { tr = 0.4; A.w -= 10.0; B.w -= 10.0; } float ra = abs(A.w), rb = abs(B.w), ya = max(A.y, 0.012), yb = max(B.y, 0.012);
     // la capsula vista da P, nel piano delle pendenze: una striscia da a a b
     vec2 a = (A.xz - P) / ya, b = (B.xz - P) / yb, d = b - a; float L = length(d); vec2 e = L > 1e-3 ? d / L : vec2(1.0, 0.0), n = vec2(-e.y, e.x);
     // altezza e raggio nel punto della striscia più vicino allo zenit, da cui viene più luce
@@ -30,7 +30,7 @@ void main() {
     vec3 ax = B.xyz - A.xyz; float g = dot(ax.xz, e) / max(length(ax), 1e-4), fe = sqrt(max(0.0, 1.0 - g * g));
     float t0 = dot(a, e) - (A.w > 0.0 ? 0.85 : fe) * ra / ya, t1 = dot(b, e) + (B.w > 0.0 ? 0.85 : fe) * rb / yb, F = 0.0;
 ${SKY_LOBI.map(([w, x, z, s]) => `    { vec2 c = vec2(${f3(x)}, ${f3(z)}); float cn = dot(c, n), ce = dot(c, e); F += ${f3(w)} * (gs((hi - cn) * ${f3(1 / s)}) - gs((lo - cn) * ${f3(1 / s)})) * (gs((t1 - ce) * ${f3(1 / s)}) - gs((t0 - ce) * ${f3(1 / s)})); }`).join('\n')}
-    V *= 1.0 - clamp(F, 0.0, 1.0);
+    V *= 1.0 - tr * clamp(F, 0.0, 1.0);
   }
   // fusto in piedi: uno spicchio di cielo largo quanto lo si vede da P, dal suolo fino alla chioma
   if (fusto.z > 0.0) V *= 1.0 - asin(min(1.0, fusto.z / max(length(P - fusto.xy), 1e-3))) / 3.1416;
@@ -53,7 +53,7 @@ export class OmbraCielo {
     this.scene = new THREE.Scene(); this.cam = new THREE.Camera(); const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat); q.frustumCulled = false; this.scene.add(q);
   }
   clear() { this.n = 0; const u = this.mat.uniforms; u.fusto.value.set(0, 0, 0); u.bordo.value.set(0, 0, 0, 0); u.primo.value.set(0, 0, 0, 0); }
-  // capsula da a a b; raggio negativo = estremo piano
+  // capsula da a a b; raggio negativo = estremo piano; raggio + 10 = fronda, che copre il 40% della luce
   add(a, b, ra, rb = ra) { if (this.n < MAXC) { this.A[this.n].set(a.x, a.y, a.z, ra); this.B[this.n++].set(b.x, b.y, b.z, rb); } }
   draw(renderer, target, cx, cz, hw) {
     const u = this.mat.uniforms; u.nC.value = this.n; u.box.value.set(cx, cz, hw);

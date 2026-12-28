@@ -542,7 +542,7 @@ void main() {
     const log = env.log, saw = env.saw, ca = Math.cos(saw.a), sa = Math.sin(saw.a);
     this.pose = saw;
     this.vert = !!env.vertical;
-    const vt = this.vert, trunk = env.trunk;
+    const vt = this.vert, trunk = env.trunk, body = env.body && env.body.n ? env.body : null;
     // pianta: righe = assi del piano della barra (ex, ey, normale) nel mondo; origine sull'asse del fusto a quota T0
     if (vt) { const E = env.E; this.T = [E[0], E[2], -E[1], E[3], E[5], -E[4], E[6], E[8], -E[7]]; this.T0 = env.z; }
     const T = this.T, T0 = this.T0;
@@ -654,6 +654,25 @@ void main() {
           x = nx * (rr + 1e-3); z = nz * (rr + 1e-3);
           if (vn < 0) { vx -= 1.3 * vn * nx; vz -= 1.3 * vn * nz; }
           vx *= 0.5; vy *= 0.5; vz *= 0.5;
+        }
+      }
+      // Chi tiene la motosega: capsule di gambe, busto e braccia. I vestiti sono morbidi: il truciolo perde quasi tutta la velocità e
+      // cade lungo la stoffa. Si controlla tutto il tratto percorso, ogni 7 cm
+      if (body && this.age[i] > 0.03) {
+        const px = P[o], py = P[o + 1], pz = P[o + 2], q = body.box;
+        if (!((x < q[0] && px < q[0]) || (x > q[3] && px > q[3]) || (y > q[4] && py > q[4]) || (z < q[2] && pz < q[2]) || (z > q[5] && pz > q[5]))) {
+          const lx = x - px, ly = y - py, lz = z - pz, n = Math.max(1, Math.min(4, Math.ceil(Math.sqrt(lx * lx + ly * ly + lz * lz) / 0.07))), C = body.c;
+          hit: for (let m = 1; m <= n; m++) {
+            const X = px + lx * m / n, Y = py + ly * m / n, Z = pz + lz * m / n;
+            for (let c = 0; c < body.n * 8; c += 8) {
+              const dx = C[c + 3], dy = C[c + 4], dz = C[c + 5], wx = X - C[c], wy = Y - C[c + 1], wz = Z - C[c + 2], t = Math.max(0, Math.min(1, (wx * dx + wy * dy + wz * dz) * C[c + 7])), ex = wx - dx * t, ey = wy - dy * t, ez = wz - dz * t, d2 = ex * ex + ey * ey + ez * ez, r = C[c + 6];
+              if (d2 >= r * r || d2 < 1e-9) continue;
+              const d = Math.sqrt(d2), nx = ex / d, ny = ey / d, nz = ez / d, vn = vx * nx + vy * ny + vz * nz;
+              x = X + nx * (r - d + 2e-3); y = Y + ny * (r - d + 2e-3); z = Z + nz * (r - d + 2e-3);
+              if (vn < 0) { vx -= 1.1 * vn * nx; vy -= 1.1 * vn * ny; vz -= 1.1 * vn * nz; const s3 = 0.12 * Math.sqrt(vx * vx + vy * vy + vz * vz); vx = vx * 0.3 + (rand() - 0.5) * s3; vy = vy * 0.3 + (rand() - 0.5) * s3; vz = vz * 0.3 + (rand() - 0.5) * s3; }
+              break hit;
+            }
+          }
         }
       }
       P[o] = x; P[o + 1] = y; P[o + 2] = z;

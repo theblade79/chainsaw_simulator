@@ -115,7 +115,9 @@ export class Operatore {
   // Pianta in piedi: postura rispetto alla motosega M, come se la barra puntasse verso +x. Fra motosega coricata (tabP) e diritta (tab) si
   // passa secondo quanto è inclinata davvero. Restituisce di quanto è girata la barra attorno alla verticale (rad)
   local(m, out) {
-    const phi = Math.atan2(m[5], m[9]) / RD, w = ease(clamp((phi - 62) / 26, 0, 1)), oy = m[13];
+    const f0 = Math.atan2(m[5], m[9]), phi = f0 / RD, w = ease(clamp((phi - 62) / 26, 0, 1)), WL = this.rest.L.W, WR = this.rest.R.W, sf = Math.sin(f0), cf = Math.cos(f0);
+    // barra girata in un piano inclinato: la motosega sale o scende da un capo. Conta dove sono le mani, non il muso
+    const oy = m[13] + (1 - w) * 0.5 * (m[1] * (WL.x + WR.x) + (m[5] - sf) * (WL.y + WR.y) + (m[9] - cf) * (WL.z + WR.z));
     if (w < 1) this.lookP(oy, clamp(phi, -45, 62), out);
     if (w > 0) { const q = this.t2 || (this.t2 = new Float64Array(NP)); this.look(-0.25, oy, Math.asin(clamp(m[1], -1, 1)) / RD, q); for (let n = 0; n < NP; n++) out[n] = w < 1 ? out[n] + (q[n] - out[n]) * w : q[n]; }
     return Math.atan2(-m[2], m[0]);
@@ -131,6 +133,9 @@ export class Operatore {
     out[YAW] = this.p[YAW] + wrap((out[YAW] - this.p[YAW]) * RD + eta) / RD;
     return out;
   }
+
+  // il mondo è scorso di dz lungo il tronco (fusto da fare a pezzi): corpo e piedi restano dov'erano rispetto al legno
+  shift(dz) { this.p[PZ] += dz; if (this.to) this.to[1] += dz; for (const f of Object.values(this.feet)) { f.z += dz; f.fz += dz; } if (this.gp) this.gp.z += dz; }
 
   snap() { this.live = this.seen = false; this.low = 0; this.dirs = {}; }
 
@@ -175,9 +180,9 @@ export class Operatore {
   clearTrunk(P, T, M) {
     if (!this.seen) { this.seen = true; return; } // al primo fotogramma il corpo non c'è ancora
     const p = this.p, H = this.H; let bx = 0, bz = 0, bd = 0;
-    for (const k of ['Pelvis', 'Spine1', 'Neck', 'Head']) { const q = H[k], dx = q.x - T.x, dz = q.z - T.z, l = Math.hypot(dx, dz) || 1e-3, d = T.r + 0.17 - l; if (d > bd) { bd = d; bx = dx / l; bz = dz / l; } }
+    for (const k of ['Pelvis', 'Spine1', 'Neck', 'Head', 'L UpperArm', 'R UpperArm']) { const q = H[k], dx = q.x - T.x, dz = q.z - T.z, l = Math.hypot(dx, dz) || 1e-3, d = T.r + (k[1] === ' ' ? 0.08 : 0.17) - l; if (d > bd) { bd = d; bx = dx / l; bz = dz / l; } }
     { const a = _a.set(-0.42, 0.06, -0.09).applyMatrix4(M), u = _b.set(0.42, 0.04, 0).transformDirection(M).multiplyScalar(0.42), h = _c.copy(H.Head); h.y += 0.05; const w = _d.subVectors(h, a); w.addScaledVector(u, -clamp(w.dot(u) / u.lengthSq(), 0, 1)); const l = w.length(), d = 0.25 - l, g = Math.hypot(w.x, w.z); if (d > bd && g > 0.02) { bd = Math.min(d * l / g, 0.12); bx = w.x / g; bz = w.z / g; } }
-    if (bd > 0) { p[PX] += bx * bd; p[PZ] += bz * bd; P.x += bx * bd; P.z += bz * bd; for (const k of ['Spine1', 'Neck', 'Head']) { H[k].x += bx * bd; H[k].z += bz * bd; } }
+    if (bd > 0) { p[PX] += bx * bd; p[PZ] += bz * bd; P.x += bx * bd; P.z += bz * bd; for (const k of ['Spine1', 'Neck', 'Head', 'L UpperArm', 'R UpperArm']) { H[k].x += bx * bd; H[k].z += bz * bd; } }
   }
 
   // braccio: spalla data, polso in W; il gomito gira attorno alla linea spalla-polso (0 = in giù, 90 = in fuori)
@@ -295,6 +300,17 @@ export class Operatore {
     }
     for (const k of B) { if (/Hand|Fore$/.test(k)) continue; const q = R[k]; this.bones[IB[k]].matrixWorld.compose(_a.copy(H0[k]).applyQuaternion(q).negate().add(H[k]), q, one); }
     this.fade(dt, env);
+  }
+
+  // la stessa sagoma per i trucioli che gli arrivano addosso: { n, c: 8 numeri a capsula (a, b - a, raggio, 1 / lunghezza²), box }
+  solid() {
+    const S = this.sol || (this.sol = { n: 0, c: new Float32Array(16 * 8), box: new Float32Array(6) }), c = S.c, q = S.box; S.n = 0; if (!this.on || !this.live) return S;
+    q[0] = q[1] = q[2] = 1e9; q[3] = q[4] = q[5] = -1e9;
+    this.capsules((a, b, ra, rb) => {
+      if (S.n >= 16) return; const o = 8 * S.n++, r = Math.max(ra, rb) * 0.94, d = [b.x - a.x, b.y - a.y, b.z - a.z]; c[o] = a.x; c[o + 1] = a.y; c[o + 2] = a.z; c[o + 3] = d[0]; c[o + 4] = d[1]; c[o + 5] = d[2]; c[o + 6] = r; c[o + 7] = 1 / Math.max(1e-6, d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+      [a.x, a.y, a.z].forEach((v, i) => { const w = v + d[i]; q[i] = Math.min(q[i], v - r, w - r); q[i + 3] = Math.max(q[i + 3], v + r, w + r); });
+    });
+    return S;
   }
 
   // sagoma semplice per l'ombra a terra: f(da, a, raggio, raggio)

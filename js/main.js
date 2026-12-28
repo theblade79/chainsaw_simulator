@@ -1,8 +1,6 @@
 // Taglio 3D — tappa 1: ambiente da foto, tronco con materiali scansionati, barra e catena vere, fisica in metri.
 import * as THREE from 'three';
 import { GroundedSkybox } from 'three/addons/objects/GroundedSkybox.js';
-import { HorizontalBlurShader } from 'three/addons/shaders/HorizontalBlurShader.js';
-import { VerticalBlurShader } from 'three/addons/shaders/VerticalBlurShader.js';
 import { clearBody, planeBasis, inVoid, SAW, species, KH, LOG, Saw, SCENES, setScene, setBar, segMass, segmentAt } from './physics.js';
 import { wedgeBody, Body } from './body.js';
 import { Sawdust, SHADE, chipPatch } from './sawdust.js';
@@ -146,14 +144,12 @@ image('tex/luce_rgbe.png').then((im) => {
 });
 
 // ---------------------------------------------------------------- ombre di contatto (cielo coperto: ombre morbide sotto gli oggetti)
-const CS = { w: 4, h: 4, res: mobile ? 256 : 512, height: 1.4, blur: 1.4, opacity: 1 };
+const CS = { w: 4, h: 4, res: mobile ? 256 : 512, opacity: 1 };
 const shadowGroup = new THREE.Group();
 shadowGroup.position.y = 0.002;
 scene.add(shadowGroup);
 const rtShadow = new THREE.WebGLRenderTarget(CS.res, CS.res);
 rtShadow.texture.generateMipmaps = false;
-const rtBlur = new THREE.WebGLRenderTarget(CS.res, CS.res);
-rtBlur.texture.generateMipmaps = false;
 const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(CS.w, CS.h).rotateX(Math.PI / 2),
   new THREE.MeshBasicMaterial({ map: rtShadow.texture, opacity: CS.opacity, transparent: true, depthWrite: false }));
 shadowPlane.renderOrder = 1;
@@ -165,38 +161,6 @@ rtShadow2.texture.generateMipmaps = false;
 const shadow2 = new THREE.Mesh(new THREE.PlaneGeometry(CS2, CS2).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ map: rtShadow2.texture, transparent: true, depthWrite: false, color: 0 }));
 shadow2.renderOrder = 1; shadow2.scale.y = -1; shadow2.position.y = 0.002; shadow2.visible = false;
 scene.add(shadow2);
-const blurPlane = new THREE.Mesh(new THREE.PlaneGeometry(CS.w, CS.h).rotateX(Math.PI / 2));
-blurPlane.visible = false;
-shadowGroup.add(blurPlane);
-const shadowCam = new THREE.OrthographicCamera(-CS.w / 2, CS.w / 2, CS.h / 2, -CS.h / 2, 0, CS.height);
-shadowCam.rotation.x = Math.PI / 2;
-shadowGroup.add(shadowCam);
-const depthMat = new THREE.MeshDepthMaterial();
-depthMat.userData.darkness = { value: 1.6 };
-depthMat.onBeforeCompile = (sh) => {
-  sh.uniforms.darkness = depthMat.userData.darkness;
-  sh.fragmentShader = 'uniform float darkness;\n' + sh.fragmentShader.replace('gl_FragColor = vec4( vec3( 1.0 - fragCoordZ ), opacity );',
-    'gl_FragColor = vec4( vec3( 0.0 ), ( 1.0 - fragCoordZ ) * darkness );');
-};
-depthMat.depthTest = depthMat.depthWrite = false;
-const hBlur = new THREE.ShaderMaterial(HorizontalBlurShader);
-hBlur.depthTest = false;
-const vBlur = new THREE.ShaderMaterial(VerticalBlurShader);
-vBlur.depthTest = false;
-function blurShadow(amount) {
-  blurPlane.visible = true;
-  blurPlane.material = hBlur;
-  hBlur.uniforms.tDiffuse.value = rtShadow.texture;
-  hBlur.uniforms.h.value = amount / 256;
-  renderer.setRenderTarget(rtBlur);
-  renderer.render(blurPlane, shadowCam);
-  blurPlane.material = vBlur;
-  vBlur.uniforms.tDiffuse.value = rtBlur.texture;
-  vBlur.uniforms.v.value = amount / 256;
-  renderer.setRenderTarget(rtShadow);
-  renderer.render(blurPlane, shadowCam);
-  blurPlane.visible = false;
-}
 let csSig = '', csAge = 9;
 function shadowMoved(dt) {
   csAge += dt;
@@ -204,7 +168,7 @@ function shadowMoved(dt) {
   if (sig === csSig && csAge < 0.4 && !slide && !(tree && tree.phase !== 'su') && !pieces.some((p) => !p.body.asleep)) return false;
   csSig = sig; csAge = 0; return true;
 }
-// La luce del cielo coperta da ogni oggetto si calcola (ombra.js), col tronco coricato e con la pianta in piedi. Pezzi del fusto: come prima
+// La luce del cielo coperta da ogni oggetto si calcola (ombra.js), in tutte le scene
 const ombra = new OmbraCielo(), oA = new THREE.Vector3(), oB = new THREE.Vector3();
 // motosega e chi la tiene
 function workCaps() {
@@ -223,6 +187,16 @@ function treeCaps() {
   }
   workCaps(); u.bordo.value.set(0, 0, 1.5, 2);
 }
+// Fusto abbattuto: i tratti vicini col loro assottigliarsi, i pezzi, i rami più vicini (le fronde lasciano passare più di metà
+// della luce)
+function pzCaps() {
+  ombra.clear(); workCaps();
+  for (const s of segmentsOf()) { const a = Math.max(s.z0, -3.5), b = Math.min(s.z1, 3.5); if (b > a) ombra.add(oA.set(0, pzAxis(s, a), a), oB.set(0, pzAxis(s, b), b), -pzR(a), -pzR(b)); }
+  for (const q of pieces) { q.group.updateWorldMatrix(true, false); ombra.add(oA.set(0, 0, q.z0 - q.zRef).applyMatrix4(q.group.matrixWorld), oB.set(0, 0, q.z1 - q.zRef).applyMatrix4(q.group.matrixWorld), -pzRaw(q, 0), -pzRaw(q, 1)); }
+  const br = pz.br.filter((b) => !b.off && !b.stub && Math.abs(b.z + logOff) < 2.6).sort((a, b) => Math.abs(a.z + logOff) - Math.abs(b.z + logOff)).slice(0, 14);
+  for (const b of br) { const z = b.z + logOff, L = b.L * 0.85, y0 = cy + b.r * b.s, y1 = cy + (b.r + L) * b.s; if (Math.max(y0, y1) > 0.03) ombra.add(oA.set(b.r * b.c, Math.max(0.02, y0), z), oB.set((b.r + L) * b.c, Math.max(0.04, y1), z - b.slope * L), 10.03, 10 + Math.min(0.3, 0.16 * b.L)); }
+  ombra.mat.uniforms.bordo.value.set(0, 0, 1.6, 2);
+}
 function groundCaps() {
   const w = world(), v = ([x, y, z], o) => o.set(x, y, z), dz = logs.position.z; ombra.clear();
   for (const q of w.statics) ombra.add(oA.set(0, q.cy, q.z0 + dz), oB.set(0, q.cy, q.z1 + dz), -q.R);
@@ -234,44 +208,17 @@ function groundCaps() {
 // motosega: corpo, impugnatura e barra (sistema della motosega, m)
 const SAW_CAPS = [[[-0.28, 0.09, -0.09], [-0.1, 0.09, -0.09], 0.105], [[-0.45, 0.05, -0.07], [-0.3, 0.03, -0.07], 0.035], [[0, 0.045, 0], [0.42, 0.045, 0], 0.03]];
 function renderContactShadow() {
-  const calc = !pz;
-  SHADE.shMap.value = rtShadow.texture; SHADE.shK.value = 0.85; SHADE.shL.value = calc ? 1 : 0; SHADE.shD.value = LOG.vertical || pz ? 0.8 : 1; // sotto le chiome arriva meno cielo
+  SHADE.shMap.value = rtShadow.texture; SHADE.shK.value = 0.85; SHADE.shL.value = 1; SHADE.shD.value = LOG.vertical || pz ? 0.8 : 1; // sotto le chiome arriva meno cielo
   shadowPlane.material.color.setScalar(0);
   shadow2.visible = false;
-  if (calc) {
-    if (LOG.vertical) treeCaps(); else groundCaps();
-    ombra.draw(renderer, rtShadow, shadowGroup.position.x, shadowGroup.position.z, CS.w / 2);
-    // chi taglia si è allontanato dal ceppo
-    const p = oper.p; if (LOG.vertical && oper.on && Math.max(Math.abs(p[0]), Math.abs(p[1])) > 0.55) {
-      ombra.clear(); workCaps(); const u = ombra.mat.uniforms, h = CS2 / 2; u.primo.value.set(0, 0, 1.5, 2); u.bordo.value.set(p[0], p[1], h - 0.4, h);
-      ombra.draw(renderer, rtShadow2, p[0], p[1], h); shadow2.position.x = p[0]; shadow2.position.z = p[1]; shadow2.visible = true;
-    }
-    return;
+  if (LOG.vertical) treeCaps(); else if (pz) pzCaps(); else groundCaps();
+  ombra.draw(renderer, rtShadow, shadowGroup.position.x, shadowGroup.position.z, CS.w / 2);
+  // chi taglia si è allontanato dal ceppo
+  const p = oper.p;
+  if (LOG.vertical && oper.on && Math.max(Math.abs(p[0]), Math.abs(p[1])) > 0.55) {
+    ombra.clear(); workCaps(); const u = ombra.mat.uniforms, h = CS2 / 2; u.primo.value.set(0, 0, 1.5, 2); u.bordo.value.set(p[0], p[1], h - 0.4, h);
+    ombra.draw(renderer, rtShadow2, p[0], p[1], h); shadow2.position.x = p[0]; shadow2.position.z = p[1]; shadow2.visible = true;
   }
-  const bg = scene.background, sv = sky.visible, sh = shade.visible;
-  const wd = bosco && bosco.root.visible;
-  if (bosco) bosco.root.visible = false;
-  shade.visible = treeG.visible = false; // la parte alta della pianta ha un'ombra sua (updateShade)
-  for (const m of dust.meshes) m.visible = false;
-  sky.visible = false;
-  shadowPlane.visible = false;
-  scene.overrideMaterial = depthMat;
-  const ic = renderer.getClearAlpha();
-  renderer.setClearAlpha(0);
-  renderer.setRenderTarget(rtShadow);
-  renderer.clear();
-  renderer.render(scene, shadowCam);
-  scene.overrideMaterial = null;
-  blurShadow(CS.blur);
-  blurShadow(CS.blur * 0.4);
-  renderer.setRenderTarget(null);
-  renderer.setClearAlpha(ic);
-  shadowPlane.visible = true;
-  sky.visible = sv;
-  shade.visible = sh; treeG.visible = true;
-  if (bosco) bosco.root.visible = wd;
-  for (const m of dust.meshes) m.visible = true;
-  scene.background = bg;
 }
 
 // ---------------------------------------------------------------- materiali
@@ -1318,14 +1265,14 @@ const bodyData = fetch(ver('model/motosega.json')).then((r) => r.json()).then((j
 saw.traverse((o) => o.isMesh && (o.castShadow = true));
 
 // ---------------------------------------------------------------- l'operatore (operatore.js): chi tiene la motosega
-// C'è col tronco orizzontale e con la pianta in piedi; coi pezzi del fusto e col telefono come motosega resta nascosto.
+// Col telefono come motosega resta nascosto.
 // I suoi file (circa 1,5 MB) si scaricano dopo l'avvio
 const oper = new Operatore(scene);
 let operOn = true, operV = 0, bodyMesh = null;
 try { operOn = localStorage.getItem('taglio3d.operatore') !== 'no'; } catch { /* niente memoria */ }
 // altezza da terra dei ramponi fra cui chi taglia arriva con tutte e due le mani sulle impugnature (m)
 const ARMS = [0.10, 1.66];
-const operHere = () => operOn && oper.ready && !pz && !arm.on && !(LOG.vertical && (woodOn || moving || vacant));
+const operHere = () => operOn && oper.ready && !arm.on && !((LOG.vertical || pz) && (woodOn || moving || vacant));
 // le mani coprono un po' di cielo alla motosega: quanto, vertice per vertice, è calcolato prima (0 = niente: barra e catena non l'hanno)
 function handShade() { if (bodyMesh && oper.sawAo && !bodyMesh.geometry.attributes.aoM) bodyMesh.geometry.setAttribute('aoM', new THREE.BufferAttribute(oper.sawAo.map((v) => 255 - v), 1, true)); }
 let operLoad = null;
@@ -1374,7 +1321,7 @@ function operTick(dt, look) {
   // prese e posture sono nel sistema della scansione (barG): il corpo macchina è disegnato lì, 5 cm sopra la linea di taglio
   barG.updateWorldMatrix(true, false);
   if (LOG.vertical) oper.update(dt, barG, { vert: true, trunk: { x: 0, z: 0, r: rad }, flee: !!flee, pose: flee && flee.P, gaze: flee && flee.gaze, gas: rig.thEff || 0, cam: camera.position, look: flee ? camera.position : look });
-  else oper.update(dt, barG, { r: rad, wall: LOG.scene === 'terra' ? -rad - 0.06 : -0.43, gas: rig.thEff || 0, cam: camera.position, look });
+  else oper.update(dt, barG, { r: pz ? rig.r : rad, wall: LOG.scene === 'cavalletto' ? -0.43 : -(pz ? rig.r : rad) - 0.06, gas: rig.thEff || 0, cam: camera.position, look });
 }
 
 // ---------------------------------------------------------------- stato e tronco
@@ -2279,7 +2226,7 @@ function pzShift(D) {
   LOG.start += D; LOG.end += D; pz.zC += D; logOff += D;
   for (const c of rig.cuts) c.z += D;
   rig.gone = rig.gone.map(([a, b]) => [a + D, b + D]);
-  rig.z += D; zTarget += D; pz.builtAt += D; if (pz.next != null) pz.next += D; pz.zp += D;
+  rig.z += D; zTarget += D; pz.builtAt += D; oper.shift(D); if (pz.next != null) pz.next += D; pz.zp += D;
   for (const p of pieces) { p.body.x[2] += D; p.group.position.z += D; }
   const g = bosco.g.position; bosco.place(g.x, g.z + D, bosco.g.rotation.y);
   if (arm.on) { arm.base = null; if (arm.cam) arm.cam.p.z += D; }
@@ -4038,6 +3985,15 @@ const DENS = [0.85, 1.05, 1.3, 1.6, 1.75, 2.1, 2.6];
 let dens = slowGpu ? 2 : mobile ? 3 : 4, densTop = mobile ? 6 : 5, sharp = false, frameMs = 25, slowT = 0, fastT = 0;
 const dens0 = dens;
 try { sharp = localStorage.getItem('nitidezza') === 'alta'; } catch {}
+// fluidità da leggere in fondo al menu: adesso e mentre taglia (medie sugli ultimi secondi)
+let fAll = 16.7, fCut = 0, fT = 0;
+function fluid(ms) {
+  if (ms > 1500 || ms <= 0) return;
+  fAll += (ms - fAll) * 0.03;
+  if (rig.contact && rig.v > 1) fCut = fCut ? fCut + (ms - fCut) * 0.03 : ms;
+  if ($('#sensp').hidden || (fT += ms) < 500) return;
+  fT = 0; $('#fps').textContent = 'immagini al secondo: ' + Math.round(1e3 / fAll) + (fCut ? ' \u00B7 mentre taglia ' + Math.round(1e3 / fCut) : '') + ' \u00B7 nitidezza ' + decimal(renderer.getPixelRatio());
+}
 function watchSpeed(ms) {
   if (ms > 400 || navigator.webdriver || sharp) return;
   frameMs += (ms - frameMs) * 0.05;
@@ -4140,13 +4096,13 @@ function nearPath(e, P) {
   return [best, at];
 }
 function onSaw(e) {
-  if (!fingerFree() || finger.id != null) return false;
+  if (!fingerFree() || finger.id != null || camAuto > 0.05) return false; // da lontano si vede la caduta: il tocco riporta la vista, non prende la motosega
   return nearPath(e, GRIP.map((_, k) => gripPx(k)))[0] < Math.max(44, 0.12 * planePx().up);
 }
 // il dito è sulla barra? Con la mano già sull'impugnatura basta esserci vicino; da solo il tocco dev'essere più preciso, per non
 // rubare spazio alla visuale. Restituisce il punto preso (metri dai ramponi)
 function onBar(e) {
-  if (!fingerFree() || finger.tip || finger.lift) return 0;
+  if (!fingerFree() || finger.tip || finger.lift || camAuto > 0.05) return 0;
   const [d, t] = nearPath(e, [BAR_A, (BAR_A + BAR_B) / 2, BAR_B].map((x) => toPx(sawPt(barPt(x), fV[0]))));
   return d < (finger.id != null ? Math.max(46, 0.13 * planePx().up) : 26) ? clamp2(BAR_A + (BAR_B - BAR_A) * t, 0.16, BAR_B) : 0;
 }
@@ -4272,7 +4228,9 @@ function fingerTick(dt, inWood) {
   const a1 = free ? rig.a + clamp2((free ? aWant : rig.a) - rig.a, -9 * dt, 9 * dt) : rig.a, c = Math.cos(a1), s = Math.sin(a1);
   const T = [G[0] - (g.x * c - g.y * s), G[1] - (g.x * s + g.y * c)], P = f.T || [rig.x, rig.y], pa = f.T ? f.aT : rig.a;
   // non più in alto e non più in basso di dove arrivano le braccia
-  if (oper.on && !LOG.vertical) T[1] = clamp2(T[1], ARMS[0] - cy, ARMS[1] - cy);
+  if (oper.on && !LOG.vertical) T[1] = clamp2(T[1], (pz ? 0 : ARMS[0]) - cy, ARMS[1] - cy);
+  // pianta in piedi: non più lontano dal fusto di dove chi taglia può volerla
+  if (LOG.vertical) { const q = Math.hypot(T[0], T[1]), m = rad + 1.2; if (q > m) { T[0] *= m / q; T[1] *= m / q; } }
   f.T = T; f.aT = aWant;
   const x = l ? 0 : G[0] - G0[0], y = l ? 0 : G[1] - G0[1], d = f.id == null ? 0 : Math.hypot(x, y);
   // cuneo quasi staccato e catena ferma: girare la barra col secondo dito fa leva e lo butta fuori. Il gas resta chiuso, a meno
@@ -4357,7 +4315,7 @@ let winT = 0;
 function frame(now) { requestAnimationFrame(frame); winT = performance.now(); step(now); }
 function step(now) {
   if (!ready) return;
-  watchSpeed(now - last);
+  watchSpeed(now - last); fluid(now - last);
   const dt = Math.min(0.1, (now - last) / 1e3);
   last = now;
   // tastiera: W/S su e giù, A/D indietro e avanti, Q/E (o frecce su/giù) punta su e giù, Z/X (o frecce) lungo il tronco
@@ -4455,7 +4413,12 @@ function step(now) {
   // piombare a terra. Si riprende a scendere rilasciando il joystick
   if (F1 && F1.trk && !auto && !arm.on) u.trk = F1.trk;
   u.bore = !auto && !autoLift && !arm.on;
-  if (oper.on && !LOG.vertical && (rig.y + cy > ARMS[1] && u.jy > 0 || rig.y + cy < ARMS[0] && u.jy < 0)) u.jy = 0;
+  if (LOG.vertical && !auto && !arm.on && Math.hypot(rig.x, rig.y) > rad + 1.2) {
+    // col joystick lo stesso limite: verso l'esterno non va oltre
+    const c = Math.cos(rig.a), q = Math.sin(rig.a), vx = u.jx * c - u.jy * q, vy = u.jx * q + u.jy * c, d = Math.hypot(rig.x, rig.y), o = Math.max(0, (vx * rig.x + vy * rig.y) / d), wx = vx - o * rig.x / d, wy = vy - o * rig.y / d;
+    u.jx = wx * c + wy * q; u.jy = -wx * q + wy * c;
+  }
+  if (oper.on && !LOG.vertical && (rig.y + cy > ARMS[1] && u.jy > 0 || !pz && rig.y + cy < ARMS[0] && u.jy < 0)) u.jy = 0;
   if (caught && (!held2 && !ky || u.jy > -0.1)) caught = false;
   if (caught && !LOG.vertical) { u.live *= 0.3; if (rig.y < -rig.r - 0.12) { u.jy = 0; u.jx = 0; u.live = 0; } }
   // gas: in aria il motore sta al minimo, come nel video ("$1,600 Chainsaw": tolta dal legno scende subito a ~2.800 giri). Si apre
@@ -4650,10 +4613,10 @@ function step(now) {
   const [sz0, sz1] = segmentAt(rig, clamp2(rig.z, LOG.start + 1e-3, LOG.end - 1e-3));
   dust.step(dt, LOG.vertical ? {
     // pianta: fusto verticale attorno all'asse del mondo; motosega nel sistema del tronco (vedi frameG)
-    log: null, trunk: { r: rad, h: tree && tree.phase !== 'su' ? tree.hb : TREE.H }, vertical: true, E: rig.E, z: rig.z,
+    log: null, trunk: { r: rad, h: tree && tree.phase !== 'su' ? tree.hb : TREE.H }, vertical: true, E: rig.E, z: rig.z, body: oper.solid(),
     saw: { x: F.ox, y: F.oy, z: 0, a: F.th, box: SAW_BOX }
   } : {
-    log: { cy, r: pz ? rig.r : rad, z0: sz0, z1: sz1, zCut: 9 },
+    log: { cy, r: pz ? rig.r : rad, z0: sz0, z1: sz1, zCut: 9 }, body: oper.solid(),
     saw: { x: saw.position.x, y: saw.position.y, z: saw.position.z, a: F.th, box: SAW_BOX }
   });
   updateAudio(dt);
@@ -4674,7 +4637,7 @@ function step(now) {
   // in verticale il centro sale verso il tronco e verso il corpo macchina, così la motosega resta nella fascia libera
   const center = new THREE.Vector3((port ? -0.12 : 0.05) * (1 - near) + (finger.on ? -0.19 : rig.x) * 0.2 * near, (port ? cy - 0.06 : LOG.scene === 'terra' || pz ? cy - 0.08 : cy - (vh() < 520 ? 0.06 : 0.32)) * (1 - near) + (cy + rad * 0.4) * near, pz ? rig.z + 0.05 * (1 - near) : (rig.z * 0.5 + 0.12) * (1 - near) + rig.z * near);
   // con l'operatore la vista si allarga per farlo stare tutto, senza togliere il taglio dal centro
-  if (ov) { center.x += (LOG.scene === 'terra' ? 0.1 : 0) * ov * (1 - near); center.y += (LOG.scene === 'terra' ? 0.26 : 0.15) * ov * (1 - near); }
+  if (ov) { center.x += (LOG.scene === 'cavalletto' ? 0 : 0.1) * ov * (1 - near); center.y += (LOG.scene === 'cavalletto' ? 0.15 : pz ? 0.36 : 0.26) * ov * (1 - near); }
   // spostamento dal pad: lungo la destra e l'alto della telecamera
   center.x += panX * Math.cos(yaw) - panY * Math.sin(pitch) * Math.sin(yaw);
   center.y += panY * Math.cos(pitch);
