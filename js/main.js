@@ -1312,8 +1312,9 @@ function operTick(dt, look) {
   operV += ((on ? 1 : 0) - operV) * Math.min(1, dt * 3);
   SAWSH.aoMK.value = on ? oper.u.near.value : 0;
   if (!on) { oper.group.visible = false; return; }
-  saw.updateWorldMatrix(true, false);
-  oper.update(dt, saw, { r: rad, wall: LOG.scene === 'terra' ? -rad - 0.06 : -0.43, gas: rig.thEff || 0, cam: camera.position, look });
+  // prese e posture sono nel sistema della scansione (barG): il corpo macchina è disegnato lì, 5 cm sopra la linea di taglio
+  barG.updateWorldMatrix(true, false);
+  oper.update(dt, barG, { r: rad, wall: LOG.scene === 'terra' ? -rad - 0.06 : -0.43, gas: rig.thEff || 0, cam: camera.position, look });
 }
 
 // ---------------------------------------------------------------- stato e tronco
@@ -3812,9 +3813,15 @@ document.querySelectorAll('.opt button').forEach((b) => b.onclick = () => {
   pickDiameter(+b.textContent);
   reset();
 });
+let brakeT = 0;
+function freeBrake() {
+  rig.brake = false; rig.kmax = 0; rig.kicked = false; brakeT = 0; finger.gas = 0;
+  if (fingerHeld()) fingerCatch();
+  haptics.tick(); knock(); doneMsg = 'Freno della catena tolto: puoi riprendere'; status(doneMsg); hintHold = 2;
+}
 cut.onclick = () => {
   // freno catena: si sblocca tirando indietro la protezione, a gas rilasciato
-  if (rig.brake) { rig.brake = false; rig.kmax = 0; rig.kicked = false; setGas(0); return stop(); }
+  if (rig.brake) { freeBrake(); setGas(0); return stop(); }
   // barra pizzicata: una leva (o un aiutante) solleva il tronco quanto basta perché il taglio si riapra
   // pianta: si batte il cuneo dietro la barra o, se non c'è posto, si spinge il fusto quel tanto che basta per uscire
   if (canPz()) return startPz();
@@ -4147,6 +4154,12 @@ function fingerTick(dt, inWood) {
   const J = planePx(), free = !(rig.v > 1 && (rig.touch || rig.contactBody)), G0 = sawXY(g);
   // il corpo è scivolato lungo la corteccia: l'impugnatura è arretrata sotto il dito
   if (rig.slipA > 0) { const c = Math.cos(rig.a) * rig.slipA, q = Math.sin(rig.a) * rig.slipA; if (f.id != null) { f.ox += c * J.ax + q * J.bx; f.oy += c * J.ay + q * J.by; if (f.T) { f.T[0] -= c; f.T[1] -= q; } } rig.slipA = 0; }
+  // finito di entrare di punta: le dita ripartono da dove sta la motosega; se si vuole tagliare di lato resta solo quello scarto
+  if (rig.regrab != null) {
+    const g1 = rig.a + SAW.axis, k = rig.regrab; rig.regrab = null;
+    if (f.id != null) { fingerAnchor(); const px = -Math.sin(g1) * k, py = Math.cos(g1) * k; f.ox -= px * J.ax + py * J.bx; f.oy -= px * J.ay + py * J.by; }
+    if (f.tip) tipAnchor(); holdHere();
+  }
   let aWant = aTarget + psi, two = false, sx = f.x - f.ox, sy = f.y - f.oy, G = null;
   if (l) {
     const h = f.id != null, dx = (h ? f.x : l.bx) - l.x, dy = (h ? f.y : l.by) - l.y;
@@ -4372,6 +4385,7 @@ function step(now) {
   // Taglio appena finito col joystick ancora giù: chi taglia si aspetta il vuoto e trattiene la motosega, non la lascia
   // piombare a terra. Si riprende a scendere rilasciando il joystick
   if (F1 && F1.trk && !auto && !arm.on) u.trk = F1.trk;
+  u.bore = !auto && !autoLift && !arm.on;
   if (oper.on && (rig.y + cy > ARMS[1] && u.jy > 0 || rig.y + cy < ARMS[0] && u.jy < 0)) u.jy = 0;
   if (caught && (!held2 && !ky || u.jy > -0.1)) caught = false;
   if (caught && !LOG.vertical) { u.live *= 0.3; if (rig.y < -rig.r - 0.12) { u.jy = 0; u.jx = 0; u.live = 0; } }
@@ -4475,6 +4489,9 @@ function step(now) {
     doneMsg = 'Contraccolpo entrando di punta: sblocco il freno, esco e rientro con la parte bassa del puntale'; status(doneMsg); hintHold = 3;
   }
   if (rig.brake || rig.stuck) auto = false;
+  // Contraccolpo passato: chi taglia riprende la motosega, tira indietro la protezione e la catena può ripartire. Prima il freno
+  // restava inserito finché non si toccava il tasto e sembrava che la motosega non ripartisse più
+  if (rig.brake) { brakeT += dt; if (brakeT > 1.3 && Math.abs(rig.kd) < 0.03) freeBrake(); } else brakeT = 0;
   if (cut.textContent !== label()) { cut.textContent = label(); cut.classList.toggle('active', auto); }
   if (arm.on) cut.classList.toggle('need', label() !== 'Taglio auto');
   const slot = rig.slot;
@@ -4482,7 +4499,7 @@ function step(now) {
   stallT = held && rig.touch && rig.contactBody && rig.q && Math.abs(rig.q[1]) < 0.005 ? stallT + dt : 0;
   // dito: il corpo della motosega è arrivato contro il legno prima della barra
   bodyStopT = F1 && finger.id != null && rig.contactBody && !rig.touch && finger.block > 14 ? bodyStopT + dt : 0;
-  if (rig.brake) status('Contraccolpo: il quarto superiore del puntale ha morso il legno e la barra \u00E8 scattata in su di ' + Math.round(rig.kmax * 180 / Math.PI) + '\u00B0 \u00B7 Freno catena inserito \u00B7 Di punta si entra con la parte bassa del puntale, punta un po\u2019 in su, spingendo poco', true);
+  if (rig.brake) status('Contraccolpo: la punta \u00E8 scattata in su di ' + Math.round(rig.kmax * 180 / Math.PI) + '\u00B0 \u00B7 Freno della catena inserito: lo tolgo e riparti', true);
   else if (tree && tree.phase === 'su' && tree.help > 0 && rig.inLog()) status('Pianta sollevata: tira fuori la motosega, joystick sinistro ' + outWord());
   else if (alarmT > 0 && !rig.stuck) { alarmT -= dt; status(alarm); }
   else if (rig.stuck && LOG.vertical) status('Barra pizzicata: la pianta pende indietro e si \u00E8 seduta sul taglio con ' + Math.round(rig.pinchN) + ' N \u00B7 ' + (canWedge() ? 'Batti il cuneo dietro la barra' : 'Non c\u2019\u00E8 posto per il cuneo: spingi la pianta e togli la barra'), true);
@@ -4495,6 +4512,7 @@ function step(now) {
   else if (bodyStopT > 0.5) status('Il corpo della motosega poggia sul ' + (LOG.vertical ? 'fusto' : 'tronco') + ': tirala un po\u2019 indietro, poi premi');
   else if (slipT > 0.4 && (rig.slip || (rig.touch && rig.v < 1))) status('Catena ferma: la frizione slitta \u00B7 Spingi meno');
   else if ((tilt < 0 || (gyroTilt && aTarget < relA - 0.03)) && rig.touch && !rig.contactBody && !rig.bog) status('Per fare leva appoggia i ramponi al tronco: joystick sinistro in avanti');
+  else if (rig.bore && rig.bore.t > 0.25) status('Taglio di punta: spingi solo in avanti, altezza e angolo li tengo io' + (rig.bore.s > 0.02 ? ' \u00B7 dentro ' + Math.round(rig.bore.s * 100) + ' cm' : ''));
   else if (rig.nose && rig.push > 45 && !rig.contactBody && !(auto && step3 === 'verso')) status('Il quarto superiore del puntale morde con ' + Math.round(rig.push / 5) * 5 + ' N: rischio di contraccolpo \u00B7 Di punta spingi poco (sotto i 40 N); meglio entrare con la parte bassa del puntale, punta un po\u2019 in su');
   else if (stallT > 0.8 && rig.bodyX != null && rig.bodyX > -0.035) status('I ramponi poggiano sul tronco e reggono la spinta: ' + (LOG.vertical ? 'per proseguire fai leva (joystick destro) o spingi solo di lato' : 'per scendere fai leva (joystick destro in gi\u00F9) o smetti di spingere in avanti'));
   else if (stallT > 0.8) status('Il corpo della motosega poggia sul tronco: tirala indietro per scendere');
@@ -4571,8 +4589,10 @@ function step(now) {
   {
     const c = Math.cos(F.th), s2 = Math.sin(F.th);
     // al minimo: sotto i ~4.200 giri la frizione non trascina la catena; sopra, taglio se la barra tocca il legno
-    const hs = rig.ne < 4200 ? 0 : rig.touch ? 2 : 1;
+    const hs = rig.brake ? -1 : rig.ne < 4200 ? 0 : rig.touch ? 2 : 1;
     haptics.update(dt, rig.ne, rig.Te || 0, hs, F.ox - 0.40 * c - 0.09 * s2, F.oy - 0.40 * s2 + 0.09 * c, now);
+    // freno inserito: dopo il colpo la mano non sente più niente, così si capisce che la catena è ferma
+    if (rig.brake && brakeT > 0.2) haptics.aBody = 0;
     // portandola in giro in aria non deve ronzare a ogni partenza e fermata
     if (!rig.touch && !rig.contactBody && !rig.brake && joltT > 0.12) haptics.aBody = Math.min(haptics.aBody, 5);
   }

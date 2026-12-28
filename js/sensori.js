@@ -24,7 +24,7 @@ const PERIOD = 50, PAUSE = 20;
 export function level(ne, Te, state, idle = true) {
   if (state === 2) return lerp(LV.cut0, LV.cut1, clamp(Te / LV.Tpk, 0, 1));
   if (state === 1) return lerp(LV.idle, LV.air, clamp((ne - LV.nIdle) / (LV.nFree - LV.nIdle), 0, 1));
-  return idle ? LV.idle : 0;
+  return idle && state === 0 ? LV.idle : 0; // -1: freno della catena inserito
 }
 // frazione accesa -> [ms acceso, ms spento]
 export function beat(d) {

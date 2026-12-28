@@ -177,6 +177,7 @@ OP.Fhold = 150;
 // Quando taglia la parte di sopra della barra la catena spinge la motosega verso chi taglia. Ci si mette dietro col corpo
 // (fino a 220 N, stima) e si preme solo quanto basta perché quella spinta resti sotto i tre quarti di quanto si tiene
 OP.Fbody = 220;
+OP.Tbore = 70; // coppia con cui due mani tengono l'inclinazione mentre la punta entra (N m)
 OP.I = 0.5;
 OP.ch = 300;
 OP.cr = 28;
@@ -223,10 +224,10 @@ SAW.hull = (() => {
 // smorzamento 150 N m s/rad (braccia tese, ~1.700 N s/m sull'impugnatura anteriore) (stime). Trazione sul puntale e
 // smorzamento sono tarati insieme sui casi tipici: il tuffo fatto bene (si entra col basso del puntale e poi si raddrizza),
 // il tuffo dritto con spinta leggera o normale e quello a mezzo gas non danno contraccolpo; il tuffo dritto spinto a fondo
-// e quello che raddrizza troppo presto con spinta decisa sì. Freno catena a inerzia: scatta oltre 300 rad/s² o quando la mano sinistra urta la
-// protezione (oltre ~20°), il nastro stringe dopo ~20 ms e ferma la catena in 0,12 s (stime).
+// e quello che raddrizza troppo presto con spinta decisa sì. Freno catena a inerzia: scatta oltre 300 rad/s² se la barra ha già preso velocità
+// (2,5 rad/s: i sobbalzi di un grado o due non lo fanno scattare) o quando la mano sinistra urta la protezione (oltre ~20°), il nastro stringe dopo ~20 ms e ferma la catena in 0,12 s (stime).
 export var PINCH = { mu: 0.4, pull: 250, gap: 3e-4 };
-export var KICK = { I: 0.9, k: 600, c: 150, brakeAcc: 300, brakeAng: 0.35, stop: 0.12 };
+export var KICK = { I: 0.9, k: 600, c: 150, brakeAcc: 300, brakeW: 2.5, brakeAng: 0.35, stop: 0.12 };
 export var KH = SAW.kerf / 2 * PER_M;
 // Scene. Cavalletto: tronco di 1,6 m su due cavalletti a X; il baricentro sta fra i due appoggi.
 // A terra: tronco di 3 m appoggiato su due tronchetti (diametro 16 cm) a 30 cm dalle estremità: tagliando fra gli
@@ -698,6 +699,36 @@ export class Saw {
     }
     return true;
   }
+  // Taglio di punta a mano (col dito o con lo stick). Chi lo sa fare tiene ferme altezza e inclinazione e spinge piano, a orecchio:
+  // 45 N finché il puntale non è dentro, poi fino a 70, meno appena la catena rallenta. Il comando dice solo "avanti". Prima la
+  // punta scivolava via lungo la corteccia, oppure la spinta a fondo piantava la catena o faceva scattare il freno
+  boreTick(dt, u, run, jx, jy, air) {
+    const T = u.trk && !u.A ? u.trk : null, g = this.a + SAW.axis, ax = Math.cos(g), ay = Math.sin(g), W = this.W;
+    const drop = (keep) => { if (this.bore && T) this.regrab = keep; this.bore = null; return null; };
+    if (!u.bore || u.A || this.stuck || this.isGone || this.brake) return drop(0);
+    const ex = T ? T.x1 - this.x : jx * 0.2, ey = T ? T.y1 - this.y : jy * 0.2, al = ex * ax + ey * ay, lt = -ex * ay + ey * ax;
+    let nose = 0, side = 0, nx = 0, ny = 0;
+    for (let i = 0; i < W.length; i++) if (W[i].con) { const p = SAMPLES[i]; if (p.kind === 1) { nose++; nx += W[i].nx; ny += W[i].ny; } else if (p.x < SAW.noseX - 0.06) side++; }
+    let b = this.bore;
+    if (!b) {
+      // tocca solo il puntale, il legno è davanti (entro ~60 gradi) e si spinge lungo la barra
+      if (!nose || side || this.contactBody || al < 0.004 || al < Math.abs(lt) || nx * ax + ny * ay < 0.5 * Math.hypot(nx, ny)) return null;
+      b = this.bore = { x: this.x, y: this.y, a: this.a, p: 30, t: 0, free: 0, ax, ay, s: 0, P: 0 };
+    }
+    b.t += dt; b.ax = ax; b.ay = ay; b.s = (this.x - b.x) * ax + (this.y - b.y) * ay; b.free = nose ? 0 : b.free + dt;
+    // fine: ramponi alla corteccia, si tira indietro, si è usciti dal legno, o si vuole tagliare di lato (la barra è già dentro)
+    if (this.contactBody || al < (T ? -0.012 : -0.02) || (b.free > 0.3 && (b.s < 0.03 || !this.deep()))) return drop(0);
+    if (Math.abs(lt) > (b.s > 0.1 ? Math.max(0.045, 0.9 * al) : Math.max(0.1, 1.6 * al))) return drop(lt);
+    if (!T && al < 1e-3 && b.t > 0.2) return drop(0);
+    // spinta a orecchio: cresce con la catena in pieno regime, cala subito se rallenta
+    const v = this.v;
+    b.p = clamp(b.p + (v > 21 ? 45 : v > 17 ? -40 : -260) * dt, 8, b.s < 0.05 ? 45 : 70);
+    b.P = (run ? b.p : 15) * clamp(al / (T ? 0.05 : 0.1), 0, 1);
+    // l'angolo si può correggere mentre entra, piano: secondo dito o stick destro
+    const tw = (T && T.turn ? T.a1 : u.aT ?? this.a) - this.a;
+    if (Math.abs(tw) > 0.035) b.a = clamp(b.a + clamp(tw / 0.15, -1, 1) * 0.5 * dt, this.a - 0.08, this.a + 0.08);
+    return b;
+  }
   // c'è legno intero in (x, y) nel piano di taglio corrente?
   wood(x, y) {
     if (this.slot) return this.slot.wood(x, y);
@@ -847,7 +878,8 @@ export class Saw {
       this.kd += this.kw * h;
       if (this.kd < -0.05) { this.kd = -0.05; this.kw = Math.max(0, this.kw); }
       // freno a inerzia: la massa nella protezione scatta, il nastro stringe il tamburo dopo ~20 ms
-      if ((acc > KICK.brakeAcc || this.kd > KICK.brakeAng) && this.brakeArm == null && !this.brake && this.v > 1) this.brakeArm = 0.02;
+      this.kwm = Math.max(this.kwm || 0, this.kw);
+      if ((acc > KICK.brakeAcc && this.kw > KICK.brakeW || this.kd > KICK.brakeAng) && this.brakeArm == null && !this.brake && this.v > 1) this.brakeArm = 0.02;
       if (this.brakeArm != null) { this.brakeArm -= h; if (this.brakeArm <= 0) { this.brake = true; this.brakeArm = null; } }
       this.kmax = Math.max(this.kmax, this.kd);
     }
@@ -1032,7 +1064,8 @@ export class Saw {
     }
     // con la catena in moto contro il legno si taglia: lì comandano la spinta e la leva, non la posizione
     // (anche con la catena in moto, finché è solo il corpo della motosega a toccare)
-    const trk = u.trk && !u.A && !this.stuck && (!this.touch || !run) ? u.trk : null;
+    const bore = this.boreTick(dt, u, run, jx, jy, air);
+    const trk = u.trk && !u.A && !this.stuck && !bore && (!this.touch || !run) ? u.trk : null;
     if (trk) {
       const V = OP.trk, q0 = this.q, sT = trk.s ?? 1, TX = trk.x0 + (trk.x1 - trk.x0) * sT, TY = trk.y0 + (trk.y1 - trk.y0) * sT, TA = trk.a0 + (trk.a1 - trk.a0) * sT;
       let wx = trk.vx + V.k * (TX - this.x), wy = trk.vy + V.k * (TY - this.y);
@@ -1074,7 +1107,7 @@ export class Saw {
     // forza con cui la si tiene davvero (150 N, 220 col corpo dietro). Prima anche lì andava solo a spinta e scivolava dietro al dito
     this.bodyR = this.contactBody ? 1.5 : Math.max(0, (this.bodyR || 0) - dt);
     this.trkF = null; this.turnFree = false;
-    if (u.trk && !trk && !u.A && !this.stuck && !this.isGone) {
+    if (u.trk && !trk && !bore && !u.A && !this.stuck && !this.isGone) {
       const V = OP.trk, T = u.trk, q0 = this.q, sT = T.s ?? 1, ex = T.x0 + (T.x1 - T.x0) * sT - this.x, ey = T.y0 + (T.y1 - T.y0) * sT - this.y;
       const cap = brace ? OP.Fbody : OP.Fhold, acc = 0.7 * cap / OP.M, m = OP.M / dt, wx = T.vx + V.k * ex, wy = T.vy + V.k * ey;
       // si toglie la parte che entra nel legno (r): lì resta la spinta
@@ -1121,7 +1154,15 @@ export class Saw {
         this.kHand = 1e-6; Lx = Ly = 0; this.A = [this.x, this.y];
       }
     }
-    const fly = !trk && u.live != null && !u.A && !this.stuck && air && !this.inLog();
+    if (bore) {
+      // avanti la spinta dosata, di traverso le mani tengono la motosega sulla linea in cui è entrata (fino a 220 N), i polsi l'angolo
+      const { ax, ay } = bore, q0 = this.q, m = OP.M / dt, vl = -q0[0] * ay + q0[1] * ax, el = (this.x - bore.x) * ay - (this.y - bore.y) * ax;
+      const vw = clamp(OP.trk.k * el, -0.6, 0.6), H = clamp(m * (vw - vl) + OP.ch * vw, -OP.Fbody, OP.Fbody), P = bore.P;
+      Px = P * ax - H * ay; Py = P * ay + H * ax;
+      this.kHand = 1e-6; Lx = Ly = 0; this.A = [this.x, this.y]; this.push = P;
+      this.kRot = OP.kr; La = clamp(bore.a - this.a, -OP.Tbore / OP.kr, OP.Tbore / OP.kr);
+    }
+    const fly = !trk && !bore && u.live != null && !u.A && !this.stuck && air && !this.inLog();
     if (fly) {
       const V = OP.live, q0 = this.q, m = jm0 > 1e-6 ? Math.min(1, u.live) : 0, dx = m ? jx0 / jm0 : 0, dy = m ? jy0 / jm0 : 0;
       // più svelta in giù che in su (solo dove il piano della barra è verticale)
