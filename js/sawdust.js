@@ -362,6 +362,7 @@ export class Sawdust {
     };
     this.rest.receiveShadow = true;
     this.restDirty = 0;
+    this.restN = 0;
     this.rest.count = 0;
     this.rest.frustumCulled = false;
     this.rest.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -391,7 +392,7 @@ export class Sawdust {
     this.n = 0;
     this.pend = [0, 0];
     this.air.geometry.instanceCount = this.veil.geometry.instanceCount = 0;
-    this.rest.count = 0;
+    this.rest.count = this.restN = 0;
     this.restData.length = 0;
     this.carry = [0, 0];
     this.pile.reset();
@@ -691,6 +692,7 @@ export class Sawdust {
     this.restT = (this.restT || 0) + dt;
     if (this.restDirty && this.restT > 0.066) {
       this.restT = this.restDirty = 0;
+      this.rest.count = this.restN; // si disegnano solo le scaglie già passate alla scheda grafica
       this.rest.instanceMatrix.needsUpdate = true;
       if (this.rest.instanceColor) this.rest.instanceColor.needsUpdate = true;
     }
@@ -710,8 +712,8 @@ export class Sawdust {
       this.restBudget--;
     }
     // posti finiti: se ne riusa una rimasta sepolta, altrimenti una a caso, così restano quelle sparse di tutto il lavoro
-    let r = this.rest.count;
-    if (r < this.maxRest) this.rest.count++;
+    let r = this.restN;
+    if (r < this.maxRest) this.restN++;
     else for (let k = 0; k < 6; k++) {
       r = Math.floor(rand() * this.maxRest);
       const q = this.restData[r];

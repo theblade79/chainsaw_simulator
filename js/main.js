@@ -2058,7 +2058,7 @@ function pzTick(dt) {
 }
 
 function pzShift(D) {
-  if (dust.rest.count > 200) { const m = sawdustPatch(rig.r), [x, z] = bosco.back(-0.25, 0); m.position.x = x; m.position.z = z; bosco.g.add(m); pz.patches.push(m); }
+  if (dust.restN > 200) { const m = sawdustPatch(rig.r), [x, z] = bosco.back(-0.25, 0); m.position.x = x; m.position.z = z; bosco.g.add(m); pz.patches.push(m); }
   dust.reset(dust.wood);
   LOG.start += D; LOG.end += D; pz.zC += D; logOff += D;
   for (const c of rig.cuts) c.z += D;
@@ -3923,8 +3923,8 @@ function fingerTick(dt, inWood) {
         }
       }
     } else {
-      // tronco coricato: il dito in su alza la punta. In aria mezzo grado per pixel, nel legno è la leva
-      const e = clamp2(dy, -6, 6) - dy;
+      // tronco coricato: il dito tiene l'impugnatura, quindi abbassandola la punta sale e alzandola scende. In aria mezzo grado per pixel, nel legno è la leva
+      const e = dy - clamp2(dy, -6, 6);
       if (e) l.my = true;
       finger.tilt = inWood || rig.touch || rig.contactBody ? clamp2(e / 70, -1, 1) : l.my ? clamp2((l.a + e * 0.5 * Math.PI / 180 - rig.a) * 6, -1, 1) : 0;
       if (Math.abs(finger.tilt) < 0.02) finger.tilt = 0;
