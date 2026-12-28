@@ -72,7 +72,7 @@ function streakMaterial() {
     sh.uniforms.shutter = { value: SHUTTER };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
-attribute vec3 iPos; attribute vec3 iVel; attribute vec3 iSize; attribute vec3 iCol; attribute float iW;
+attribute vec3 iPos; attribute vec3 iVel; attribute vec3 iSize; attribute vec3 iCol; attribute float iW; attribute float iSeed;
 uniform float shutter; varying vec3 vCol; varying float vA; varying vec2 vQ; varying float vDust;`)
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 0.0, 1.0);')
       // i trucioli girano su se stessi: in media sono illuminati come una superficie rivolta un po' in su e un po'
@@ -82,13 +82,15 @@ uniform float shutter; varying vec3 vCol; varying float vA; varying vec2 vQ; var
   vec3 dsp = iVel * shutter;
   vec4 pa = viewMatrix * vec4(iPos - 0.5 * dsp, 1.0), pb = viewMatrix * vec4(iPos + 0.5 * dsp, 1.0);
   vec2 ax = pb.xy - pa.xy; float L = length(ax);
-  vec2 dn = L > 1e-7 ? ax / L : vec2(1.0, 0.0), pn = vec2(-dn.y, dn.x);
+  // una scaglia lenta si vede ferma e rotola su se stessa: a volte larga, a volte di taglio
+  float tum = iSeed + dot(iPos, vec3(9.0, 7.0, 11.0)), slow = iSize.z > 0.0 && L < 0.6 * iSize.x ? 1.0 : 0.0;
+  vec2 dn = slow > 0.5 ? vec2(cos(tum), sin(tum)) : L > 1e-7 ? ax / L : vec2(1.0, 0.0), pn = vec2(-dn.y, dn.x);
   vec4 mvPosition = mix(pa, pb, position.x + 0.5);
-  mvPosition.xy += dn * position.x * iSize.x + pn * position.y * iSize.y;
+  mvPosition.xy += dn * position.x * iSize.x + pn * position.y * iSize.y * (slow > 0.5 ? 0.35 + 0.65 * abs(sin(tum * 1.7 + iSeed)) : 1.0);
   gl_Position = projectionMatrix * mvPosition;
   vA = clamp(iW * iSize.x / (iSize.x + length(dsp)), 0.0, 1.0) * abs(iSize.z);
   vDust = iSize.z < 0.0 ? 1.0 : 0.0;
-  vCol = iCol; vQ = position.xy * 2.0;`);
+  vCol = iCol * (slow > 0.5 ? 0.85 + 0.35 * abs(cos(tum * 1.7 + iSeed)) : 1.0); vQ = position.xy * 2.0;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vCol; varying float vA; varying vec2 vQ; varying float vDust;')
       .replace('#include <color_fragment>', `diffuseColor.rgb = vCol;
@@ -139,6 +141,65 @@ vec3 hv(float n) { return fract(sin(vec3(n, n + 1.31, n + 2.77)) * vec3(43758.54
   return m;
 }
 
+// Trucioli a terra. Piastrella di 24 cm: scaglie arricciate di 3-14 mm, schegge e pezzetti di corteccia, coi colori della
+// segatura vera della foto della ceppaia (vedi scripts/trucioli.c). Il rango dice in che ordine compaiono: ogni truciolo
+// sta intero, col suo bordo e la sua ombra
+let CT = null;
+function chipTex() {
+  if (CT) return CT;
+  const tl = new THREE.TextureLoader(), T = (u, srgb) => { const t = tl.load(u); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return { value: t }; };
+  CT = { sCol: T('tex/trucioli_col.jpg', true), sNor: T('tex/trucioli_nor.jpg'), sRank: T('tex/trucioli_rango.png') };
+  CT.sRank.value.magFilter = THREE.NearestFilter;
+  return CT;
+}
+// ombra di contatto degli oggetti (la stessa del terreno: vedi renderContactShadow), centro e mezzo lato in metri
+export const SHADE = { shMap: { value: null }, shBox: { value: new THREE.Vector3(0, 0, 2) }, shK: { value: 0 }, shD: { value: 1 } };
+const SHADE_GLSL = `
+uniform sampler2D shMap; uniform vec3 shBox; uniform float shK, shD;
+float contactShade(vec2 p) { vec2 u = (p - shBox.xy) / shBox.z * 0.5 + 0.5; vec2 e = step(abs(u - 0.5), vec2(0.5)); return shD * (1.0 - texture2D(shMap, u).a * shK * e.x * e.y); }`;
+const CHIPS_GLSL = `
+uniform vec3 tint; uniform sampler2D sCol, sNor, sRank;
+float hsh2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vn2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hsh2(i), hsh2(i + vec2(1.0, 0.0)), f.x), mix(hsh2(i + vec2(0.0, 1.0)), hsh2(i + 1.0), f.x), f.y); }
+${SHADE_GLSL}
+// p: punto a terra (m), h: spessore dello strato (m). Due copie della piastrella, girate e sfalsate, scelte a chiazze: la
+// ripetizione non si vede. Dove lo strato è sottile si vedono solo i trucioli arrivati per primi, uno per uno, e fra loro
+// muschio e foglie; lo spessore che copre tutto cambia da punto a punto (le foglie piane si coprono subito, i ciuffi di
+// muschio spuntano a lungo). Da vicino il bordo di ogni truciolo è netto, da lontano la copertura è quella media
+#define CHIPS(p, h) float pick = step(0.5, vn2((p) * 9.0)); vec2 suv = pick > 0.5 ? (p) / 0.24 : vec2((p).y, -(p).x) / 0.24 + 0.37; \
+  float nz = vn2((p) * 14.0) * 0.55 + vn2((p) * 37.0 + 5.0) * 0.45, full = 1.0 - exp(-1.6 * (h) / (0.006 + 0.036 * smoothstep(0.3, 0.9, nz))); \
+  float px = max(length(dFdx(suv)), length(dFdy(suv))) * 1024.0, sharp = mix(40.0, 1.6, clamp((px - 1.0) / 7.0, 0.0, 1.0)), on = step(1e-5, h); \
+  float cover = clamp((full - texture2D(sRank, suv).r * 1.02) * sharp + 0.5, 0.0, 1.0) * on * smoothstep(0.0, 0.12, full); \
+  float under = clamp((full - texture2D(sRank, suv + vec2(0.0052, 0.0068)).r * 1.02) * sharp + 0.5, 0.0, 1.0) * on * 0.6; \
+  vec3 cc = texture2D(sCol, suv).rgb; cc *= pow(dot(cc, vec3(0.3, 0.6, 0.1)) / 0.43, 0.7); \
+  cc *= 0.62 + 0.55 * smoothstep(0.15, 0.9, vn2((p) * 60.0 + 9.0) * 0.5 + nz * 0.5); \
+  diffuseColor.a = cover + (1.0 - cover) * under; \
+  diffuseColor.rgb = mix(vec3(0.018, 0.014, 0.010), tint * cc, cover / max(diffuseColor.a, 1e-3)) * csh; \
+  if (diffuseColor.a < 0.02) discard;
+#define CHIPN(wn0) vec3 dn = texture2D(sNor, suv).xyz * 2.0 - 1.0; dn.xy = pick > 0.5 ? dn.xy : vec2(-dn.y, dn.x); \
+  normal = normalize((viewMatrix * vec4(normalize((wn0) + vec3(dn.x, 0.0, dn.y) * 1.3), 0.0)).xyz);
+`;
+// segatura rimasta attorno a un ceppo (raggio r del fusto, m): la stessa, fitta al ceppo e sempre più rada
+export function chipPatch(r, tint) {
+  const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, transparent: true, depthWrite: false }), seed = new THREE.Vector3(rand() * 5, rand() * 5, r);
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, chipTex(), SHADE);
+    sh.uniforms.tint = { value: tint.clone() };
+    sh.uniforms.seed = { value: seed };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vXZ;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vXZ = position.xz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vXZ; uniform vec3 seed;\n${CHIPS_GLSL}`)
+      .replace('#include <color_fragment>', `float csh = shD * 0.9, a0 = atan(vXZ.y, vXZ.x), rr = length(vXZ) - seed.z;
+  // più da una parte (dove usciva il getto) e a chiazze
+  float hh = 0.010 * exp(-rr / (0.10 + 0.16 * (0.5 + 0.5 * cos(a0 - seed.x)))) * (0.25 + 1.1 * vn2(vXZ * 7.0 + seed.xy)) * smoothstep(1.0, 0.6, rr / 0.75);
+  vec2 q0 = vXZ + seed.xy;
+  CHIPS(q0, hh)`)
+      .replace('#include <normal_fragment_maps>', 'CHIPN(vec3(0.0, 1.0, 0.0))');
+  };
+  mat.customProgramCacheKey = () => 'chipPatch';
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).scale(2 * r + 1.5, 1, 2 * r + 1.5), mat);
+  m.renderOrder = 1; m.receiveShadow = true;
+  return m;
+}
 // Mucchio a terra: griglia di altezze. Ogni truciolo che arriva aggiunge il suo volume sciolto; dove la pendenza supera
 // l'angolo di riposo la segatura scivola verso il basso.
 class Pile {
@@ -157,18 +218,13 @@ class Pile {
     const g = new THREE.PlaneGeometry((this.nx - 1) * this.cell, (this.nz - 1) * this.cell, this.nx - 1, this.nz - 1).rotateX(-Math.PI / 2);
     g.translate(this.x0 + (this.nx - 1) * this.cell / 2, 0, this.z0 + (this.nz - 1) * this.cell / 2);
     this.tint = { value: new THREE.Color(1, 1, 1) };
-    // piastrella di 8 cm: scaglie e grani coi colori della segatura vera della foto (vedi scripts/sawtex.py)
-    const tl = new THREE.TextureLoader(), T = (u, srgb) => { const t = tl.load(u); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
-    const tCol = T('tex/segatura_col.jpg', true), tNor = T('tex/segatura_nor.jpg'), tRank = T('tex/segatura_rango.png');
     const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, transparent: true });
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.hMap = { value: this.tex };
       sh.uniforms.grid = { value: new THREE.Vector4(this.x0, this.z0, this.cell, 0) };
       sh.uniforms.dims = { value: new THREE.Vector2(this.nx, this.nz) };
       sh.uniforms.tint = this.tint;
-      sh.uniforms.sCol = { value: tCol };
-      sh.uniforms.sNor = { value: tNor };
-      sh.uniforms.sRank = { value: tRank };
+      Object.assign(sh.uniforms, chipTex(), SHADE);
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nuniform sampler2D hMap; uniform vec4 grid; uniform vec2 dims; varying float vH; varying vec2 vXZ; varying vec3 vWN;')
         .replace('#include <beginnormal_vertex>', `
@@ -181,29 +237,13 @@ class Pile {
         .replace('#include <begin_vertex>', 'vec3 transformed = position + vec3(0.0, hC + 4e-4, 0.0); vH = hC; vXZ = position.xz;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-uniform vec3 tint; uniform sampler2D sCol, sNor, sRank; varying float vH; varying vec2 vXZ; varying vec3 vWN;
-float hsh2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`)
+varying float vH; varying vec2 vXZ; varying vec3 vWN;
+${CHIPS_GLSL}`)
         .replace('#include <color_fragment>', `
-  vec2 suv = vXZ / 0.08;
-  float rk = texture2D(sRank, suv).r;
-  diffuseColor.rgb = tint * texture2D(sCol, suv).rgb;
-  // fra un truciolo e l'altro c'è ombra: i grani più in basso (rango alto) sono più scuri; qua e là scaglie di corteccia
-  diffuseColor.rgb *= mix(1.04, 0.8, smoothstep(0.45, 1.0, rk));
-  // un grano su quindici è corteccia (ogni grano della piastrella ha il suo rango)
-  float bk = step(0.935, hsh2(vec2(floor(rk * 251.0), floor(suv.x) * 7.0 + floor(suv.y) * 13.0)));
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.11, 0.07), bk * 0.8);
-  // strato sottile = scaglie sparse: si vedono solo quelle arrivate per prime; la copertura è piena da 2-6 mm
-  // (a chiazze di qualche centimetro, come i mucchi veri della foto)
-  float patchy = 0.002 + 0.004 * smoothstep(0.25, 0.85, hsh2(floor(vXZ / 0.035)) * 0.5 + hsh2(floor(vXZ / 0.013) + 7.0) * 0.5);
-  float cover = clamp((vH / patchy - rk) * 5.0, 0.0, 1.0);
-  diffuseColor.a = cover;
-  // dove lo strato è sottile la segatura si mescola alla terra umida e scurisce
-  diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.006, vH));
-  if (cover < 0.02) discard;`)
+  float csh = contactShade(vXZ);
+  CHIPS(vXZ, vH)`)
         .replace('#include <normal_fragment_maps>', `
-  vec3 dn = texture2D(sNor, suv).xyz * 2.0 - 1.0;
-  vec3 wn = normalize(vWN + vec3(dn.x, 0.0, dn.y) * 0.9);
-  normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);`);
+  CHIPN(vWN)`);
     };
     this.mesh = new THREE.Mesh(g, mat);
     this.mesh.frustumCulled = false;
@@ -252,12 +292,29 @@ float hsh2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 // disegna 8 compagni sparsi quanto la distanza fra un truciolo del campione e l'altro in quel punto del getto, con la
 // copertura dei trucioli veri che rappresentano (vedi veilMaterial). Così la densità del getto è quella vera.
 const STREAK = 0.62; // copertura media del quadrilatero di un truciolo (bordi sfumati)
+function flakeGeometry() {
+  const g = new THREE.BufferGeometry(), P = [], N = [], C = [], I = [], S = 4;
+  for (let k = 0; k <= S; k++) {
+    const u = k / S - 0.5, y = 1 - 4 * u * u, w = 0.5 * (k === 0 ? 0.72 : k === S ? 0.86 : 1), c = 0.8 + 0.2 * y;
+    for (const q of [-1, 1]) { P.push(u, y + 0.04, q * w + (k === 1 ? 0.05 : k === 3 ? -0.05 : 0)); const m = Math.hypot(8 * u * 0.3, 1); N.push(8 * u * 0.3 / m, 1 / m, 0); C.push(c, c, c); }
+    if (k < S) { const o = 2 * k; I.push(o, o + 1, o + 2, o + 2, o + 1, o + 3); }
+  }
+  const o = 2 * S + 2;
+  for (const [x, z] of [[-0.42, -0.35], [-0.42, 0.75], [0.6, -0.35], [0.6, 0.75]]) { P.push(x, 0.015, z); N.push(0, 1, 0); C.push(0.025, 0.02, 0.016); }
+  I.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  g.setIndex(I);
+  return g;
+}
+
 export class Sawdust {
   constructor(scene, mobile) {
     this.maxAir = mobile ? 14000 : 30000;
-    this.maxRest = mobile ? 3000 : 20000;
+    this.maxRest = mobile ? 12000 : 30000;
     this.rate = mobile ? 24000 : 45000; // trucioli del campione al secondo, al massimo
-    this.restRate = mobile ? 6000 : 16000; // scaglie posate disegnate al secondo, al massimo
+    this.restRate = mobile ? 5000 : 12000; // scaglie posate disegnate al secondo, al massimo
     const N = this.maxAir, K = this.K = 8; // compagni disegnati per ogni truciolo del campione
     const q = new THREE.PlaneGeometry(1, 1);
     const dyn = (n) => new THREE.InstancedBufferAttribute(new Float32Array(N * n), n).setUsage(THREE.DynamicDrawUsage);
@@ -282,7 +339,7 @@ export class Sawdust {
       g.instanceCount = 0;
       return g;
     };
-    this.air = new THREE.Mesh(geo({ iPos: this.aPos, iVel: this.aVel, iSize: this.aSize, iCol: this.aCol, iW: this.aW }), streakMaterial());
+    this.air = new THREE.Mesh(geo({ iPos: this.aPos, iVel: this.aVel, iSize: this.aSize, iCol: this.aCol, iW: this.aW, iSeed: this.aSeed }), streakMaterial());
     this.veil = new THREE.Mesh(geo(this.vAttr), veilMaterial(K));
     for (const m of [this.veil, this.air]) { m.frustumCulled = false; m.renderOrder = 3; scene.add(m); }
     // stato di ogni particella (indice i; posizione e velocità stanno direttamente negli attributi disegnati)
@@ -294,15 +351,22 @@ export class Sawdust {
     this.n = 0;
     this.pend = [0, 0];
     // scaglie posate (in cima al mucchio e sul tronco): le ultime arrivate, ognuna nella sua posizione
-    // ricciolo: tre quarti di un cilindro aperto; scala x = raggio, y = larghezza, z = raggio
-    const curl = new THREE.CylinderGeometry(1, 1, 1, 9, 1, true, 0, Math.PI * 1.5).rotateZ(Math.PI / 2).translate(0, 1, 0);
-    this.rest = new THREE.InstancedMesh(curl, new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide }), this.maxRest);
+    // scaglia: nastro ad arco in 4 tratti; scala x = lunghezza, y = altezza dell'arco (da quasi piatta a ricciolo),
+    // z = larghezza. Sotto, spostata di lato, la sua ombra a terra (due triangoli scuri)
+    this.rest = new THREE.InstancedMesh(flakeGeometry(), new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide, vertexColors: true }), this.maxRest);
+    this.rest.material.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, SHADE);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying float vSh;${SHADE_GLSL}`).replace('#include <color_vertex>', '#include <color_vertex>\n vSh = position.y < 0.02 ? 0.12 : 1.0; vec4 w0 = instanceMatrix[3]; vColor.rgb *= w0.y < 0.1 ? contactShade(w0.xz) : 1.0;');
+      // l'ombra non riflette il cielo
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSh;').replace('#include <opaque_fragment>', 'outgoingLight *= vSh;\n#include <opaque_fragment>');
+    };
+    this.rest.receiveShadow = true;
+    this.restDirty = 0;
     this.rest.count = 0;
     this.rest.frustumCulled = false;
     this.rest.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(this.rest);
     this.restData = [];
-    this.restCursor = 0;
     this.restBudget = 0;
     this.pile = new Pile(scene, mobile);
     this.dummy = new THREE.Object3D();
@@ -329,7 +393,6 @@ export class Sawdust {
     this.air.geometry.instanceCount = this.veil.geometry.instanceCount = 0;
     this.rest.count = 0;
     this.restData.length = 0;
-    this.restCursor = 0;
     this.carry = [0, 0];
     this.pile.reset();
     if (tint) {
@@ -422,11 +485,14 @@ export class Sawdust {
       this.pend[kd] -= take;
       const v = this.v, nrm = this.nrm.crossVectors(side, dir).normalize();
       for (let i = 0; i < n; i++) {
-        const len = lMean * (0.45 + 1.1 * rand() ** 1.3), wid = Math.min(len, 4e-3) * (0.45 + 0.55 * rand());
+        const len = lMean * (0.45 + 1.1 * rand() ** 1.3) * (kd ? 1.1 + (rand() < 0.2 ? 1.2 * rand() : 0) : 1), wid = Math.min(len, 4e-3) * (0.45 + 0.55 * rand());
         // quasi tutti escono lanciati dalla catena a 30-65% della sua velocità, a ventaglio (~±25° nel piano della barra,
         // ~±10° di lato); uno su sette, staccato dai denti prima dell'uscita, cade dal solco quasi da fermo
         const g1 = (rand() + rand() + rand() - 1.5) * 0.6;
         if (rand() < 0.15) v.set((rand() - 0.5) * 0.6, -0.3 - 0.8 * rand(), (rand() - 0.5) * 0.3).addScaledVector(dir, 0.6 * rand());
+        // qualche scaglia rimbalza fra i denti e il bordo del solco e vola larga e lenta attorno a chi taglia (nel video si
+        // vedono una per una davanti alla manica)
+        else if (kd && rand() < 0.07) v.copy(dir).multiplyScalar(0.5 * rand()).addScaledVector(nrm, (rand() - 0.5) * 1.6).addScaledVector(side, (rand() - 0.5) * 1.6).multiplyScalar(speed * (0.1 + 0.14 * rand()));
         else v.copy(dir).addScaledVector(nrm, g1).addScaledVector(side, (rand() - 0.5) * 0.36).normalize().multiplyScalar(speed * (0.3 + 0.35 * rand()));
         // i trucioli escono di continuo durante il fotogramma (il getto si calcola prima del loro moto, nello stesso
         // fotogramma): ognuno vola solo per il tempo che resta dal suo istante d'uscita
@@ -543,7 +609,8 @@ export class Sawdust {
               // orizzontale basso e indietro
               const sp2 = Math.sqrt(vx * vx + vy * vy + vz * vz) * (0.5 + 0.3 * rand()), fi = (15 + 25 * rand()) * Math.PI / 180, psi = ((rand() + rand() - 1) * 25 + 8) * Math.PI / 180;
               const lx = -sp2 * Math.cos(fi) * Math.cos(psi), ly = -sp2 * Math.sin(fi);
-              x = saw.x - 0.1 * ca + 0.024 * sa; y = saw.y - 0.1 * sa - 0.024 * ca; z = saw.z + 0.03;
+              const e1 = (rand() - 0.5) * 0.05, e2 = -0.02 * rand();
+              x = saw.x + (e1 - 0.1) * ca - (e2 - 0.024) * sa; y = saw.y + (e1 - 0.1) * sa + (e2 - 0.024) * ca; z = saw.z + 0.03 + (rand() - 0.5) * 0.03;
               vx = lx * ca - ly * sa; vy = lx * sa + ly * ca; vz = sp2 * Math.cos(fi) * Math.sin(psi);
               this.defl[i] = 2;
             } else {
@@ -602,7 +669,11 @@ export class Sawdust {
       }
       const g = this.pile.height(P[o], P[o + 2]);
       if (P[o + 1] <= g + this.th[i] / 2 || this.age[i] > this.life[i]) {
-        P[o + 1] = Math.max(P[o + 1], g + this.th[i] / 2);
+        // toccando terra rimbalza e rotola: metà si ferma lì attorno, gli altri si spargono, qualcuno finisce lontano
+        // (stima dalla foto della ceppaia: fitti attorno al taglio, sempre più radi fino a più di un metro)
+        const q1 = rand(), far = q1 < 0.5 ? 0.075 : q1 < 0.87 ? 0.2 : 0.48, u = far * Math.sqrt(-2 * Math.log(1 - rand())), f2 = rand() * 6.2832;
+        P[o] += u * Math.cos(f2) + 0.012 * V[o]; P[o + 2] += u * Math.sin(f2) + 0.012 * V[o + 2];
+        P[o + 1] = this.pile.height(P[o], P[o + 2]) + this.th[i] / 2;
         this.pile.add(P[o], P[o + 2], this.w[i] * this.len[i] * this.wid[i] * this.th[i] * LOOSE);
         this.settle(i, 0, 1, 0);
         this.move(--this.n, i);
@@ -616,33 +687,50 @@ export class Sawdust {
       i++;
     }
     this.pile.relax(dt);
+    // le scaglie posate passano alla scheda grafica non più di ~15 volte al secondo
+    this.restT = (this.restT || 0) + dt;
+    if (this.restDirty && this.restT > 0.066) {
+      this.restT = this.restDirty = 0;
+      this.rest.instanceMatrix.needsUpdate = true;
+      if (this.rest.instanceColor) this.rest.instanceColor.needsUpdate = true;
+    }
     const n = this.n;
     this.air.geometry.instanceCount = n;
     this.veil.geometry.instanceCount = n * K;
     const up = (a) => { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }, va = this.vAttr;
     up(this.aPos); up(this.aVel); up(this.aW); up(this.aSize); up(va.iPos); up(va.iVel); up(va.iW); up(va.iH); up(va.iSize);
-    if (this.dirty) { up(this.aCol); up(va.iCol); up(va.iSeed); this.dirty = false; }
+    if (this.dirty) { up(this.aCol); up(this.aSeed); up(va.iCol); up(va.iSeed); this.dirty = false; }
   }
   settle(i, nx, ny, on) {
-    // il volume va comunque nel mucchio; le scaglie si disegnano fino a restRate al secondo (sempre quelle sul tronco)
-    if (on === 0) { if (this.restBudget < 1) return; this.restBudget--; }
-    const r = this.restCursor;
-    this.restCursor = (this.restCursor + 1) % this.maxRest;
-    this.rest.count = Math.min(this.maxRest, this.rest.count + 1);
-    const d = this.dummy, P = this.aPos.array, C = this.aCol.array, o = 3 * i;
-    d.position.set(P[o], P[o + 1], P[o + 2]);
-    // la scaglia si posa piatta sulla superficie, girata a caso
-    d.quaternion.setFromUnitVectors(this.up, this.nrm.set(nx, ny, 0));
+    // il volume va comunque nel mucchio; le scaglie in rilievo si disegnano fino a restRate al secondo (sempre quelle sul
+    // tronco). Dove lo strato è già spesso ne basta una su quattro
+    const d = this.dummy, P = this.aPos.array, C = this.aCol.array, o = 3 * i, x = P[o], y = P[o + 1], z = P[o + 2];
+    if (on === 0) {
+      if (this.restBudget < 1 || (rand() < 0.75 && this.pile.height(x, z) > 0.012)) return;
+      this.restBudget--;
+    }
+    // posti finiti: se ne riusa una rimasta sepolta, altrimenti una a caso, così restano quelle sparse di tutto il lavoro
+    let r = this.rest.count;
+    if (r < this.maxRest) this.rest.count++;
+    else for (let k = 0; k < 6; k++) {
+      r = Math.floor(rand() * this.maxRest);
+      const q = this.restData[r];
+      if (!q || q.on < 0 || (q.on === 0 && this.pile.height(q.x.x, q.x.z) > q.x.y + 0.003)) break;
+    }
+    d.position.set(x, y, z);
+    // si posa sulla superficie, girata a caso e un po' di sbieco
+    d.quaternion.setFromUnitVectors(this.up, this.nrm.set(nx + (rand() - 0.5) * 0.5, ny, (rand() - 0.5) * 0.5).normalize());
     d.rotateY(rand() * Math.PI * 2);
-    // un nastro lungo len arrotolato per tre quarti di giro: raggio len / (1,5π)
-    const len = this.len[i], wid = this.wid[i], rc = len / (1.5 * Math.PI);
-    d.scale.set(wid, rc, rc);
+    const len = this.len[i], wid = this.wid[i], cu = rand();
+    // una su tre è un ricciolo stretto, le altre quasi piatte
+    const h = len * (cu < 0.33 ? 0.28 + 0.25 * rand() : 0.05 + 0.16 * rand()), l = len * (cu < 0.33 ? 0.62 : 0.93);
+    d.scale.set(l, h, wid);
     d.updateMatrix();
     this.rest.setMatrixAt(r, d.matrix);
-    this.rest.setColorAt(r, this.col.setRGB(C[o] * 0.95, C[o + 1] * 0.95, C[o + 2] * 0.95));
+    const t = 0.95 + 0.25 * rand() * (cu < 0.33 ? 1 : 0);
+    this.rest.setColorAt(r, this.col.setRGB(C[o] * t, C[o + 1] * t, C[o + 2] * t));
     this.restData[r] = { on, x: d.position.clone(), len, wid, th: this.th[i], k: this.k[i], c: [C[o], C[o + 1], C[o + 2]], w: this.w[i] };
-    this.rest.instanceMatrix.needsUpdate = true;
-    if (this.rest.instanceColor) this.rest.instanceColor.needsUpdate = true;
+    this.restDirty = 1;
   }
   // il tronco scorre sul cavalletto: la segatura posata sopra va con lui
   shiftOnLog(dz) {
