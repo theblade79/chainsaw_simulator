@@ -39,7 +39,7 @@ export class Operatore {
     const A = (d, T) => new T(buf, d[0], d[1]), v3 = (a) => new V(...a), m3 = (a) => new Q().setFromRotationMatrix(_m.set(a[0][0], a[0][1], a[0][2], 0, a[1][0], a[1][1], a[1][2], 0, a[2][0], a[2][1], a[2][2], 0, 0, 0, 0, 1));
     this.H0 = Object.fromEntries(Object.entries(H.H0).map(([k, a]) => [k, v3(a)]));
     for (const s of 'LR') this.H0[s + ' ForeTwist'] = this.H0[s + ' Forearm'];
-    this.tab = { gx: H.tab.gx, gy: H.tab.gy, ga: H.tab.ga, t: A(H.tab.t, Float32Array) }; this.ky = H.ky;
+    this.tab = { gx: H.tab.gx, gy: H.tab.gy, ga: H.tab.ga, t: A(H.tab.t, Float32Array) }; this.tabP = { gh: H.tabP.gh, gf: H.tabP.gf, t: A(H.tabP.t, Float32Array) }; { const M = new THREE.Matrix4().set(...H.porta.M), c = this.carry = { p: H.porta.p, pos: new V(), rot: new Q() }; M.decompose(c.pos, c.rot, new V()); } this.ky = H.ky;
     const h = this.H0, d = (a, b) => h[a].distanceTo(h[b]);
     this.La = d('L UpperArm', 'L Forearm'); this.Lb = d('L Forearm', 'L Hand'); this.Lc = d('L Thigh', 'L Calf'); this.Ld = d('L Calf', 'L Foot'); this.hMax = h.Pelvis.y - 0.012;
     // riposo di braccia e gambe
@@ -102,7 +102,37 @@ export class Operatore {
     return out;
   }
 
-  snap() { this.live = false; this.low = 0; this.dirs = {}; }
+  // pianta in piedi, motosega coricata sul fianco: altezza da terra e inclinazione del piano (gradi, 90 = motosega diritta)
+  lookP(h, phi, out) {
+    const T = this.tabP, at = (q, x) => { const v = clamp(x, q[0], q[q.length - 1]); let j = 0; while (j < q.length - 2 && v > q[j + 1]) j++; return [j, (v - q[j]) / (q[j + 1] - q[j])]; };
+    let [i, f] = at(T.gh, h), [j, g] = at(T.gf, phi); const nf = T.gf.length, ph = (a, b) => T.t[(a * nf + b) * NP + PH]; out.fill(0);
+    // fra in ginocchio e in piedi non ci si ferma a mezz'aria: si passa dall'una all'altra in pochi centimetri
+    const net = (x) => ease(clamp((x - 0.5) / 0.22 + 0.5, 0, 1)); if (Math.max(Math.abs(ph(i, j) - ph(i + 1, j)), Math.abs(ph(i, j + 1) - ph(i + 1, j + 1))) > 0.3) f = net(f); if (Math.max(Math.abs(ph(i, j) - ph(i, j + 1)), Math.abs(ph(i + 1, j) - ph(i + 1, j + 1))) > 0.3) g = net(g);
+    for (const [a, b, w] of [[i, j, (1 - f) * (1 - g)], [i + 1, j, f * (1 - g)], [i, j + 1, (1 - f) * g], [i + 1, j + 1, f * g]]) if (w > 1e-6) { const o = (a * nf + b) * NP; for (let n = 0; n < NP; n++) out[n] += w * T.t[o + n]; }
+    return out;
+  }
+
+  // Pianta in piedi: postura rispetto alla motosega M, come se la barra puntasse verso +x. Fra motosega coricata (tabP) e diritta (tab) si
+  // passa secondo quanto è inclinata davvero. Restituisce di quanto è girata la barra attorno alla verticale (rad)
+  local(m, out) {
+    const phi = Math.atan2(m[5], m[9]) / RD, w = ease(clamp((phi - 62) / 26, 0, 1)), oy = m[13];
+    if (w < 1) this.lookP(oy, clamp(phi, -45, 62), out);
+    if (w > 0) { const q = this.t2 || (this.t2 = new Float64Array(NP)); this.look(-0.25, oy, Math.asin(clamp(m[1], -1, 1)) / RD, q); for (let n = 0; n < NP; n++) out[n] = w < 1 ? out[n] + (q[n] - out[n]) * w : q[n]; }
+    return Math.atan2(-m[2], m[0]);
+  }
+
+  // Postura voluta per la motosega in M
+  goal(M, env, out) {
+    const m = M.elements, ox = m[12], oy = m[13], oz = m[14];
+    if (!env.vert) { this.look(ox + env.r, oy, Math.atan2(m[1], m[0]) / RD, out); out[PX] += ox; out[PZ] += oz; return out; }
+    const eta = this.local(m, out), c = Math.cos(eta), s = Math.sin(eta), px = out[PX], pz = out[PZ];
+    out[PX] = ox + c * px + s * pz; out[PZ] = oz - s * px + c * pz;
+    // il verso si misura dal corpo com'è adesso, così girando attorno al fusto non fa mai un giro all'indietro
+    out[YAW] = this.p[YAW] + wrap((out[YAW] - this.p[YAW]) * RD + eta) / RD;
+    return out;
+  }
+
+  snap() { this.live = this.seen = false; this.low = 0; this.dirs = {}; }
 
   // dove dovrebbero stare i piedi (punta), in base al bacino
   footGoal(s, out) {
@@ -110,24 +140,28 @@ export class Operatore {
     // molto in basso si mette in ginocchio sul destro: il piede arretra di quanto basta perché il ginocchio tocchi terra
     if (s === 'R' && p[PH] < 0.52) { const e = p[PH] - 0.07, k = ease(clamp((0.52 - p[PH]) / 0.07, 0, 1)), kn = Math.sqrt(Math.max(this.Lc ** 2 - e * e, 0)) - Math.sqrt(this.Ld ** 2 - 0.0081) - 0.085; b += (kn - b) * k; }
     out.x = p[PX] + lx * a + fx * b; out.z = p[PZ] + lz * a + fz * b; out.d = p[YAW] + (s === 'L' ? 16 : -26);
-    // non sotto il tronco a terra
+    // non sotto il tronco a terra, non sulle radici della pianta
     if (this.env.wall != null) out.x = Math.min(out.x, this.env.wall);
+    const T = this.env.trunk; if (T) { const dx = out.x - T.x, dz = out.z - T.z, q = Math.hypot(dx, dz) || 1, R = T.r * 1.4 + 0.08; if (q < R) { out.x = T.x + dx / q * R; out.z = T.z + dz / q * R; } }
     return out;
   }
 
   steps(dt) {
-    const F = this.feet, g = { L: this.footGoal('L', {}), R: this.footGoal('R', {}) }; let worst = null, we = 0;
+    const F = this.feet, g = { L: this.footGoal('L', {}), R: this.footGoal('R', {}) }, vx = this.v[PX], vz = this.v[PZ], V = Math.hypot(vx, vz), lead = V > 0.25 ? 0.15 + 0.04 * clamp((V - 1) / 0.6, 0, 1) : 0; let worst = null, we = 0;
     for (const s of 'LR') {
       const f = F[s];
       if (f.s < 1) {
         // passo in corso: arriva dove serve adesso, non dove serviva quando è partito
-        f.s = Math.min(1, f.s + dt / f.T); const e = ease(f.s); f.x = f.fx + (g[s].x - f.fx) * e; f.z = f.fz + (g[s].z - f.fz) * e; f.d = f.fd + (g[s].d - f.fd) * e; f.up = f.lift * Math.sin(Math.PI * f.s); f.pitch = 26 * Math.sin(Math.PI * Math.min(1, f.s * 1.35)) * (1 - f.s);
+        f.s = Math.min(1, f.s + dt / f.T); const e = ease(f.s); f.x = f.fx + (g[s].x + vx * lead - f.fx) * e; f.z = f.fz + (g[s].z + vz * lead - f.fz) * e; f.d = f.fd + (g[s].d - f.fd) * e; f.up = f.lift * Math.sin(Math.PI * f.s); f.pitch = 26 * Math.sin(Math.PI * Math.min(1, f.s * 1.35)) * (1 - f.s);
         if (f.s === 1) f.up = f.pitch = 0;
-      } else { const e = Math.hypot(g[s].x - f.x, g[s].z - f.z) + Math.abs(g[s].d - f.d) * 0.0022; if (e > we) { we = e; worst = s; } }
+      } else {
+        let ex = g[s].x - f.x, ez = g[s].z - f.z; if (lead) { const al = (ex * vx + ez * vz) / V; if (al < 0) { ex -= al * vx / V; ez -= al * vz / V; } }
+        const e = Math.hypot(ex, ez) + Math.abs(g[s].d - f.d) * 0.0022; if (e > we) { we = e; worst = s; }
+      }
     }
     const moving = F.L.s < 1 || F.R.s < 1; this.still = we > 0.045 && !moving ? this.still + dt : 0;
     if (!moving && worst && (we > 0.13 || this.still > 0.7)) {
-      const f = F[worst], v = Math.hypot(this.v[PX], this.v[PZ]); Object.assign(f, { s: 1e-4, fx: f.x, fz: f.z, fd: f.d, T: clamp(0.40 - 0.16 * v, 0.22, 0.4), lift: clamp(0.035 + we * 0.16, 0.035, 0.1) }); this.still = 0;
+      const f = F[worst], v = V; Object.assign(f, { s: 1e-4, fx: f.x, fz: f.z, fd: f.d, T: clamp(0.40 - 0.16 * v, 0.22, 0.4), lift: clamp(0.035 + we * 0.16, 0.035, 0.1) }); this.still = 0;
     }
   }
 
@@ -137,12 +171,27 @@ export class Operatore {
     g.lerp(dir, 1 - Math.exp(-this.dt * 15)); g.addScaledVector(u, -g.dot(u)); if (g.length() < 0.15) g.copy(dir); g.normalize(); return dir.copy(g);
   }
 
+  // busto e testa non dentro il fusto, testa non addosso alla motosega: si sposta il bacino e le braccia riportano le mani sulle prese
+  clearTrunk(P, T, M) {
+    if (!this.seen) { this.seen = true; return; } // al primo fotogramma il corpo non c'è ancora
+    const p = this.p, H = this.H; let bx = 0, bz = 0, bd = 0;
+    for (const k of ['Pelvis', 'Spine1', 'Neck', 'Head']) { const q = H[k], dx = q.x - T.x, dz = q.z - T.z, l = Math.hypot(dx, dz) || 1e-3, d = T.r + 0.17 - l; if (d > bd) { bd = d; bx = dx / l; bz = dz / l; } }
+    { const a = _a.set(-0.42, 0.06, -0.09).applyMatrix4(M), u = _b.set(0.42, 0.04, 0).transformDirection(M).multiplyScalar(0.42), h = _c.copy(H.Head); h.y += 0.05; const w = _d.subVectors(h, a); w.addScaledVector(u, -clamp(w.dot(u) / u.lengthSq(), 0, 1)); const l = w.length(), d = 0.25 - l, g = Math.hypot(w.x, w.z); if (d > bd && g > 0.02) { bd = Math.min(d * l / g, 0.12); bx = w.x / g; bz = w.z / g; } }
+    if (bd > 0) { p[PX] += bx * bd; p[PZ] += bz * bd; P.x += bx * bd; P.z += bz * bd; for (const k of ['Spine1', 'Neck', 'Head']) { H[k].x += bx * bd; H[k].z += bz * bd; } }
+  }
+
   // braccio: spalla data, polso in W; il gomito gira attorno alla linea spalla-polso (0 = in giù, 90 = in fuori)
   arm(s, S, W, swivel, R2, front) {
     const r = this.rest[s], La = this.La, Lb = this.Lb, D = _a.subVectors(W, S), dist = D.length(), dc = Math.min(dist, 0.9995 * (La + Lb)), u = _b.copy(D).divideScalar(dist), x = (La * La - Lb * Lb + dc * dc) / (2 * dc), hh = Math.sqrt(Math.max(La * La - x * x, 1e-9));
     const dn = _c.set(0, -1, 0); dn.addScaledVector(u, -dn.dot(u)); if (dn.length() < 0.05) dn.copy(front).negate().addScaledVector(u, front.dot(u)); dn.normalize();
     const out = _d.crossVectors(u, dn), side = _e.set(r.sg, 0, 0).applyQuaternion(R2); if (out.dot(side) < 0) out.negate();
-    const q = this.glide('g' + s, dn.multiplyScalar(Math.cos(swivel * RD)).addScaledVector(out, Math.sin(swivel * RD)), u), E = this.H[s + ' Forearm'].copy(S).addScaledVector(u, x).addScaledVector(q, hh);
+    // accanto alla pianta il gomito gira quanto serve perché il braccio le passi a fianco
+    let sw = swivel * RD; const T = this.env.trunk;
+    if (T && Math.hypot(S.x - T.x, S.z - T.z) < T.r + 0.75) {
+      const free = (a) => { const e = new V().copy(S).addScaledVector(u, x).addScaledVector(dn, hh * Math.cos(a)).addScaledVector(out, hh * Math.sin(a)); return Math.min(axisDist(S, e, T), axisDist(e, W, T)) - T.r - 0.055; };
+      let best = free(sw), at = sw; for (let i = 1; i <= 8 && best < 0; i++) for (const g of [1, -1]) { const a = sw + g * i * 14 * RD, d = free(a); if (d > best + 0.002) { best = d; at = a; } } sw = at;
+    }
+    const q = this.glide('g' + s, dn.multiplyScalar(Math.cos(sw)).addScaledVector(out, Math.sin(sw)), u), E = this.H[s + ' Forearm'].copy(S).addScaledVector(u, x).addScaledVector(q, hh);
     const a1 = new V().subVectors(E, S), f1 = new V().subVectors(W, E), h1 = new V().crossVectors(a1, f1); if (h1.lengthSq() < 1e-10) h1.crossVectors(a1, q);
     this.H[s + ' UpperArm'].copy(S); this.R[s + ' UpperArm'].multiplyQuaternions(frameQ(a1, h1, _q), r.up); this.R[s + ' Forearm'].multiplyQuaternions(frameQ(f1, h1, _q), r.fo);
     return f1.normalize();
@@ -153,18 +202,23 @@ export class Operatore {
     if (!this.ready) return;
     this.group.visible = this.on; if (!this.on) return;
     this.env = env; this.time += dt; this.dt = this.live ? dt : 0; const M = saw.matrixWorld, m = M.elements, p = this.p, v = this.v, t = this.t, H = this.H, R = this.R, H0 = this.H0;
-    const ox = m[12], oy = m[13], oz = m[14], ang = Math.atan2(m[1], m[0]) / RD;
-    this.look(ox + env.r, oy, ang, t); t[PX] += ox; t[PZ] += oz;
+    const oy = m[13]; if (env.pose) { t.set(env.pose); t[YAW] = p[YAW] + wrap((t[YAW] - p[YAW]) * RD) / RD; } else this.goal(M, env, t);
     if (!this.live) { p.set(t); v.fill(0); this.tv = [0, 0]; this.to = [t[PX], t[PZ]]; this.live = true; for (const s of 'LR') { const g = this.footGoal(s, {}); Object.assign(this.feet[s], { x: g.x, z: g.z, d: g.d, s: 1, up: 0, pitch: 0 }); } }
     // chi sposta la motosega cammina con lei: il corpo parte insieme e resta indietro di poco (velocità della postura voluta, fino a 1,6 m/s)
-    { const k = 1 - Math.exp(-dt * 16), lim = (x) => clamp(x, -1.6, 1.6); if (dt > 0) [PX, PZ].forEach((j, i) => { this.tv[i] += (lim((t[j] - this.to[i]) / dt) - this.tv[i]) * k; this.to[i] = t[j]; }); }
+    { const k = 1 - Math.exp(-dt * 16), vm = env.flee ? 2.3 : 1.6, lim = (x) => clamp(x, -vm, vm); if (dt > 0) [PX, PZ].forEach((j, i) => { this.tv[i] += (lim((t[j] - this.to[i]) / dt) - this.tv[i]) * k; this.to[i] = t[j]; }); }
+    // in ginocchio non si cammina: per spostarsi si tira su accovacciato, poi torna giù
+    if (env.vert) { const q = Math.hypot(this.tv[0], this.tv[1]); this.up = clamp((this.up || 0) + (q > 0.22 ? 6 : -1.6) * dt, 0, 1); if (t[PH] < 0.62) t[PH] += (0.62 - t[PH]) * ease(this.up); } else this.up = 0;
     // molle: il bacino è pesante, il busto un po' meno, gomiti e mano scorrono piano
     const W0 = [9, 9, 9, 7, 9, 8, 9, 4, 6, 6, 8, 8, 9, 9, 9, 9];
-    for (let n = 0, k = Math.max(1, Math.ceil(dt / 0.012)), h = dt / k; n < k; n++) for (let i = 0; i < NP; i++) { const w = W0[i], vt = i === PX ? this.tv[0] * 0.75 : i === PZ ? this.tv[1] * 0.75 : 0; v[i] += (w * w * (t[i] - p[i]) - 2 * w * (v[i] - vt)) * h; p[i] += v[i] * h; }
+    for (let n = 0, k = Math.max(1, Math.ceil(dt / 0.012)), h = dt / k; n < k; n++) for (let i = 0; i < NP; i++) { const w = i === PH && env.vert ? (t[PH] > p[PH] ? 8 : 5.5) : i === YAW && env.flee ? 12 : W0[i], vt = i === PX ? this.tv[0] * 0.75 : i === PZ ? this.tv[1] * 0.75 : 0; v[i] += (w * w * (t[i] - p[i]) - 2 * w * (v[i] - vt)) * h; p[i] += v[i] * h; }
     p[PH] = Math.min(p[PH], this.hMax);
     this.steps(dt);
     // respiro e piccoli spostamenti di peso: nessuno sta fermo come una statua
-    const T = this.time, br = Math.sin(T * 1.7), sw = Math.sin(T * 0.61) + 0.6 * Math.sin(T * 0.37 + 1), lean = p[LEAN] + 0.35 * br, side = p[SIDE] + 0.5 * sw, Fl = this.feet.L, Fr = this.feet.R, bob = Math.max(Fl.up, Fr.up) * 0.16;
+    const T = this.time, br = Math.sin(T * 1.7), sw = Math.sin(T * 0.61) + 0.6 * Math.sin(T * 0.37 + 1), lean = p[LEAN] + 0.35 * br, side = p[SIDE] + 0.5 * sw, Fl = this.feet.L, Fr = this.feet.R;
+    // Il peso scende un po' quando si alza un piede. Camminando dritto è il contrario: la gamba che regge si distende e il bacino è più
+    // alto a metà passo, più basso coi due piedi a terra
+    const swing = Math.sin(Math.PI * (Fl.s < 1 ? Fl.s : Fr.s < 1 ? Fr.s : 0)), wk = clamp((Math.hypot(v[PX], v[PZ]) - 0.45) / 0.6, 0, 1) * clamp((p[PH] - 0.8) / 0.07, 0, 1); this.wk = (this.wk || 0) + (wk - (this.wk || 0)) * (1 - Math.exp(-dt * 8)); this.sw = (this.sw || 0) + (swing - (this.sw || 0)) * (1 - Math.exp(-dt * 22));
+    const bob = Math.max(Fl.up, Fr.up) * 0.16 * (1 - this.wk) + this.wk * (p[PH] - (this.hMax - 0.004) + 0.026 * (1 - this.sw));
     // gas e luce del cielo per vertice
     this.gas += (env.gas - this.gas) * Math.min(1, dt * 22); this.u.gas.value = this.gas;
     { const y = clamp(oy, this.ky[0], this.ky[3]), w = [0, 0, 0, 0]; let j = 0; while (j < 2 && y > this.ky[j + 1]) j++; const f = (y - this.ky[j]) / (this.ky[j + 1] - this.ky[j]); w[j] = 1 - f; w[j + 1] = f; this.u.aoW.value.set(...w); }
@@ -179,6 +233,7 @@ export class Operatore {
     }
     const Sh = {}, reach = (this.La + this.Lb) * 0.988;
     for (let it = 0; it < 9; it++) {
+      if (env.trunk && it < 6) this.clearTrunk(P, env.trunk, M);
       torso(); next('Pelvis', 'Spine', R.Pelvis); next('Spine', 'Spine1', R.Spine); next('Spine1', 'Spine2', R.Spine1); next('Spine2', 'Neck', R.Spine2);
       let far = 0, dir = null;
       for (const s of 'LR') {
@@ -189,7 +244,7 @@ export class Operatore {
       if (!dir) break;
       // il braccio non arriva: si sposta tutto il corpo, le mani non lasciano mai le impugnature
       // (il bacino non scende sotto i 36 cm: più in basso di così si piega la schiena)
-      p[PX] += dir.x * far; p[PZ] += dir.z * far; P.x += dir.x * far * 1.02; P.z += dir.z * far * 1.02; const y = p[PH] + dir.y * far * 1.02, h = clamp(y, 0.36, this.hMax); P.y += h - p[PH]; p[PH] = h; low += clamp((h - y) * 125, 0, 30);
+      p[PX] += dir.x * far; p[PZ] += dir.z * far; P.x += dir.x * far * 1.02; P.z += dir.z * far * 1.02; const y = p[PH] + dir.y * far * 1.02, h = clamp(y, env.vert ? 0.29 : 0.36, this.hMax); P.y += h - p[PH]; p[PH] = h; low += clamp((h - y) * 125, 0, 30);
     }
     this.low = low;
     for (const s of 'LR') {
@@ -200,8 +255,15 @@ export class Operatore {
       const qc = frameQ(f, lat, new Q()).multiply(r.cu); this.bones[IB[s + ' Fore']].matrixWorld.compose(r.bW.clone().applyQuaternion(qc).negate().add(g.W), qc, one);
     }
     // testa: guarda dove taglia, con lo sguardo che ogni tanto si sposta
-    { const hd = _a.copy(H0.Head).sub(H0.Neck).applyQuaternion(R.Spine2).add(H.Neck), g = new V(0.16 + 0.05 * Math.sin(T * 0.43) + 0.03 * Math.sin(T * 1.13), 0.02, 0.03 * Math.sin(T * 0.7)).applyMatrix4(M); g.sub(hd); g.y -= 0.08; g.normalize();
-      const fb = new V(0, 0, 1).applyQuaternion(R.Spine2), ax = new V().crossVectors(fb, g), a = Math.min(Math.atan2(ax.length(), fb.dot(g)), 68 * RD); ax.normalize(); this.gz = this.gz == null ? a : this.gz + (a - this.gz) * Math.min(1, dt * 7);
+    { const hd = _a.copy(H0.Head).sub(H0.Neck).applyQuaternion(R.Spine2).add(H.Neck), g = new V(0.16 + 0.05 * Math.sin(T * 0.43) + 0.03 * Math.sin(T * 1.13), 0.02, 0.03 * Math.sin(T * 0.7)).applyMatrix4(M); if (!this.gp || !this.dt) this.gp = g.clone(); else g.copy(this.gp.lerp(g, 1 - Math.exp(-dt * 8))); g.sub(hd); g.y -= 0.08; g.normalize();
+      const G2 = env.gaze; if (G2) {
+        // Ritirata: davanti a sé o verso la cima. Conta di quanto gira il collo di lato e in su, non la linea più corta: chi si volta non
+        // guarda il cielo
+        const inv = _q.copy(R.Spine2).invert(), ang = (q) => { const l = _c.copy(q).applyQuaternion(inv).normalize(); let y = Math.atan2(l.x, l.z); if (Math.abs(y) > 2.6 && this.gs) y = Math.abs(y) * this.gs; else this.gs = Math.sign(y); return [clamp(y, -76 * RD, 76 * RD), clamp(Math.asin(clamp(l.y, -1, 1)), -62 * RD, 30 * RD)]; };
+        const g0 = ang(g), g1 = ang(_b.copy(G2.ahead).sub(hd)), g2 = ang(_b.copy(G2.top).sub(hd)), y = g0.map((v, i) => v + (g1[i] + (g2[i] - g1[i]) * G2.k - v) * G2.on), h = this.hy && this.dt ? this.hy.map((v, i) => v + (y[i] - v) * (1 - Math.exp(-dt * 7))) : y; this.hy = h;
+        g.set(Math.sin(h[0]) * Math.cos(h[1]), Math.sin(h[1]), Math.cos(h[0]) * Math.cos(h[1])).applyQuaternion(R.Spine2);
+      } else this.hy = null;
+      const fb = new V(0, 0, 1).applyQuaternion(R.Spine2), ax = new V().crossVectors(fb, g), a = Math.min(Math.atan2(ax.length(), fb.dot(g)), (G2 ? 80 : 68) * RD); ax.normalize(); this.gz = this.gz == null ? a : this.gz + (a - this.gz) * Math.min(1, dt * (G2 ? 20 : 7));
       R.Neck.multiplyQuaternions(aa(ax, this.gz * 0.4), R.Spine2); H.Head.copy(H0.Head).sub(H0.Neck).applyQuaternion(R.Neck).add(H.Neck); R.Head.multiplyQuaternions(aa(ax, this.gz * 0.88), R.Spine2); }
     // gambe
     for (const s of 'LR') {
@@ -254,6 +316,8 @@ export class Operatore {
   }
 }
 
+// distanza di un segmento dall'asse verticale di un fusto
+function axisDist(a, b, T) { const x = a.x - T.x, z = a.z - T.z, dx = b.x - a.x, dz = b.z - a.z, t = clamp(-(x * dx + z * dz) / (dx * dx + dz * dz || 1), 0, 1); return Math.hypot(x + dx * t, z + dz * t); }
 // distanza fra due segmenti
 const sA = new V(), sB = new V(), sC = new V();
 function segDist(p0, p1, q0, q1) {

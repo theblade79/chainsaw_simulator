@@ -11,7 +11,7 @@ const MAXC = 40;
 const SKY_LOBI = [[0.883, -0.014, 0.023, 0.356], [0.117, -0.511, -0.422, 1.379]];
 const f3 = (x) => x.toFixed(4);
 const FRAG = `
-uniform vec4 cA[${MAXC}], cB[${MAXC}]; uniform int nC; uniform vec3 box; varying vec2 vUv;
+uniform vec4 cA[${MAXC}], cB[${MAXC}], bordo, primo; uniform int nC; uniform vec3 box, fusto; varying vec2 vUv;
 // area sotto la campana di Gauss fino a t (scarto 1,4e-4)
 float gs(float t) { t = clamp(t, -9.0, 9.0); return 1.0 / (1.0 + exp(-t * (1.5976 + 0.070565 * t * t))); }
 void main() {
@@ -32,8 +32,15 @@ void main() {
 ${SKY_LOBI.map(([w, x, z, s]) => `    { vec2 c = vec2(${f3(x)}, ${f3(z)}); float cn = dot(c, n), ce = dot(c, e); F += ${f3(w)} * (gs((hi - cn) * ${f3(1 / s)}) - gs((lo - cn) * ${f3(1 / s)})) * (gs((t1 - ce) * ${f3(1 / s)}) - gs((t0 - ce) * ${f3(1 / s)})); }`).join('\n')}
     V *= 1.0 - clamp(F, 0.0, 1.0);
   }
+  // fusto in piedi: uno spicchio di cielo largo quanto lo si vede da P, dal suolo fino alla chioma
+  if (fusto.z > 0.0) V *= 1.0 - asin(min(1.0, fusto.z / max(length(P - fusto.xy), 1e-3))) / 3.1416;
   // un po' di luce torna dal terreno e dalla corteccia
-  V = 0.03 + 0.97 * V; float k = 1.0 - V, k2 = k * k;
+  V = 0.03 + 0.97 * V;
+  // Ai bordi del riquadro l'ombra sfuma. Un secondo riquadro segue chi si allontana e fa solo la parte che il primo non fa più:
+  // dove si sovrappongono l'ombra è quella di uno solo
+  if (bordo.w > 0.0) { vec2 q = abs(P - bordo.xy); V = pow(V, 1.0 - smoothstep(bordo.z, bordo.w, max(q.x, q.y))); }
+  if (primo.w > 0.0) { vec2 q = abs(P - primo.xy); V = pow(V, smoothstep(primo.z, primo.w, max(q.x, q.y))); }
+  float k = 1.0 - V, k2 = k * k;
   // r: luce che resta (lineare, per i trucioli). a: quanto si scurisce la foto del terreno a schermo, con la resa AgX della scena
   gl_FragColor = vec4(V, 0.0, 0.0, 1.0 - pow(V, 0.46 + 0.04 * k + 0.3 * k2 * k2));
 }`;
@@ -41,11 +48,11 @@ ${SKY_LOBI.map(([w, x, z, s]) => `    { vec2 c = vec2(${f3(x)}, ${f3(z)}); float
 export class OmbraCielo {
   constructor() {
     this.A = Array.from({ length: MAXC }, () => new THREE.Vector4()); this.B = Array.from({ length: MAXC }, () => new THREE.Vector4()); this.n = 0;
-    this.mat = new THREE.ShaderMaterial({ uniforms: { cA: { value: this.A }, cB: { value: this.B }, nC: { value: 0 }, box: { value: new THREE.Vector3(0, 0, 2) } }, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+    this.mat = new THREE.ShaderMaterial({ uniforms: { cA: { value: this.A }, cB: { value: this.B }, nC: { value: 0 }, box: { value: new THREE.Vector3(0, 0, 2) }, fusto: { value: new THREE.Vector3() }, bordo: { value: new THREE.Vector4() }, primo: { value: new THREE.Vector4() } }, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: FRAG });
     this.scene = new THREE.Scene(); this.cam = new THREE.Camera(); const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat); q.frustumCulled = false; this.scene.add(q);
   }
-  clear() { this.n = 0; }
+  clear() { this.n = 0; const u = this.mat.uniforms; u.fusto.value.set(0, 0, 0); u.bordo.value.set(0, 0, 0, 0); u.primo.value.set(0, 0, 0, 0); }
   // capsula da a a b; raggio negativo = estremo piano
   add(a, b, ra, rb = ra) { if (this.n < MAXC) { this.A[this.n].set(a.x, a.y, a.z, ra); this.B[this.n++].set(b.x, b.y, b.z, rb); } }
   draw(renderer, target, cx, cz, hw) {
