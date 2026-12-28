@@ -20,6 +20,14 @@ Simulatore in tempo reale del taglio di tronchi con una motosega Stihl 044, in t
 - **Peso della motosega col joystick (stime):** in aria le mani inseguono la velocità voluta con una forza limitata (200 N, 140 in su, 220 per frenare) su 10 kg di massa: a fondo 1,35 m/s in giù, 1,1 in su, 1,2 di lato, circa il 40% a metà corsa; la punta gira a 120°/s. Vicino al legno rallenta fino a 0,45 m/s. All'appoggio colpo, scossa e piccolo rimbalzo. Nel legno la spinta è dosata come prima.
 - **Ultime fibre:** il pezzo che sporge si piega attorno alla striscia rimasta (momento plastico, 1,5 volte quello elastico), il taglio si apre e dopo ~0,3 s si strappa.
 - **iPhone e iPad:** i siti non possono far vibrare il telefono, con nessun browser. Lì il tremolio della motosega e i bassi del motore sotto sforzo sono più forti.
+- **Operatore (menu, Operatore: Sì o No):** col tronco sul cavalletto e a terra c'è chi tiene la motosega. Con la pianta in piedi, coi pezzi del fusto e col telefono come motosega per ora non si vede. I suoi file (circa 1,5 MB) si scaricano dopo l'avvio; con No non si scaricano.
+  - *Mani:* guanti già in presa, trovati facendo chiudere le dita sulle impugnature della motosega scansionata finché toccano (compenetrazione entro 3 mm). L'indice destro preme il grilletto col gas, la sinistra gira attorno al tubo quando la motosega si inclina.
+  - *Corpo:* le mani non lasciano mai le impugnature e il resto si adatta. Le posture vengono da una tabella calcolata prima: polsi, gomiti e spalle vicini alle posizioni comode, peso fra i due piedi (masse dei segmenti di Winter), gambe lontane da motosega e tronco. Quanto si piega è misurato sui fotogrammi di un video vero di taglio: gambe quasi tese e schiena piegata, da circa 12° con la motosega a 78 cm da terra a oltre 60° a 38 cm.
+  - *Passi:* quando la motosega si sposta il corpo la segue con un po' di ritardo e i piedi fanno passi veri, uno alla volta.
+  - *Vista:* se sta fra chi guarda e il taglio diventa semitrasparente, mani escluse.
+  - *Limiti:* la motosega non sale e non scende oltre dove arrivano le braccia; i trucioli gli passano attraverso; faccia e vestiti sono di un modello generico.
+- **Ombra a terra (tronco coricato):** la luce del cielo coperta da tronco, pali, pezzi, motosega e operatore è calcolata punto per punto. La distribuzione della luce viene dalla foto HDR del bosco (`tools/cielo.py`): arriva quasi tutta dall'apertura fra le chiome. Un tronco a 77 cm da terra toglie circa il 40% della luce sotto di sé, uno a 27 cm l'87%.
+- **Cavalletto:** misure prese da cavalletti in commercio (tronco appoggiato fra 60 e 69 cm da terra, larghezza 71-73 cm); con un tronco da 30 cm l'asse sta a 77 cm da terra.
 - **Comandi col dito:** menu, Comandi: Dito. Un dito sull'impugnatura e la motosega gli sta sotto, senza ritardo (~4 ms oltre all'immagine in corso, misurati a 36 e 60 immagini al secondo); quando il dito si ferma si ferma anche lei. Un secondo dito sulla barra gira la punta attorno al primo, come con due mani. Tenendo premuto il tasto in basso a destra, con la pianta in piedi il dito su e giù cambia l'altezza e di lato l'inclinazione; col tronco coricato è come tenere l'impugnatura: dito in giù la punta sale, dito in su scende.
   - *Appoggio e gas:* appoggiata piano resta a catena ferma e si vede dove taglierà. Il gas si apre premendo oltre il legno (9 pixel), arrivandoci deciso (oltre 0,25 m/s negli ultimi 7 cm) o vicino a un ramo, e si chiude 0,4 s dopo.
   - *Nel taglio:* verso il legno la distanza del dito è la spinta (tutta la forza a 50 pixel) e quella del secondo dito è la leva; lungo la barra e verso l'uscita la motosega resta sotto il dito, tenuta con 150 N (220 col corpo dietro). Se il corpo tocca la corteccia mentre si preme, arretra a 6 cm/s seguendo la curva del tronco.
@@ -59,12 +67,16 @@ La vibrazione e il giroscopio funzionano solo aprendo la pagina da sola, per ese
 - `js/bosco.js`: terreno, piante attorno, felci, resti delle piante abbattute.
 - `js/urti.js`: contatti fra la pianta che cade e le vicine, piante impigliate o sradicate, fusti già a terra.
 - `js/chioma.js`: forma di fusto, rami e foglie, usata da tutte le piante.
+- `js/operatore.js`: chi tiene la motosega (presa, posture, passi).
+- `js/ombra.js`: ombra a terra sotto il cielo coperto.
 - `js/motore-worklet.js`, `motore.wav`, `motore.json`: suono del motore ricostruito da registrazioni reali, grano per grano.
-- `model/`, `tex/`: modello della motosega e materiali.
+- `model/`, `tex/`: modello della motosega, operatore e materiali; `model/LICENZE.txt` ha le licenze dei modelli dell'operatore.
 - `tools/versione.py`: prima di ogni commit mette un numero di versione nuovo sulla pagina. All'apertura la pagina confronta il suo numero con `versione.json` e, se ce n'è una più nuova, si ricarica da sola; il numero si legge in fondo al pannello di vibrazione e giroscopio.
 
 ## Fonti principali
 
+- Operatore: corpo, testa e casco da Microsoft Rocketbox (licenza MIT, https://github.com/microsoft/Microsoft-Rocketbox); mano di partenza dei guanti da @webxr-input-profiles/assets (licenza MIT, https://github.com/immersive-web/webxr-input-profiles). Testi completi in `model/LICENZE.txt`. Frazioni di massa del corpo da Winter, citate a memoria.
+- Cavalletto: Stihl, cavalletto di legno alto 91 cm e largo 71 (https://www.stihl.com.au/en/ap/wooden-sawhorse-1053); Einhell, altezza di lavoro 60-68 cm (https://www.manomano.it/p/cavalletto-taglialegna-pieghevole-taglia-legna-supporto-50825254).
 - Energia di frattura del legno verde lungo le fibre: Özden, Ennos, Cameron (Università di Hull), https://hull-repository.worktribe.com/OutputFile/440678. Abete, faggio, castagno e platano: valori stimati. L'energia per innescare la fessura in una pianta intera è una taratura, non una misura.
 - Legno delle specie nuove: valori tipici e di specie americane parenti (Wood Handbook), citati a memoria e non ricontrollati sulla tabella; durezza al taglio stimata dalla densità.
 - Contraccolpo: quanto cresce la trazione sul puntale quando il truciolo si ispessisce è una taratura sui casi tipici, uguale per tutti i legni.
