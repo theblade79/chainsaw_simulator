@@ -193,7 +193,7 @@ export class TreeFall {
     const I = this.Ih + this.m * this.pivot ** 2, U = this.urti;
     if (U) U.step(h);
     if (this.push > 0) { this.push -= h; if (this.th > this.pushTo) this.push = 0; }
-    const al = (a - M + (U ? U.tTh : 0) + (this.push > 0 ? this.pushM : 0)) / I;
+    const al = (a - M + (U ? U.tTh : 0) + this.lifting * (this.pushM || 0)) / I;
     this.om = Math.max(0, this.om + al * h);
     // di traverso: il peso fuori asse contro la larghezza della cerniera; col fusto che si abbassa il peso non spinge più
     const Ls = this.m * G * (this.Lc * Math.sin(this.sg) + this.yc * Math.cos(this.sg)) * Math.cos(this.th) + (U ? U.tSg : 0), Rs = this.Ms * f;
@@ -241,9 +241,18 @@ export class TreeFall {
   }
   // pianta tagliata rimasta in bilico: una stanga spinge a ~4 m d'altezza con ~300 N (stima); se non basta per il suo peso,
   // la alzano i cunei battuti dietro. Si smette appena il baricentro ha passato il bordo del ceppo
+  get need() { return this.X == null ? Math.max(0, -this.load(this.th)) + this.Mp * this.fib : this.m * G * Math.max(0, this.r * 0.9 - this.Lc * Math.sin(this.th)); }
+  get heavy() { return 1.25 * this.need > 1200; }
+  // un colpo sui cunei dietro: la alza quanto hit(), e il cuneo la tiene dov'è arrivata
+  lift() {
+    const need = this.need, lever = 1.9 * this.r, dw = Math.min(0.003, 16 / Math.max(need / lever, 1)); if (this.liftTh == null) this.pushTo = this.th0 + Math.max(0, (this.pivot - this.qc) / this.Lc) + 0.02;
+    this.liftTh = Math.max(this.liftTh == null ? this.th : this.liftTh, this.th) + dw / lever; this.pushM = Math.max(1200, 1.25 * need); this.calm = 0; this.poised = false; this.wedged = true; this.wedge = Math.min(0.045, Math.max(0, this.wedge) + dw); this.events.push(['cuneo', dw]);
+  }
+  // quanto spinge adesso (stanga o cunei): da 0 a 1
+  get lifting() { return this.push > 0 ? 1 : this.liftTh != null ? cl((this.liftTh - this.th) / 0.0015, 0, 1) : 0; }
   shove() {
-    const need = this.X == null ? Math.max(0, -this.load(this.th)) + this.Mp * this.fib : this.m * G * Math.max(0, this.r * 0.9 - this.Lc * Math.sin(this.th));
-    this.hard = 1.25 * need > 1200;
+    const need = this.need;
+    this.hard = this.heavy;
     this.pushM = Math.max(1200, 1.25 * need); this.pushTo = this.th0 + Math.max(0, (this.pivot - this.qc) / this.Lc) + 0.02;
     this.push = 12; this.calm = 0; this.poised = false;
   }
@@ -396,7 +405,7 @@ export class TreeFall {
     }
     else if (this.cutK) { corner(this.r, this.hb + this.foot(this.r)); corner(-this.r, this.hb + this.foot(-this.r)); }
     else { corner(this.r, this.h); corner(this.t0, this.hb); }
-    if (this.push > 0) { this.push -= h; const p = this.at(0, 4); add(p[0], p[1], this.pushM / 4, 0); if (this.th > this.pushTo) this.push = 0; }
+    { const q = this.lifting; if (q > 0) { const p = this.at(0, 4); add(p[0], p[1], q * this.pushM / 4, 0); } } if (this.push > 0) { this.push -= h; if (this.th > this.pushTo) this.push = 0; }
     if (!this.pull && this.cutK) for (const q of [-this.r, 0, this.r]) {
       const [px, pz] = this.at(q, this.foot(q)), k = this.cutK, kn = Math.hypot(1, k), dep = (this.hb + this.foot(px) - pz) / kn;
       if (Math.abs(px) > this.r || dep < 0 || dep > 0.1) continue;
@@ -422,7 +431,7 @@ export class TreeFall {
     const held = U && U.grip > 0.02 * this.m * G, still = Math.abs(this.om) < 0.01 && Math.hypot(this.vx, this.vz) < 0.04 && (this.th > 1 || held) && !(U && (U.moving || Math.abs(U.oz) > 0.01)) && !this.pull;
     this.rest = still ? (this.rest || 0) + h : 0;
     // scivolata giù dal ceppo e rimasta in piedi, appoggiata lì: si può spingere
-    this.calm = !this.pull && !held && this.th < 1 && Math.abs(this.om) < 0.004 && Math.hypot(this.vx, this.vz) < 0.02 && !(this.push > 0) ? (this.calm || 0) + h : 0;
+    this.calm = !this.pull && !held && this.th < 1 && Math.abs(this.om) < 0.004 && Math.hypot(this.vx, this.vz) < 0.02 && !(this.push > 0) && !(this.lifting > 0.99) ? (this.calm || 0) + h : 0;
     this.poised = this.calm > 1.5;
     if (this.pull && this.th > 1.35 && Math.abs(this.om) < 0.02 && this.com()[1] < 1.2 * this.r + 0.6) this.pull = null;
     if (this.rest > (held ? 1 : 0.5)) { this.phase = 'fermo'; this.lodged = !!held && this.com()[1] > 1.2; }

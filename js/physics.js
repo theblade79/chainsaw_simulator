@@ -542,7 +542,6 @@ export class Saw {
     this.pinchN = 0;
     this.pinchF = 0;
     this.stuck = false;
-    this.lever = false;
     this.kerf = 0;
     this.extraF = 0;
     this.chips = new Map();
@@ -896,7 +895,7 @@ export class Saw {
       this.stuck = this.pinchF > PINCH.pull;
       return;
     }
-    if (this.lever || !slot || Math.abs(M) < 1) return;
+    if (!slot || slot.wedge || Math.abs(M) < 1) return; // un cuneo nel taglio lo tiene aperto
     const sg = Math.sign(M), F = this.frame();
     this.place(F);
     // il tratto di barra più spostato verso il lato che si chiude, dentro il tronco

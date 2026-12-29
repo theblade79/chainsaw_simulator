@@ -198,6 +198,15 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     for (let j = 0; j < rows; j++) { const a = j * (N + 1), b = a + N; v.set(nr.getX(a) + nr.getX(b), nr.getY(a) + nr.getY(b), nr.getZ(a) + nr.getZ(b)).normalize(); nr.setXYZ(a, v.x, v.y, v.z); nr.setXYZ(b, v.x, v.y, v.z); }
   }
   // ---------------------------------------------------------------- una pianta in piedi (non quella che si taglia)
+  // Vecchio ceppo di un altro taglio, a cui si lega il verricello: corteccia vera, faccia ingrigita con gli anelli
+  oldStump(k, r, h) {
+    const { rep, tileV, relief } = this.o, G = new THREE.Group(), inner = new THREE.Group(), N = 32, hs = [0, 0.2, 0.45, h - 0.02, h], pos = [], uv = [], col = [], ax = [], ix = [], R = rep(k, r), tone = 0.78; inner.rotation.x = -Math.PI / 2; G.add(inner);
+    hs.forEach((z, j) => { const rr = r - 0.25 * relief(k) - (j === hs.length - 1 ? 0.006 : 0); for (let i = 0; i <= N; i++) { const a = 6.283185 * i / N, n = tone * (z < 0.5 ? 0.7 + 0.3 * z / 0.5 : 1); pos.push(rr * Math.cos(a), rr * Math.sin(a), z + (j > 2 ? 0.018 * Math.cos(a + 1) : 0)); uv.push(i / N * R, (z + 5) / tileV(k)); ax.push(rr * Math.cos(a), rr * Math.sin(a), z); col.push(n, n, n); if (j && i < N) { const b = j * (N + 1) + i, q = b - N - 1; ix.push(q, q + 1, b, b, q + 1, b + 1); } } });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(ix); g.computeVertexNormals(); g.setAttribute('ax', new THREE.Float32BufferAttribute(ax, 3)); this.seam(g, N, hs.length);
+    const P = [0, 0, h], C = [0.10, 0.085, 0.065], I = [], M = 14; for (let j = 1; j <= M; j++) for (let i = 0; i < N; i++) { const a = 6.283185 * i / N, q = (r - 0.012) * j / M, w = 0.75 + 0.35 * Math.sin(j * 2.1 + 0.4 * Math.sin(3 * a)) + 0.1 * Math.cos(5 * a); P.push(q * Math.cos(a), q * Math.sin(a), h + 0.018 * q / r * Math.cos(a + 1)); C.push(0.21 * w, 0.18 * w, 0.135 * w); const c = 1 + (j - 1) * N + i, d = 1 + (j - 1) * N + (i + 1) % N; if (j === 1) I.push(0, c, d); else I.push(c - N, c, d - N, d - N, c, d); }
+    const t = new THREE.BufferGeometry(); t.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); t.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); t.setIndex(I); t.computeVertexNormals();
+    const b = new THREE.Mesh(this.blobGeo, this.blobMat); b.scale.set(r * 7, 1, r * 7); b.position.y = 0.004; G.add(b); inner.add(new THREE.Mesh(g, this.bark(k)), this.flare(k, r, null, tone), new THREE.Mesh(t, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }))); return G;
+  }
   build(t) {
     const { rep, tileV, relief, look } = this.o, k = t.kind, r = t.d / 200, H = heightOf(t.d), o = { kind: k, r, H, c0: SHAPE[k].c0 * H };
     const G = new THREE.Group(), inner = new THREE.Group(), shift = (h) => { const s = sweep(h); return [t.lean[0] * s, t.lean[1] * s]; };
