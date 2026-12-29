@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { noiseTile, VN_GLSL } from './luce.js';
 import { chipTex } from './sawdust.js';
+import { contornoU } from './carattere.js';
 
 const TILE = 0.20; // lato della piastrella del rilievo (m)
 // strisce di corteccia: lunghezza della striscia in spessori, colore medio della metà interna (lineare)
@@ -38,7 +39,7 @@ export function legnoU({ k, name, r, ring, rel, inner, tilt = false, chipTint, a
     legT: load(tilt ? 'tex/taglio_fianco.jpg' : 'tex/taglio_testa.jpg'), sezT: load(`tex/${name}_sez.jpg`, true, THREE.ClampToEdgeWrapping), corT: cor, ...chips(), vnT: { value: noiseTile() },
     corK: { value: new THREE.Vector4(Math.max(1, Math.round(2 * Math.PI * r / (s[0] * T))), 1 - ring / r, 1 + 0.25 * rel / r, 1 / TILE) },
     corTint: { value: corTint(c, s) }, trTint: { value: chipTint || new THREE.Color(1, 1, 1) },
-    dirA: { value: a }, sem: { value: 0 }, pesi: PESI
+    dirA: { value: a }, sem: { value: 0 }, pesi: PESI, ...contornoU(), sezR: { value: new THREE.Vector4(1, 0, 0, 0) }
   };
 }
 // il legno segato è ruvido e poroso: il cielo ci si riflette appena
@@ -46,7 +47,7 @@ export const LEGNO_SPEC = 'reflectedLight.indirectSpecular *= 0.25; reflectedLig
 // da mettere nel vertex shader, dopo begin_vertex: quanto la faccia guarda in alto nel mondo
 export const LEGNO_VERT = 'vUp = normalize(mat3(modelMatrix) * objectNormal).y;';
 export const LEGNO_GLSL = `
-uniform sampler2D legT, sezT, corT, trC, trN, trR; uniform vec4 corK, shp, pesi; uniform vec3 corTint, trTint; uniform float shA, dirA, sem; varying float vUp;
+uniform sampler2D legT, sezT, corT, trC, trN, trR; uniform sampler2D ctrT; uniform vec4 corK, shp, pesi, sezR, nk[6]; uniform vec2 nf[6]; uniform int nN; uniform vec3 corTint, trTint; uniform float shA, dirA, sem; varying float vUp;
 #ifdef VECCHIO
 varying float vLato;
 #endif
@@ -65,8 +66,8 @@ export const LEGNO_MAIN = `
     vec2 dx = dFdx(vP), dy = dFdy(vP);
     float rr = max(length(vH), 1e-5), th = shp.w > 0.0 ? atan(vH.y, vH.x) : shA - atan(vH.y, vH.x);
     vec2 hu = vH / rr;
-    // sagoma liscia del fusto (la stessa di radiusAt), senza le placche della corteccia
-    float rs = rad * (1.0 + 0.012 * cos(2.0 * th + shp.x) + 0.006 * cos(3.0 * th + shp.y) + shp.z * cos(th)), tt = rr / rs;
+    // contorno vero del fusto (vedi carattere.js): dentro la forma liscia degli anelli, verso la corteccia anche i colletti dei nodi
+    vec4 ou = texture2D(ctrT, vec2(th / 6.2831853, 0.5)); float rs = rad * mix(ou.r, ou.g, smoothstep(0.55, 0.97, rr / (rad * ou.g))), tt = rr / rs;
     // verso della barra quando la catena è passata di qui; il confine fra due passate è irregolare
     vec2 jit = vec2(vn2(vP * 420.0 + sem * 9.0), vn2(vP * 420.0 + 57.0)) - 0.5;
     
@@ -87,7 +88,23 @@ export const LEGNO_MAIN = `
 #endif
     // legno: anelli e colore della specie; nelle cavità la luce rimbalza sul legno (più scuro e più carico), le fibre sfilacciate
     // sono più chiare e slavate
-    wood = texture2D(sezT, 0.5 + 0.5 * hu * min(tt / corK.y, 1.0)).rgb;
+    // midollo fuori centro, e sezione girata: ogni tronco ha i suoi anelli. I nodi sono i rami presi dal taglio: nascono dal midollo e
+    // arrivano alla corteccia; gli anelli gli girano attorno; se il ramo è morto resta un orlo di corteccia scura
+    vec2 pc = vec2(cos(th), sin(th)) * min(tt / corK.y, 1.0), ps = pc + sezR.zw * (1.0 - dot(pc, pc)), dv = vec2(0.0); vec4 no = vec4(0.0);
+    for (int i = 0; i < 6; i++) {
+      if (i >= nN) break; vec4 k = nk[i]; vec2 nd = vec2(cos(k.x), sin(k.x)); float ro = dot(ps, nd), x = ps.x * nd.y - ps.y * nd.x; if (ro < 0.03) continue;
+      float w = k.y * (0.2 + 0.8 * ro), dz = k.z + k.w * (1.0 - ro), fi = nf[i].x; w *= sqrt(clamp((fi - ro) / (0.8 * k.y), 0.0025, 1.0)); float d = length(vec2(x, dz)) / w;
+      d += (vn2(vec2(ro * 60.0 + k.x * 9.0, 2.0)) - 0.5) * 0.10; float ew = length(vec2(fwidth(x), 0.0)) / w + 0.02, m = 1.0 - smoothstep(1.0 - ew, 1.0 + ew, d);
+      dv -= nd * 0.6 * w * exp(-1.6 * max(d - 1.0, 0.0)) * (1.0 - m) * step(0.0, ro);
+      // rami chiusi dal callo: dopo la fine del ramo una riga scura fino alla corteccia
+      float cu = step(fi, ro) * smoothstep(0.0055, 0.0020, abs(x + 0.004 * sin(ro * 70.0))) * smoothstep(0.35 * k.y, 0.0, abs(dz)); 
+      if (m > no.x) { no.x = m; no.y = d; no.z = nf[i].y; } no.w = max(no.w, cu);
+    }
+    ps += dv; ps /= max(1.0, length(ps)); wood = texture2D(sezT, 0.5 + 0.5 * vec2(ps.x * sezR.x - ps.y * sezR.y, ps.x * sezR.y + ps.y * sezR.x)).rgb;
+    if (no.x > 0.0) { vec3 c = wood * mix(vec3(0.62, 0.47, 0.34), vec3(0.80, 0.68, 0.54), no.z) * (0.90 + 0.16 * sin(no.y * 26.0 + vn2(vP * 300.0) * 3.0)) * mix(0.72, 1.0, smoothstep(0.05, 0.3, no.y)); c *= 1.0 - 0.62 * step(no.z, 0.5) * smoothstep(0.80, 0.93, no.y); wood = mix(wood, c, no.x); }
+    wood *= 1.0 - 0.6 * no.w;
+    // spaccature che entrano dalla corteccia, larghe in fuori e sottili dentro
+    { float cr = ou.b - (1.0 - min(tt, 1.0)); wood *= 1.0 - 0.86 * smoothstep(0.0, 0.035, cr) * step(0.001, ou.b); }
     float ex = exp(ti), dk = clamp(-ti * 3.2, 0.0, 1.0), lt = clamp(ti * 2.4, 0.0, 1.0);
     wood *= ex * mix(vec3(1.0), vec3(1.0, 0.92, 0.78), dk);
     wood = mix(wood, dot(wood, vec3(0.35, 0.5, 0.15)) * vec3(1.17, 1.03, 0.76), 0.32 * lt);
@@ -113,7 +130,7 @@ export const LEGNO_MAIN = `
       wood = mix(wood, g * vec3(1.05, 1.0, 0.90), 0.42) * mix(0.62, 0.86, smoothstep(0.2, 0.75, mc));
       for (int i = 0; i < 6; i++) {
         float h = fract(sin(float(i) * 12.9898 + sv * 78.233) * 43758.5453), h2 = fract(h * 97.31), a0 = 6.2831853 * h, d = th - a0 - (vn2(vec2(rr * 90.0, float(i) * 7.0 + sv * 50.0)) - 0.5) * 0.10; d -= 6.2831853 * floor(d / 6.2831853 + 0.5);
-        float q0 = 0.25 + 0.5 * h2, w = (0.0006 + 0.0013 * h2) * pow(clamp((tt - q0) / (corK.y - q0), 0.0, 1.0), 1.2) * step(tt, corK.y);
+        float q0 = 0.25 + 0.5 * h2, w = (0.0006 + 0.0013 * h2) * min(1.0, rad / 0.10) * pow(clamp((tt - q0) / (corK.y - q0), 0.0, 1.0), 1.2) * step(tt, corK.y);
         wood *= 1.0 - 0.85 * smoothstep(w + ap, max(w - ap, 0.0), abs(d) * rr) * step(q0, tt) * min(1.0, w / max(ap, 1e-6));
       }
     }
@@ -163,9 +180,16 @@ const fibraMat = (col) => {
   m.customProgramCacheKey = () => 'fibra';
   return m;
 };
+// fasci di fibre rotte uno per uno (punta di un moncone): L = [{p punto, d verso, w larghezza, l lunghezza, c colore}]
+let fasM = null;
+export function fasci(L, rnd) {
+  const m = new THREE.InstancedMesh(fascioGeo, fasM || (fasM = fibraMat(new THREE.Color(1, 1, 1))), L.length), q = new THREE.Quaternion(), t = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1), M = new THREE.Matrix4(), S = new THREE.Vector3(), c = new THREE.Color();
+  L.forEach((o, i) => { q.setFromUnitVectors(Z, o.d).multiply(t.setFromAxisAngle(Z, rnd() * 6.283)); m.setMatrixAt(i, M.compose(o.p, q, S.set(o.w * (0.9 + 0.3 * rnd()), o.w * (0.9 + 0.3 * rnd()), o.l))); m.setColorAt(i, c.setRGB(...o.c)); });
+  m.castShadow = true; m.frustumCulled = false; return m;
+}
 // cells: punti strappati [x, y]; ok(x, y): il punto è strappato; hinge: cerniera di una pianta; dir: verso (+1 in su, resta sul ceppo);
-// hd: verso di caduta; rnd: numeri a caso; col: colore del legno. Restituisce i fasci e le fibre lunghe
-export function strappo({ cells, ok, hinge, dir, hd, rnd, y0, z0, col, hc }) {
+// lunghe: pezzo che si è piegato prima di cadere, con le fibre tirate; hd: verso di caduta; rnd: numeri a caso; col: colore del legno. Restituisce i fasci e le fibre lunghe
+export function strappo({ cells, ok, hinge, dir, hd, rnd, y0, z0, col, hc, lunghe = false }) {
   const area = cells.length * hc * hc, out = [], gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(6.2832 * rnd());
   let q0 = 1, q1 = -1, w0 = 1, w1 = -1; const px = -hd[1], py = hd[0];
   for (const [x, y] of cells) { const q = x * hd[0] + y * hd[1], w = x * px + y * py; q0 = Math.min(q0, q); q1 = Math.max(q1, q); w0 = Math.min(w0, w); w1 = Math.max(w1, w); }
@@ -177,7 +201,7 @@ export function strappo({ cells, ok, hinge, dir, hd, rnd, y0, z0, col, hc }) {
     const a = q + (rnd() - 0.5) * s * 0.35, b = w + (rnd() - 0.5) * s * 0.35, x = a * hd[0] + b * px, y = a * hd[1] + b * py;
     if (!ok(x, y)) continue;
     // cerniera: corte verso la tacca, 1-3 cm verso il dietro, soprattutto sul ceppo
-    const u = (q1 - a) / Math.max(q1 - q0, 1e-3), L = hinge ? Math.min(0.036, (dir > 0 ? 0.004 + 0.013 * u : 0.003 + 0.006 * (1 - u)) * Math.exp(0.22 * gauss() + 0.6 * bunch(x, y))) : Math.min(0.022, Math.max(0.0012, 0.0036 * Math.exp(0.55 * gauss())));
+    const u = (q1 - a) / Math.max(q1 - q0, 1e-3), L = hinge ? Math.min(0.036, (dir > 0 ? 0.004 + 0.013 * u : 0.003 + 0.006 * (1 - u)) * Math.exp(0.22 * gauss() + 0.6 * bunch(x, y))) : lunghe ? Math.min(0.034, 0.0075 * Math.exp(0.45 * gauss() + 0.5 * bunch(x, y))) : Math.min(0.022, Math.max(0.0012, 0.0036 * Math.exp(0.55 * gauss())));
     at.push([x, y, L]);
   }
   if (!at.length) return out;
@@ -198,8 +222,8 @@ export function strappo({ cells, ok, hinge, dir, hd, rnd, y0, z0, col, hc }) {
       prev = R; p = p.clone().addScaledVector(t, L / S); a += bend / S * (0.5 + u);
     }
   };
-  if (hinge) {
-    const n = dir > 0 ? Math.min(9, 2 + Math.round(area * 1e4 / 16)) : 2, back = Math.atan2(-hd[1], -hd[0]);
+  if (hinge || lunghe) {
+    const n = lunghe ? 5 + Math.floor(rnd() * 5) : dir > 0 ? Math.min(9, 2 + Math.round(area * 1e4 / 16)) : 2, back = Math.atan2(-hd[1], -hd[0]);
     for (let i = 0; i < n; i++) {
       const [x, y] = at[Math.floor(rnd() * at.length)], az = back + (rnd() - 0.5) * 2.4, L = (dir > 0 ? 0.045 : 0.025) + (dir > 0 ? 0.085 : 0.03) * rnd() ** 1.5, bend = 0.1 + 0.6 * rnd(), face = rnd() * 3.14;
       for (let j = 0, c = 1 + Math.floor(rnd() * 3); j < c; j++) strand(x + (rnd() - 0.5) * 0.006, y + (rnd() - 0.5) * 0.006, L * (1 - 0.35 * j * rnd()), 0.0022 + 0.0035 * rnd(), 0.0010 + 0.0012 * rnd(), az + (rnd() - 0.5) * 0.5, bend + (rnd() - 0.5) * 0.3, face + (rnd() - 0.5) * 0.6);
