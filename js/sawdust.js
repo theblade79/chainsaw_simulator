@@ -700,11 +700,11 @@ void main() {
       // tronco: si posa dove la superficie è abbastanza piana, altrimenti rimbalza via smorzato.
       // Nei primi 40 ms il truciolo sta ancora uscendo dal solco
       if (log && this.age[i] > 0.04 && z > log.z0 && z < log.z1) {
-        const dx = x, dy = y - log.cy, d = Math.sqrt(dx * dx + dy * dy);
+        const lcy = log.cy - (z - (log.zc || 0)) * (log.sl || 0), dx = x, dy = y - lcy, d = Math.sqrt(dx * dx + dy * dy);
         if (d < log.r) {
           const nx = dx / d, ny = dy / d, th = this.th[i];
           P[o] = nx * (log.r + th);
-          P[o + 1] = log.cy + ny * (log.r + th);
+          P[o + 1] = lcy + ny * (log.r + th);
           if (ny > 0.55) { this.settle(i, nx, ny, z > log.zCut ? 2 : 1); this.move(--this.n, i); continue; }
           const vn = V[o] * nx + V[o + 1] * ny;
           if (vn < 0) { V[o] -= 1.3 * vn * nx; V[o + 1] -= 1.3 * vn * ny; }

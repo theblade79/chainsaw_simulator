@@ -9,6 +9,7 @@ import { Sawdust, SHADE, chipPatch, corpoMoto } from './sawdust.js';
 import { Fumo } from './fumo.js';
 import { Avviamento } from './avviamento.js';
 import { SCINTILLA } from './cordino.js';
+import { Crollo } from './crollo.js';
 import { noiseTile, VN_GLSL, VN_NZ, FBM_NZ, skyTurn } from './luce.js';
 import { TreeFall, section, sweep } from './fall.js';
 import { Haptics, Gyro, framed, vibraMoto } from './sensori.js';
@@ -179,7 +180,7 @@ scene.add(shadow2);
 let csSig = '', csAge = 9;
 function shadowMoved(dt) {
   csAge += dt;
-  const q = (v, k) => Math.round(v * k), sig = [q(rig.x, 500), q(rig.y, 500), q(rig.z, 500), q(rig.a + rig.kd, 300), q(rig.phi, 300), q(LOG.psi || 0, 300), revision, LOG.scene, woodOn && !saw.visible, oper.on ? [q(oper.p[0], 60), q(oper.p[1], 60), q(oper.p[2], 60), ...['L', 'R'].map((k) => [q(oper.feet[k].x, 60), q(oper.feet[k].z, 60), q(oper.feet[k].up, 60)])].join() : 0].join();
+  const q = (v, k) => Math.round(v * k), sig = [q(rig.x, 500), q(rig.y, 500), q(rig.z, 500), q(rig.a + rig.kd, 300), q(rig.phi, 300), q(LOG.psi || 0, 300), revision, crollo ? q(crollo.t, 100) : 0, LOG.scene, woodOn && !saw.visible, oper.on ? [q(oper.p[0], 60), q(oper.p[1], 60), q(oper.p[2], 60), ...['L', 'R'].map((k) => [q(oper.feet[k].x, 60), q(oper.feet[k].z, 60), q(oper.feet[k].up, 60)])].join() : 0].join();
   if (sig === csSig && csAge < 0.4 && !slide && !(tree && tree.phase !== 'su') && !pieces.some((p) => !p.body.asleep)) return false;
   csSig = sig; csAge = 0; return true;
 }
@@ -216,7 +217,7 @@ function pzCaps() {
 }
 function groundCaps() {
   const w = world(), v = ([x, y, z], o) => o.set(x, y, z), dz = logs.position.z; ombra.clear();
-  for (const q of w.statics) ombra.add(oA.set(0, q.cy, q.z0 + dz), oB.set(0, q.cy, q.z1 + dz), -q.R);
+  for (const q of crollo ? crollo.aste.map((a) => { const p = crollo.punto(a, 0, a.z0), b = crollo.punto(a, 0, a.z1); return { z0: p[1], z1: b[1], y0: p[0], y1: b[0], R: rad * 1.01 }; }) : w.statics) ombra.add(oA.set(0, q.y0 ?? q.cy, q.z0 + dz), oB.set(0, q.y1 ?? q.cy, q.z1 + dz), -q.R);
   for (const q of w.poles) ombra.add(v(q.a, oA), v(q.b, oB), q.r);
   if (LOG.scene === 'cavalletto') for (const q of [-1, 1]) { const x = q * (SB.cross - 0.25) * Math.tan(SB.alpha); ombra.add(oA.set(x, 0.25, SB.frames[0] - 0.1), oB.set(x, 0.25, SB.frames[1] + 0.1), -0.03); }
   workCaps();
@@ -444,7 +445,7 @@ function shaded(m, onSaw = false) {
 function sawShadow() {
   saw.updateWorldMatrix(true, false);
   SAWSH.sawInv.value.copy(saw.matrixWorld).invert(); SAWSH.sawOn.value = arm.on ? 0 : 1;
-  if (LOG.vertical) { SAWSH.logA.value.set(0, 0, 0); SAWSH.logD.value.set(0, 1, 0); } else { SAWSH.logA.value.set(0, cy, 0); SAWSH.logD.value.set(0, 0, 1); }
+  if (LOG.vertical) { SAWSH.logA.value.set(0, 0, 0); SAWSH.logD.value.set(0, 1, 0); } else { SAWSH.logA.value.set(0, cy, crollo ? fr.z : 0); SAWSH.logD.value.set(0, -fr.s, fr.c); }
   SAWSH.logR.value = rig.isGone || fell_() ? 0 : rig.r;
 }
 const fell_ = () => !!(LOG.vertical && tree && tree.phase !== 'su');
@@ -1039,9 +1040,12 @@ function operTick(dt, look) {
 // ---------------------------------------------------------------- stato e tronco
 let diameter = 30, kind = 0, rig, rad, cy, fall = 0, phase = 0, revision = 0, throttle = 0, zTarget = 0.25;
 let autoPush = 0.45, autoTip = 0, tiltWas = false, elapsed = 0, previous = null, auto = false, autoLift = false, space = false, held = false, aTarget = 0;
-// scena: 'cavalletto' o 'terra'. pieces: pezzi caduti (corpo rigido e gruppo 3D). arch: a terra, due metà che dopo
-// il taglio si appoggiano l'una all'altra sopra il taglio, ognuna sul suo tronchetto (phi: rotazione)
-let sceneName = 'cavalletto', pieces = [], arch = null, phi = 0, doneMsg = '', kerfClock = 0;
+// scena: 'cavalletto' o 'terra'. pieces: pezzi caduti (corpo rigido e gruppo 3D)
+let sceneName = 'cavalletto', pieces = [], doneMsg = '', kerfClock = 0;
+// tronco a terra diviso (crollo.js): le parti si siedono e restano inclinate. fr: dove passa l'asse del tronco sotto la motosega (y, z) e quanto è
+// inclinato lì (th, col coseno c e il seno s). onLog: dal piano della barra (x, y dall'asse, dz di lato) al mondo
+let crollo = null; const fr = { th: 0, c: 1, s: 0, y: 0, z: 0 };
+const onLog = (x, y, dz, out) => crollo ? out.set(x, fr.y + y * fr.c - dz * fr.s, fr.z + y * fr.s + dz * fr.c) : out.set(x, cy + y, rig.z + dz);
 // tronco che scorre sul cavalletto dopo ogni taglio: logOff = quanto è avanzato (m); il legno (corteccia, nodi, tagli)
 // ha coordinate z - logOff. slidePending: tempo che resta prima di farlo scorrere; slide: scorrimento in corso
 let logOff = 0, slidePending = null, slide = null, stallT = 0, psiTarget = 0;
@@ -1118,20 +1122,13 @@ function segmentsOf() {
 }
 // appena un taglio si stacca: ogni tratto resta sugli appoggi, si inclina sull'unico appoggio o cade
 function settleSegments() {
+  if (LOG.scene === 'terra') return crolloSettle();
   const segs = segmentsOf(), fates = segs.map((s) => {
     const sup = LOG.supports.filter((z) => z > s.z0 + 0.02 && z < s.z1 - 0.02), { zc } = segMass(rig, s.z0, s.z1);
     if (!sup.length) return { fate: 'fall' };
     if (sup.length > 1 || Math.abs(zc - sup[0]) < 0.02) return { fate: 'static' };
     return { fate: 'tip', dir: Math.sign(zc - sup[0]) };
   });
-  arch = null;
-  // a terra: due tratti che si inclinano l'uno verso l'altro sopra lo stesso taglio si sostengono a vicenda
-  if (LOG.scene === 'terra') for (let i = 0; i + 1 < segs.length; i++) {
-    if (fates[i].fate === 'tip' && fates[i].dir > 0 && fates[i + 1].fate === 'tip' && fates[i + 1].dir < 0 && segs[i].slot1) {
-      fates[i].fate = fates[i + 1].fate = 'arch';
-      arch = { left: segs[i], right: segs[i + 1], slot: segs[i].slot1 }; phi = 0;
-    }
-  }
   let fell = false;
   segs.forEach((s, i) => {
     if (fates[i].fate !== 'fall' && fates[i].fate !== 'tip') return;
@@ -1148,6 +1145,79 @@ function settleSegments() {
     fell = true;
   });
   return fell;
+}
+// a terra: i tratti lunghi si siedono e restano lì da tagliare ancora, quelli corti si staccano e rotolano
+function crolloSettle() {
+  const segs = segmentsOf().map((s) => ({ ...s, ...segMass(rig, s.z0, s.z1) })), min = Math.max(0.3, 1.5 * rad) - 1e-3;
+  if (!crollo) { crollo = new Crollo({ r: rad, rs: cy - LOG.sleeper, cy, z: SCENES.terra.supports }); crollo.dividi([{ z0: LOG.start, z1: LOG.end, ...segMass({ ...rig, cuts: [] }, LOG.start, LOG.end) }]); crollo.assesta(); LOG.dig = 0.02; }
+  for (const s of segs) {
+    if (s.z1 - s.z0 >= min) continue;
+    const a = crollo.asta((s.z0 + s.z1) / 2), body = new Body(s.m, profile(kind, rad), s.z0, s.z1, cy), W = (h, z) => crollo.punto(a, h, z), group = new THREE.Group(), piece = { body, group, z0: s.z0, z1: s.z1, zRef: (s.z0 + s.z1) / 2, r: rad };
+    { const [y, z] = W(body.c[1], body.c[2]); body.x = [body.c[0], y, z]; body.q = [Math.sin(a.th / 2), 0, 0, Math.cos(a.th / 2)]; }
+    rig.gone.push([s.z0, s.z1]); scene.add(group);
+    { const sl = rig.slot, f = sl && sl.fold; if (f && (s.slot0 === sl || s.slot1 === sl)) { const [y, z] = W(f.y, sl.z); body.fold([0, y, z], f.t, f.M, f.A); crack(0.25, 1700); } }
+    buildSegment(s, group, 0, -piece.zRef, true);
+    group.traverse((o) => o.isMesh && (o.castShadow = o.receiveShadow = true));
+    pieces.push(piece);
+  }
+  crollo.dividi(segs.filter((s) => s.z1 - s.z0 >= min)); crollo.lento = true; for (const z of zeppe) if (z.slot.wedge) crollo.spessore(z.slot.z - KH, z.d * 0.18);
+  for (const s of segs) dust.release(new THREE.Vector3(), s.z0, s.z1);
+  crollo.taglio = rig.slot.z; crollo.cr = 0; crollo.poi = null; crollo.nuovo = true;
+  return true;
+}
+// dove conviene tagliare dopo: a 45 cm dal capo seduto a terra del tratto più lungo, lontano dai tronchetti
+function crolloPosto() {
+  const C = crollo, L = C.aste.filter((a) => a.z1 - a.z0 > 0.7).sort((p, q) => (q.z1 - q.z0) - (p.z1 - p.z0) || Math.abs(p.z1 - C.taglio) - Math.abs(q.z1 - C.taglio))[0];
+  if (!L) { doneMsg = 'Tronco fatto a pezzi · Ricomincia per averne un altro'; status(doneMsg); hintHold = 6; return; }
+  const giu = L.th > 0, q = Math.max(0.45, 1.7 * rad), z = giu ? L.z1 - q : L.z0 + q, v = LOG.supports.find((w) => Math.abs(w - z) < LOG.keep + 0.03);
+  C.poi = clamp2(v == null ? z : v + (giu ? 1 : -1) * (LOG.keep + 0.03), L.z0 + 0.12, L.z1 - 0.12);
+}
+const crolloG = (g) => { const a = g.userData.asta; g.position.set(0, a.y, a.z); g.rotation.x = a.th; };
+// a ogni immagine: le parti si muovono, i tronchetti rotolano, la motosega resta dov'era. Poi appoggi e inclinazione sotto la motosega
+function crolloTick(dt) {
+  if (!crollo) { fr.th = fr.s = 0; fr.c = 1; fr.y = cy; fr.z = rig.z; return; }
+  const C = crollo, era = fr.y, moto = C.tick(dt);
+  if (moto || C.nuovo) {
+    if (moto && C.t > 0.4) for (const p of pieces) if (p.body.asleep) { p.body.asleep = false; p.body.still = 0; } // chi si muove li può spingere
+    C.nuovo = false; for (let a; a = C.ribaltata();) crolloLibera(a);
+    // i trucioli posati sul tronco non restano a mezz'aria mentre scende
+    if (!moto || (C.rl = (C.rl || 0) - dt) < 0) { C.rl = 0.08; for (const a of C.aste) if (!moto || Math.hypot(a.vy, a.vz) + Math.abs(a.om) > 0.01) dust.release(new THREE.Vector3(), a.z0, a.z1); }
+    for (const g of logs.children) if (g.userData.asta) crolloG(g);
+    C.rulli.forEach((R, j) => { const g = sleepers.children[j]; g.position.z = R.z; for (const m of g.children) m.rotation.z = (R.z - R.z0) / C.rt; });
+    if (C.t < 0.55 && (C.cr -= dt) < 0) { C.cr = 0.07 + 0.1 * Math.random(); crack(0.14, 900 + 1100 * Math.random()); haptics.aBody = Math.max(haptics.aBody, 5); }
+    for (const [k, v, m] of C.ev.splice(0)) if (k === 'tonfo') { thud(Math.min(2.2, 0.55 * v * Math.sqrt(m / 40))); noise(0.3, 'lowpass', 240, 0.8, Math.min(0.8, 0.22 * v * Math.sqrt(m / 60)), 0.16); haptics.aBody = 30; }
+      else if (k === 'fermo') crolloFermo();
+  }
+  // dove passa l'asse sotto la motosega. Nel solco aperto fra due parti: a metà, dritta
+  let a = C.asta(rig.z), th, y, z; const S = C.aste;
+  if (a) { th = a.th; [y, z] = C.punto(a, 0, rig.z); } else if (!S.length) { th = 0; y = fr.y; z = rig.z; } else {
+    let i = S.findIndex((q) => q.z0 > rig.z); if (i < 0) i = S.length; const A = S[i - 1], B = S[i], p = A && C.punto(A, 0, A.z1), q = B && C.punto(B, 0, B.z0);
+    if (A && B && B.z0 - A.z1 < 0.02) { y = (p[0] + q[0]) / 2; z = (p[1] + q[1]) / 2; th = (A.th + B.th) / 2; } else { const Q = !B || A && rig.z - A.z1 < B.z0 - rig.z ? A : B; th = Q.th; [y, z] = C.punto(Q, 0, rig.z); }
+  }
+  const dentro = rig.inLog() || rig.touch, k = moto || dentro ? 1 : 1 - Math.exp(-dt * 9);
+  fr.y += (y - fr.y) * k; fr.z = z; fr.th += dentro && !moto ? th - fr.th : clamp2(th - fr.th, -0.9 * dt, 0.9 * dt); fr.c = Math.cos(fr.th); fr.s = Math.sin(fr.th);
+  cy = fr.y; LOG.cy = fr.y / fr.c;
+  // mentre le parti scendono la motosega resta alla sua altezza da terra; la barra nel taglio non può uscire in alto, dove i bordi si toccano
+  let dy = moto ? era - fr.y : 0; const su = rad - SAW.barH - 0.006; if (!a && rig.y < rad - 0.03 && rig.x > -rad - SAW.noseX - SAW.noseR && rig.x < rad && rig.y + dy > su) dy = Math.min(dy, su - rig.y);
+  if (Math.abs(dy) > 1e-6) { rig.y += dy; if (rig.q && dy < 0 && rig.q[1] > 0) rig.q[1] = 0; if (!arm.on) rig.A = null; rig.place(rig.frame()); }
+  // sotto le parti sedute c'è subito il terreno
+  if (rig.soil && rig.v > 6) { C.suolo = (C.suolo || 0) + dt; if (C.suolo > 0.35 && hintHold <= 0) { doneMsg = 'Attento: la catena tocca terra e perde il filo'; status(doneMsg); hintHold = 3; } } else C.suolo = 0;
+  if (C.fermo && C.poi != null && !rig.inLog() && !rig.touch && !fingerHeld()) { const p = C.poi; C.poi = null; setDepth(p); }
+}
+// tratto che si ribalta (sporgeva più di metà oltre il tronchetto): da qui in poi rotola come gli altri pezzi, con la velocità che aveva
+function crolloLibera(a) {
+  const g = logs.children.find((q) => q.userData.asta === a), body = new Body(a.m, profile(kind, rad), a.z0, a.z1, cy), [y, z] = crollo.punto(a, body.c[1], body.c[2]);
+  body.x = [body.c[0], y, z]; body.q = [Math.sin(a.th / 2), 0, 0, Math.cos(a.th / 2)]; body.v = [0, a.vy, a.vz]; body.w = [a.om, 0, 0];
+  crollo.togli(a); rig.gone.push([a.z0, a.z1]); if (!g) return; logs.remove(g); scene.add(g); g.userData.asta = null; pieces.push({ body, group: g, z0: a.z0, z1: a.z1, zRef: a.zc, r: rad });
+}
+// ferme: dove poggiano (per la barra che si stringe) e dove conviene tagliare adesso, sul tratto più lungo
+function crolloFermo() {
+  const C = crollo; LOG.rests = []; LOG.supports = [];
+  for (const a of C.aste) { for (const [z] of a.N) LOG.rests.push(z); for (const R of C.rulli) { const lz = (C.rt - a.y) * -a.s + (R.z - a.z) * a.c + a.zc; if (lz > a.z0 && lz < a.z1) LOG.supports.push(lz); } }
+  LOG.lying = (z) => { const a = C.asta(z); return !!a && C.steso(a); };
+  if (Math.abs(zTarget - C.taglio) < 0.03) crolloPosto();
+  for (const a of C.aste) dust.release(new THREE.Vector3(), a.z0, a.z1);
+  revision++;
 }
 // mesh di un tratto di tronco: corteccia, facce (vecchie alle estremità, fresche ai tagli) e solchi aperti
 // parete di un taglio dalla parte del cuneo caduto: lì non c'è più legno
@@ -1730,20 +1800,10 @@ function buildLog() {
   if (pz && !pz.footGone) pz.butt.removeFromParent();
   syncMasks();
   if (pz) { pzBuild(); logs.traverse((o) => o.isMesh && (o.castShadow = o.receiveShadow = true)); drawOrder(logs); return; }
-  const segs = segmentsOf(), ys = cy - rad;
+  const segs = segmentsOf();
   if (slantCut()) buildSlant(segs);
-  else for (const s of segs) {
-    const half = arch && (s === arch.left || (Math.abs(s.z0 - arch.left.z0) < 1e-6 && Math.abs(s.z1 - arch.left.z1) < 1e-6)) ? 0
-      : arch && Math.abs(s.z0 - arch.right.z0) < 1e-6 && Math.abs(s.z1 - arch.right.z1) < 1e-6 ? 1 : -1;
-    if (half < 0) { buildSegment(s, tree && tree.slot && s.z0 > tree.hb - 0.01 ? fallLog : logs, cy, 0); continue; }
-    // ogni metà ruota attorno al suo tronchetto (asse x all'altezza dell'appoggio)
-    const zs = LOG.supports.find((z) => z > s.z0 && z < s.z1), g = new THREE.Group();
-    g.position.set(0, ys, zs);
-    g.rotation.x = half ? -phi : phi;
-    logs.add(g);
-    (arch.groups = arch.groups || [])[half] = g;
-    buildSegment(s, g, cy - ys, -zs);
-  }
+  else if (crollo) for (const s of segs) { const a = crollo.asta((s.z0 + s.z1) / 2); if (!a) continue; const g = new THREE.Group(); g.userData.asta = a; crolloG(g); logs.add(g); buildSegment(s, g, 0, -a.zc); }
+  else for (const s of segs) buildSegment(s, tree && tree.slot && s.z0 > tree.hb - 0.01 ? fallLog : logs, cy, 0);
   logs.traverse((o) => o.isMesh && (o.castShadow = o.receiveShadow = true));
   fallLog.traverse((o) => o.isMesh && (o.castShadow = o.receiveShadow = true));
   drawOrder(logs); drawOrder(fallLog);
@@ -1827,6 +1887,7 @@ function reset() {
   TREE.H = heightOf(diameter); TREE.crown0 = SHAPE[kind].c0 * TREE.H;
   { const u = BARK_LOOK[kind].up; if (u && LOG.vertical) upU.value.set(u[0], u[1], u[2], u[3] * TREE.H); else upU.value.set(1, 1, 1, 99); }
   nuovoTronco();
+  crollo = null; LOG.rests = null; LOG.lying = null; for (const [j, z] of SCENES.terra.supports.entries()) { const g = sleepers.children[j]; if (g) { g.position.z = z; for (const m of g.children) m.rotation.z = 0; } }
   // a terra il tronco poggia sui tronchetti; sul cavalletto nella forcella della X. Non è tondo: conta quanto sporge verso gli appoggi
   cy = sceneName === 'terra' ? LOG.sleeper + seat([-Math.PI / 2]) : LOG.vertical ? 0 : cradleY(seat([-SB.alpha, Math.PI + SB.alpha]));
   frameG.rotation.x = LOG.vertical ? -Math.PI / 2 : 0;
@@ -1856,8 +1917,6 @@ function reset() {
   maskU.rad.value = rad; maskU.footU.value = LOG.vertical ? 1 : 0;
   buildTree();
   sceneUi();
-  phi = 0;
-  arch = null;
   doneMsg = '';
   fall = elapsed = 0;
   aTarget = 0;
@@ -2090,7 +2149,7 @@ async function startPz() {
   parts.stubs.forEach(([h, ph, L, w], i) => { const [c, s] = toC(ph); pz.br.push({ i, z: pz.h0 - h, c, s, slope: 0, L, r: parts.rAt(h), stub: true, off: h < hE }); });
   // il fusto diventa il tronco della fisica
   sceneName = 'pezzi'; setScene(sceneName); solidPrev = null; solidWas = 0;
-  tree = camSpot = null; if (lav) lav.reset(); tools.clear(); clearZeppe(); camAuto = camHigh = 0; camWant = false; logOff = 0; slidePending = slide = null; arch = null; phi = 0;
+  tree = camSpot = null; if (lav) lav.reset(); tools.clear(); clearZeppe(); camAuto = camHigh = 0; camWant = false; logOff = 0; slidePending = slide = null; crollo = null;
   LOG.start = 0.35 - (H - 0.2 - hE); LOG.end = 0.35; LOG.rAt = pzR; LOG.lying = () => false; LOG.supports = [pz.zC, 0.29];
   frameG.rotation.x = 0; fallG.matrix.identity(); fallG.matrixWorldNeedsUpdate = true;
   zTarget = 0.35 + pz.foot - 1; rig = new Saw(2 * rad * 100, kind, pzProf(kind), zTarget, rad * logShape.max + 0.004, rad * logShape.min - BARK[kind].ring - 0.004); rig.nodi = nodiDi;
@@ -2143,7 +2202,7 @@ const zMin = () => LOG.vertical ? 0.25 : LOG.start + 0.03, zMax = () => LOG.vert
 // Fusto a terra, ceppi, piante vicine, pezzi staccati e terreno sono solidi per barra e corpo macchina: capsule nello spazio
 // del mondo (asse a-b, raggi ra-rb). Il tronco che si sta tagliando invece lo tratta la fisica del taglio
 function solids() {
-  const out = [], P = LOG.vertical ? planeWorld(rig.x, rig.y, 0, new THREE.Vector3()) : new THREE.Vector3(rig.x, cy + rig.y, rig.z);
+  const out = [], P = LOG.vertical ? planeWorld(rig.x, rig.y, 0, new THREE.Vector3()) : onLog(rig.x, rig.y, 0, new THREE.Vector3());
   const add = (a, b, ra, rb, what) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], l2 = dx * dx + dy * dy + dz * dz || 1e-9, k = clamp2(((P.x - a[0]) * dx + (P.y - a[1]) * dy + (P.z - a[2]) * dz) / l2, 0, 1);
     if (Math.hypot(P.x - a[0] - dx * k, P.y - a[1] - dy * k, P.z - a[2] - dz * k) < Math.max(ra, rb) + 0.75) out.push({ a, d: [dx, dy, dz], l2, ra, rb, what });
@@ -2164,7 +2223,7 @@ function solids() {
       add([a[0], g.a[2], a[1]], [b[0], g.b[2], b[1]], g.r, g.rb ?? 0.15 * g.r, 'vecchio');
     });
   }
-  if (pz) for (const p of pieces) add(p.body.toWorld([0, 0, p.z0]), p.body.toWorld([0, 0, p.z1]), pzRaw(p, 0), pzRaw(p, 1), 'pezzo');
+  if (pz || crollo) for (const p of pieces) add(p.body.toWorld([0, 0, p.z0]), p.body.toWorld([0, 0, p.z1]), pzRaw(p, 0), pzRaw(p, 1), 'pezzo');
   return out;
 }
 const pzRaw = (p, i) => p.rr ? p.rr[i] : p.r;
@@ -2176,7 +2235,7 @@ function deepest(S) {
   const F = rig.frame(), V = LOG.vertical; let best = 0, n = null, what = '';
   for (const [px, py] of SOLID_PTS) {
     const X = F.ox + px * F.c - py * F.s, Y = F.oy + px * F.s + py * F.c;
-    if (V) planeWorld(X, Y, 0, sv); else sv.set(X, cy + Y, rig.z);
+    if (V) planeWorld(X, Y, 0, sv); else onLog(X, Y, 0, sv);
     if (V && -sv.y > best) { best = -sv.y; n = [0, 1, 0]; what = 'terra'; }
     for (const c of S) {
       const rx = sv.x - c.a[0], ry = sv.y - c.a[1], rz = sv.z - c.a[2], k = (rx * c.d[0] + ry * c.d[1] + rz * c.d[2]) / c.l2;
@@ -2198,7 +2257,7 @@ function keepOut() {
   if (hit.pen > 0.002) {
     // si scosta lungo il piano della barra, dalla parte più corta; se non basta (per esempio scendendo di quota sopra un
     // fusto) la motosega resta dov'era
-    if (LOG.vertical) { planeDir(1, 0, 0, ax1); planeDir(0, 1, 0, ax2); } else { ax1.set(1, 0, 0); ax2.set(0, 1, 0); }
+    if (LOG.vertical) { planeDir(1, 0, 0, ax1); planeDir(0, 1, 0, ax2); } else { ax1.set(1, 0, 0); ax2.set(0, fr.c, fr.s); }
     const x0 = rig.x, y0 = rig.y;
     for (let i = 0; i < 8 && hit.pen > 0.002; i++) {
       const u = hit.n[0] * ax1.x + hit.n[1] * ax1.y + hit.n[2] * ax1.z, v = hit.n[0] * ax2.x + hit.n[1] * ax2.y + hit.n[2] * ax2.z, m = u * u + v * v;
@@ -2232,7 +2291,7 @@ function keepOut() {
 const dust = new Sawdust(scene, mobile), fumo = new Fumo(scene);
 // ingombro del corpo macchina nel sistema della motosega (dalla scansione): qui i trucioli vengono deviati
 let SAW_BOX = [];
-const sprayExit = new THREE.Vector3(), sprayDir = new THREE.Vector3(), sprayZ = new THREE.Vector3(0, 0, 1), sprayUp = new THREE.Vector3(0, 1, 0);
+const sprayExit = new THREE.Vector3(), sprayDir = new THREE.Vector3(), sprayAx = new THREE.Vector3(0, 0, 1), sprayUp = new THREE.Vector3(0, 1, 0);
 // pianta in piedi: dal piano della barra (x, y, distanza dal piano) al fusto e poi al mondo: (x, y, z) -> (x, z, -y)
 function planeDir(x, y, n, out) {
   const E = rig.E;
@@ -2245,8 +2304,8 @@ function spray(dt) {
   for (const [e, o] of rig.chips) {
     const w = rig.W[e];
     if (LOG.vertical) { planeWorld(w.x, w.y, 0, sprayExit); planeDir(w.tx, w.ty, 0, sprayDir); planeDir(0, 0, 1, sprayUp); }
-    else { sprayExit.set(w.x, cy + w.y, rig.z); sprayDir.set(w.tx, w.ty, 0); }
-    dust.emit(o.vol, o.d / Math.max(o.vol, 1e-12), species[kind].rho, sprayExit, sprayDir, rig.v, LOG.vertical ? sprayUp : sprayZ, dt);
+    else { onLog(w.x, w.y, 0, sprayExit); sprayDir.set(w.tx, w.ty * fr.c, w.ty * fr.s); sprayAx.set(0, -fr.s, fr.c); }
+    dust.emit(o.vol, o.d / Math.max(o.vol, 1e-12), species[kind].rho, sprayExit, sprayDir, rig.v, LOG.vertical ? sprayUp : sprayAx, dt);
   }
   rig.chips.clear();
 }
@@ -2269,12 +2328,13 @@ function world() {
   for (const s of segmentsOf()) {
     // fusto che si assottiglia: tratti di un metro, ognuno col suo raggio (solo quelli vicini)
     if (pz) { for (let z = Math.max(s.z0, -3); z < Math.min(s.z1, 3); z += 1) { const e = Math.min(z + 1, s.z1, 3); statics.push({ z0: z, z1: e, R: pzR((z + e) / 2), cy: pzAxis(s, (z + e) / 2) }); } }
+    else if (crollo) { const a = crollo.asta((s.z0 + s.z1) / 2), n = Math.max(1, Math.round((s.z1 - s.z0) / 0.3)); if (a) for (let i = 0; i < n; i++) { const p = crollo.punto(a, 0, s.z0 + (s.z1 - s.z0) * i / n), q = crollo.punto(a, 0, s.z0 + (s.z1 - s.z0) * (i + 1) / n); statics.push({ z0: p[1], z1: q[1], R: rad * 1.01, cy: (p[0] + q[0]) / 2, y0: p[0], y1: q[0] }); } }
     else statics.push({ z0: s.z0, z1: s.z1, R: rad * 1.01, cy });
   }
   if (pz) return { statics, poles, bodies: pieces.map((p) => p.body) };
   if (LOG.scene === 'terra') {
     const R = LOG.sleeper / 2;
-    for (const [n, z] of LOG.supports.entries()) {
+    for (const [n, z] of (crollo ? crollo.rulli.map((q) => q.z) : LOG.supports).entries()) {
       const d = Math.PI / 2 + (n ? 0.12 : -0.09), dx = Math.sin(d) * 0.45, dz = Math.cos(d) * 0.45;
       poles.push({ a: [0.05 - dx, R, z - dz], b: [0.05 + dx, R, z + dz], r: R });
     }
@@ -2687,8 +2747,8 @@ const curveL = (v) => Math.sign(v) * Math.pow(Math.max(0, Math.abs(v) - 0.06) / 
 let xSign = 1;
 function screenX() {
   const c = Math.cos(rig.a) * 0.2, s2 = Math.sin(rig.a) * 0.2, V = () => new THREE.Vector3();
-  const a = (LOG.vertical ? planeWorld(rig.x, rig.y, 0, V()) : V().set(rig.x, cy + rig.y, rig.z)).project(camera);
-  const b = (LOG.vertical ? planeWorld(rig.x + c, rig.y + s2, 0, V()) : V().set(rig.x + 0.2, cy + rig.y, rig.z)).project(camera);
+  const a = (LOG.vertical ? planeWorld(rig.x, rig.y, 0, V()) : onLog(rig.x, rig.y, 0, V())).project(camera);
+  const b = (LOG.vertical ? planeWorld(rig.x + c, rig.y + s2, 0, V()) : onLog(rig.x + 0.2, rig.y, 0, V())).project(camera);
   const d = (b.x - a.x) * vw();
   if (Math.abs(d) > 4) xSign = d > 0 ? 1 : -1;
   return xSign;
@@ -3691,7 +3751,7 @@ function pickDiameter(d) {
 const zeppe = [];
 function wedgeLog(slot) {
   if (!slot || slot.wedge || LOG.vertical) return;
-  const R = pz ? rig.r : rad, x = -0.02, W = new THREE.Vector3(x, cy + Math.sqrt(R * R - x * x), slot.z), open = 2 * KH, z = { slot, o: tools.cuneo.clone(), d: open / 0.18, z: slot.z, y: W.y, x, v: 0, a: 0 };
+  const R = pz ? rig.r : rad, x = -0.02, W = onLog(x, Math.sqrt(R * R - x * x), slot.z - rig.z, new THREE.Vector3()), open = 2 * KH, z = { slot, o: tools.cuneo.clone(), d: open / 0.18, z: W.z, y: W.y, x, v: 0, a: 0 };
   const place = () => { z.o.visible = true; scene.add(z.o); zeppe.push(z); setZeppa(z); }, hit = (i) => { z.d += 0.009; knock(); haptics.aBody = 18; if (i) slot.wedge = true; setZeppa(z); };
   if (oper.on && tools.wedgeLog({ W, depth: z.d, place, hit })) return;
   place(); hit(0); hit(1);
@@ -3699,7 +3759,11 @@ function wedgeLog(slot) {
 // spigolo sottile in giù, largo di traverso al tronco; dopo la caduta sta coricato a terra
 function setZeppa(z) { const m = z.o.matrix; m.makeRotationZ(-Math.PI / 2).multiply(flL.makeTranslation(0, 0, -0.0125)); if (z.a) m.premultiply(flL.makeRotationZ(z.a)); m.setPosition(z.x, z.y - z.d * Math.cos(z.a), z.z); z.o.matrixWorldNeedsUpdate = true; }
 function zeppeTick(dt) {
-  for (const z of zeppe) if (z.slot.sep && !(arch && arch.slot === z.slot) && z.y > 0.03) { z.v += 9.81 * dt; z.y = Math.max(0.026, z.y - z.v * dt); z.a = Math.min(Math.PI / 2, z.a + 5 * dt); if (z.y <= 0.026) z.a = Math.PI / 2; setZeppa(z); }
+  for (const z of zeppe) if (z.slot.sep && z.y > 0.03) {
+    // tronco a terra: resta stretto fra i bordi alti delle due parti, finché si toccano
+    const S = crollo ? crollo.aste : [], i = S.findIndex((a) => Math.abs(a.z1 - z.slot.z) < 0.02), A = S[i], B = S[i + 1];
+    if (!z.v && A && B && B.z0 - A.z1 < 0.02) { const h = Math.sqrt(rad * rad - z.x * z.x), p = crollo.punto(A, h, A.z1), q = crollo.punto(B, h, B.z0); if (q[1] - p[1] < 0.02) { const y = (p[0] + q[0]) / 2, w = (p[1] + q[1]) / 2; if (Math.abs(y - z.y) + Math.abs(w - z.z) > 1e-5) { z.y = y; z.z = w; setZeppa(z); } continue; } }
+    z.v += 9.81 * dt; z.y = Math.max(0.026, z.y - z.v * dt); z.a = Math.min(Math.PI / 2, z.a + 5 * dt); if (z.y <= 0.026) z.a = Math.PI / 2; setZeppa(z); }
 }
 function clearZeppe() { for (const z of zeppe) scene.remove(z.o); zeppe.length = 0; }
 // Ceppo di ancoraggio strappato dal verricello: esce con la zolla e si piega verso il tiro, d nel mondo [x, z]
@@ -3751,6 +3815,8 @@ cut.onclick = () => {
     tree.cu.list = []; doneMsg = 'Tolgo i cunei per rientrare col taglio'; status(doneMsg); hintHold = 3;
   }
   if (gara.on && !window.__autoProva) { doneMsg = 'In una prova tagli tu: il taglio automatico è spento'; status(doneMsg); hintHold = 3; return; }
+  // tronco a terra diviso: con la barra nel vuoto fra due parti non c'è niente da tagliare, prima ci si sposta
+  if (!auto && crollo && !crollo.asta(rig.z)) { if (crollo.fermo && crollo.poi == null) crolloPosto(); if (crollo.poi != null || !crollo.fermo) { doneMsg = 'Un momento: si sposta sul pezzo pi\u00F9 lungo'; status(doneMsg); hintHold = 2; } return; }
   auto = !auto;
   cut.classList.toggle('active', auto);
   cut.textContent = auto ? 'Ferma' : 'Taglio auto';
@@ -4157,7 +4223,7 @@ function preMoto() { if (motoPre || navigator.connection && navigator.connection
 const smN = [0, 0, 0];
 function smokeOut(p, r) {
   if (p.y < 0.01 + r) { p.y = 0.01 + r; smN[0] = smN[2] = 0; smN[1] = 1; return smN; }
-  const v = LOG.vertical, R = (pz ? rig.r : rad) + r, a = p.x, b = v ? p.z : p.y - cy, q = Math.hypot(a, b);
+  const v = LOG.vertical, R = (pz ? rig.r : rad) + r, a = p.x, b = v ? p.z : p.y - cy + (p.z - fr.z) * fr.s, q = Math.hypot(a, b);
   if (q >= R || q < 1e-4 || (v ? p.y > (tree && tree.phase !== 'su' ? tree.hb : TREE.H) : p.z < LOG.start || p.z > LOG.end)) return null;
   smN[0] = a / q; smN[1] = v ? 0 : b / q; smN[2] = v ? b / q : 0; p.x += smN[0] * (R - q); p.y += smN[1] * (R - q); p.z += smN[2] * (R - q); return smN;
 }
@@ -4203,7 +4269,7 @@ const fingerFree = () => finger.on && !arm.on && !woodOn && !moving && !(avv && 
 const fingerHeld = () => finger.id != null || finger.tip != null;
 // punto della motosega nel piano della barra e nel mondo, dalla fisica: senza il tremolio del motore
 const sawXY = (g) => { const F = rig.frame(); return [F.ox + g.x * F.c - g.y * F.s, F.oy + g.x * F.s + g.y * F.c]; };
-const sawPt = (g, out) => { const [x, y] = sawXY(g); return LOG.vertical ? planeWorld(x, y, g.z, out) : out.set(x, cy + y, rig.z + g.z); };
+const sawPt = (g, out) => { const [x, y] = sawXY(g); return LOG.vertical ? planeWorld(x, y, g.z, out) : onLog(x, y, g.z, out); };
 const gripPx = (k = 1) => toPx(sawPt(GRIP[k], fV[0]));
 const barPt = (x) => ({ x, y: BAR_Y, z: 0 });
 function planePx() {
@@ -4385,7 +4451,7 @@ function fingerTick(dt, inWood) {
   const a1 = free ? rig.a + clamp2((free ? aWant : rig.a) - rig.a, -9 * dt, 9 * dt) : rig.a, c = Math.cos(a1), s = Math.sin(a1);
   const T = [G[0] - (g.x * c - g.y * s), G[1] - (g.x * s + g.y * c)], P = f.T || [rig.x, rig.y], pa = f.T ? f.aT : rig.a;
   // non più in alto e non più in basso di dove arrivano le braccia
-  if (oper.on && !LOG.vertical) T[1] = clamp2(T[1], (pz ? 0 : ARMS[0]) - cy, armTop(a1) - cy);
+  if (oper.on && !LOG.vertical) T[1] = clamp2(T[1], (pz || crollo ? 0 : ARMS[0]) - cy, armTop(a1) - cy);
   // pianta in piedi: non più lontano dal fusto di dove chi taglia può volerla
   if (LOG.vertical) { const q = Math.hypot(T[0], T[1]), m = rad + 1.2; if (q > m) { T[0] *= m / q; T[1] *= m / q; } }
   f.T = T; f.aT = aWant;
@@ -4421,6 +4487,8 @@ function parkTick(dt) {
     for (let i = 0; i < SAW.hull.length; i += 3) { const [px, py] = SAW.hull[i]; look(F.ox + px * F.c - py * F.s, F.oy + px * F.s + py * F.c); }
     if (!over) f.path = below ? 1 : 2;
   }
+  // tronco a terra appena diviso: in alto il taglio è chiuso, la barra si sfila all'indietro
+  if (!f.path && crollo && open && !crollo.asta(rig.z) && rig.y + SAW.barH < r + 0.02 && rig.x > far) f.path = 1;
   if (f.path === 1) { if (rig.x > far) vx = -1; else f.path = 2; }
   if (f.path === 2) { if (rig.y < top) vy = 1; else f.path = 3; }
   if (f.path === 3) { if (Math.abs(rig.x - home) > 0.012) vx = Math.sign(home - rig.x); else f.path = 0; }
@@ -4503,7 +4571,7 @@ function farCam(dt, center) {
   const n = farC, t = LOG.vertical ? lav.win.cam() : null, h = Math.min(dt, 0.05); if (t) { if (n.k < 0.02 || n.jump) { n.p.copy(t.p); n.l.copy(t.l); } else { const e = 1 - Math.exp(-dt * 3.4); n.p.lerp(t.p, e); n.l.lerp(t.l, e); } if (n.jump) { n.k = 1; n.vk = 0; } if (camWant) camSpot = { cp: n.p, look: n.l }; } else if (n.jump) n.k = n.vk = 0; n.jump = false;
   n.vk += (((t ? 1 : 0) - n.k) * 9 - n.vk * 6) * h; n.k = clamp2(n.k + n.vk * h, 0, 1); if (!t && n.k < 0.003) { n.k = n.vk = 0; return; } const k = n.k * n.k * (3 - 2 * n.k); camera.position.lerp(n.p, k); camera.lookAt(center.lerp(n.l, k));
 }
-let last = performance.now(), ready = false, camFix = null, hudT = 9, slipT = 0, bodyStopT = 0;
+let camY = 0, last = performance.now(), ready = false, camFix = null, hudT = 9, slipT = 0, bodyStopT = 0;
 let winT = 0;
 function frame(now) { requestAnimationFrame(frame); winT = performance.now(); step(now); }
 function step(now) {
@@ -4617,7 +4685,7 @@ function step(now) {
     const c = Math.cos(rig.a), q = Math.sin(rig.a), vx = u.jx * c - u.jy * q, vy = u.jx * q + u.jy * c, d = Math.hypot(rig.x, rig.y), o = Math.max(0, (vx * rig.x + vy * rig.y) / d), wx = vx - o * rig.x / d, wy = vy - o * rig.y / d;
     u.jx = wx * c + wy * q; u.jy = -wx * q + wy * c;
   }
-  if (oper.on && !LOG.vertical && (rig.y + cy > armTop(rig.a) && u.jy > 0 || !pz && rig.y + cy < ARMS[0] && u.jy < 0)) u.jy = 0;
+  if (oper.on && !LOG.vertical && (rig.y + cy > armTop(rig.a) && u.jy > 0 || !pz && !crollo && rig.y + cy < ARMS[0] && u.jy < 0)) u.jy = 0;
   if (caught && (!held2 && !ky || u.jy > -0.1)) caught = false;
   if (caught && !LOG.vertical) { u.live *= 0.3; if (rig.y < -rig.r - 0.12) { u.jy = 0; u.jx = 0; u.live = 0; } }
   // gas: in aria il motore sta al minimo, come nel video ("$1,600 Chainsaw": tolta dal legno scende subito a ~2.800 giri). Si apre
@@ -4689,10 +4757,10 @@ function step(now) {
     rig.tick(hS, u);
     if (rig.breakNow) broke = true;
     // la motosega in aria è veloce: gli ostacoli si controllano ogni 2 cm, non solo a fine immagine
-    if ((LOG.vertical || pz) && Math.hypot(rig.x - kx0, rig.y - ky0) > 0.02) { keepOut(); kx0 = rig.x; ky0 = rig.y; }
+    if ((LOG.vertical || pz || crollo) && Math.hypot(rig.x - kx0, rig.y - ky0) > 0.02) { keepOut(); kx0 = rig.x; ky0 = rig.y; }
     u.release = false;
   }
-  if (LOG.vertical || pz) keepOut();
+  if (LOG.vertical || pz || crollo) keepOut();
   // da leggere a schermo: solo quanto si preme nel taglio, non quanto si trattiene
   if (u.FL != null) rig.push = u.FL;
   phase += rig.v * dt;
@@ -4760,7 +4828,7 @@ function step(now) {
   else if (alarmT > 0 && !rig.stuck) { alarmT -= dt; status(alarm); }
   else if (rig.stuck && LOG.vertical) status('Barra pizzicata: la pianta pende indietro e si \u00E8 seduta sul taglio con ' + Math.round(rig.pinchN) + ' N \u00B7 ' + (canWedge() ? 'Batti il cuneo dietro la barra' : 'Non c\u2019\u00E8 posto per il cuneo: spingi la pianta e togli la barra'), true);
   else if (rig.stuck) status('Barra pizzicata: il legno stringe la catena con ' + Math.round(rig.pinchN) + ' N \u00B7 Metti un cuneo nel taglio e la barra si libera', true);
-  else if (slot && slot.wedge && slot.sep && arch && slot === arch.slot) status('Il cuneo tiene aperto il taglio: la barra esce');
+  else if (crollo && slot && slot.sep && crollo.fermo && rig.inLog() && !fingerHeld()) status('Le due parti sono sedute a terra: in alto il taglio è chiuso, sfila la barra all\u2019indietro');
   else if (rig.zBlocked && !(finger.on && !fingerHeld() && finger.park > 0)) status(LOG.vertical ? 'Togli la barra dal legno per cambiare altezza o inclinazione' : 'Togli la barra dal tronco per spostarti lungo il tronco');
   else if (rig.nearSupport && rig.touch) status('Qui sotto c\u2019\u00E8 l\u2019appoggio: spostati lungo il tronco per tagliare');
   else if (!flee && rig.touch && rig.v < 1 && !rig.brake && !auto && (pulling || throttle < 0.3 && rig.slot && rig.slot.cutIn > 0 && rig.inLog())) status('Barra nel taglio, catena ferma \u00B7 Per uscire joystick sinistro ' + outWord());
@@ -4795,19 +4863,7 @@ function step(now) {
   $('#bar').value = pc;
   $('#pct').textContent = Math.floor(pc * 100) + '%';
   }
-  // a terra: con la barra stretta le metà restano ferme; con la leva tornano dritte; senza barra ruotano sui
-  // tronchetti finché i bordi alti del taglio si toccano (chiusura di un solco intero)
-  if (arch && arch.groups) {
-    const hold = rig.pinchN > 0 && rig.slot === arch.slot, target = hold ? 0 : SAW.kerf / (4 * rad), A = arch;
-    // appena staccate scendono piano, finché le ultime fibre si sfilano scricchiolando, poi di colpo, e si fermano una contro l'altra. Col
-    // cuneo in cima il taglio lì resta aperto e si apre in basso: i tronchetti rotolano in fuori di pochi millimetri
-    if (!A.giu && !hold) {
-      A.T = (A.T || 0) + dt; const d = phi;
-      if (A.T < 0.6) { A.om = 0.3 * target / 0.6; if ((A.cr = (A.cr || 0) - dt) < 0) { A.cr = 0.07 + 0.1 * Math.random(); crack(0.14, 900 + 1100 * Math.random()); haptics.aBody = Math.max(haptics.aBody, 5); } } else A.om += 3.7 * dt;
-      phi = Math.min(target, phi + A.om * dt); if (phi >= target && d < target) { A.giu = true; crack(0.5, 650); thud(0.16); haptics.aBody = 18; }
-    } else phi += (target - phi) * Math.min(1, dt * 6);
-    for (const [i, e] of [[0, 1], [1, -1]]) { const g = A.groups[i]; g.rotation.x = e * phi; if (g.userData.zs == null) g.userData.zs = g.position.z; g.position.z = g.userData.zs - (A.slot.wedge ? e * 2 * rad * phi : 0); }
-  }
+  crolloTick(dt);
   fall += dt;
   if (pieces.length) {
     const env = world();
@@ -4833,8 +4889,8 @@ function step(now) {
     fleeTick(dt);
     saw.position.x += tremor.x; saw.position.y += tremor.z / 6; saw.position.z += tremor.y; saw.rotateZ(tremor.z);
   } else {
-    saw.rotation.set(0, 0, F.th + tremor.z);
-    saw.position.set(F.ox + tremor.x, cy + F.oy + tremor.y, rig.z);
+    saw.rotation.set(fr.th, 0, F.th + tremor.z);
+    onLog(F.ox + tremor.x, F.oy + tremor.y, 0, saw.position);
   }
   // la sta accendendo: a terra, coi giri che dà il cordino
   if (avv.on) { avv.tick(dt); rig.ne = avv.ne; rig.thEff = avv.th; if (avv.on) { drawSaw(avv.saw); if (!(oper.on && oper.live)) { barG.updateWorldMatrix(true, false); avv.disegna(); } } } else if (rig.off && rig.ne > 0) rig.ne = Math.max(0, rig.ne - dt * (900 + 3.2 * rig.ne));
@@ -4848,7 +4904,7 @@ function step(now) {
     log: null, trunk: { r: rad, h: tree && tree.phase !== 'su' ? tree.hb : TREE.H }, vertical: true, E: rig.E, z: rig.z, body: oper.solid(),
     saw: { x: F.ox, y: F.oy, z: 0, a: F.th, box: SAW_BOX }
   } : {
-    log: { cy, r: pz ? rig.r : rad, z0: sz0, z1: sz1, zCut: 9 }, body: oper.solid(),
+    log: { cy, r: pz ? rig.r : rad, z0: sz0 + fr.z - rig.z, z1: sz1 + fr.z - rig.z, zCut: 9, zc: fr.z, sl: fr.s / fr.c }, body: oper.solid(),
     saw: { x: saw.position.x, y: saw.position.y, z: saw.position.z, a: F.th, box: SAW_BOX }
   });
   // fumo di scarico: esce dalla marmitta della motosega disegnata e gira attorno al legno e al terreno
@@ -4868,8 +4924,10 @@ function step(now) {
   if (!$('#sensp').hidden) sensState();
   // telecamera: da lontano guarda tutta la scena, avvicinandosi punta al taglio
   const port = camera.aspect < 1, near = clamp2((1 - zoom) / 0.55, 0, 1), ov = operV * operV * (3 - 2 * operV), lg = clamp2(SAW.noseX + SAW.noseR - 0.45, -0.12, 0.3) * (1 - near), dist = fitDist * zoom * (1 + (port ? 0.12 : 0.08) * ov * (1 - near)) * (1 + (port ? 0.5 : 0.3) * lg); // lg: barra più lunga o più corta di quella da 45 cm
+  // il tronco che si siede non trascina giù la vista di colpo
+  camY += (cy - camY) * (crollo ? 1 - Math.exp(-dt * 2.2) : 1);
   // in verticale il centro sale verso il tronco e verso il corpo macchina, così la motosega resta nella fascia libera
-  const center = new THREE.Vector3((port ? -0.12 : 0.05) * (1 - near) + (port ? 0.5 : 0.25) * lg + (finger.on ? -0.19 : rig.x) * 0.2 * near, (port ? cy - 0.06 : LOG.scene === 'terra' || pz ? cy - 0.08 : cy - (vh() < 520 ? 0.06 : 0.32)) * (1 - near) + (cy + rad * 0.4) * near, pz ? rig.z + 0.05 * (1 - near) : (rig.z * 0.5 + 0.12) * (1 - near) + rig.z * near);
+  const center = new THREE.Vector3((port ? -0.12 : 0.05) * (1 - near) + (port ? 0.5 : 0.25) * lg + (finger.on ? -0.19 : rig.x) * 0.2 * near, (port ? camY - 0.06 : LOG.scene === 'terra' || pz ? camY - 0.08 : camY - (vh() < 520 ? 0.06 : 0.32)) * (1 - near) + (camY + rad * 0.4) * near, pz ? rig.z + 0.05 * (1 - near) : (rig.z * 0.5 + 0.12) * (1 - near) + rig.z * near);
   // con l'operatore la vista si allarga per farlo stare tutto, senza togliere il taglio dal centro
   if (ov) { center.x += (LOG.scene === 'cavalletto' ? 0 : 0.1) * ov * (1 - near); center.y += (LOG.scene === 'cavalletto' ? 0.15 : pz ? 0.36 : 0.26) * ov * (1 - near); }
   // spostamento dal pad: lungo la destra e l'alto della telecamera
@@ -4907,7 +4965,7 @@ function step(now) {
     // chi taglia si sposta con la motosega: se la porta lontano dal legno la vista le va dietro, ma non mentre il dito la tiene
     const hx = Math.min(0, rig.x + rad + 0.16) * 0.8, hy = LOG.vertical ? (rig.y - clamp2(rig.y, -0.15, 0.15)) * 0.8 : Math.max(0, rig.y - rad - 0.22) * 0.7, e = viewGo ? 1 : fingerHeld() || finger.lift ? 0 : 1 - Math.exp(-dt * 4);
     persP.x += (hx - persP.x) * e; persP.y += (hy - persP.y) * e;
-    if (LOG.vertical) { const y = center.y + (port ? 0.09 : 0.12); planeWorld(persP.x - rad - 0.06, persP.y, 0, persC).y = y; } else persC.set(0.02 + persP.x, cy + rad * 0.45 + (port ? 0 : 0.06) + persP.y, rig.z);
+    if (LOG.vertical) { const y = center.y + (port ? 0.09 : 0.12); planeWorld(persP.x - rad - 0.06, persP.y, 0, persC).y = y; } else persC.set(0.02 + persP.x, camY + rad * 0.45 + (port ? 0 : 0.06) + persP.y, rig.z);
     center.lerp(persC, persV);
     // tutta la motosega nell'inquadratura, impugnatura posteriore compresa
     { const q = (port ? -0.1 : -0.06) * persV; center.x += q * Math.cos(yawC); center.z -= q * Math.sin(yawC); }
@@ -5003,7 +5061,7 @@ window.__walk = (raw) => raw ? walk : { p: walk.p.map((v) => +v.toFixed(2)), yaw
 window.__arm = () => arm;
 window.__hand = hand;
 window.__pz = () => pz;
-window.__arch = () => phi; window.__startPz = () => startPz(); window.__stato = () => JSON.stringify({ auto, autoLift, throttle, flee: !!flee, camAuto, moving, woodOn, step3, ready, slide: !!slide, stall: stallT, x: rig.x, y: rig.y, th: rig.th, u: rig.uLast });
+window.__arch = () => fr.th; window.__crollo = () => crollo; window.__fr0 = fr; window.__startPz = () => startPz(); window.__stato = () => JSON.stringify({ auto, autoLift, throttle, flee: !!flee, camAuto, moving, woodOn, step3, ready, slide: !!slide, stall: stallT, x: rig.x, y: rig.y, th: rig.th, u: rig.uLast });
 window.__treeH = () => TREE.H;
 window.__aim = () => [rig.a - LOG.psi, rig.st || 0, aTarget];
 window.__pads = () => sticks;
@@ -5012,7 +5070,7 @@ window.__sawScreen = () => { const v = new THREE.Vector3(rig.x + 0.2, cy + rig.y
 window.__knots = () => logShape.nodi; window.__nodo = () => [nodoV, nodoIn, rig.knot, rig.knotV, rig.lean]; window.__car = () => logShape; window.__carU = () => carU;
 window.__mask = () => ({ n: maskN, sum: maskData ? maskData.reduce((a, b) => a + (b > 0), 0) : 0, cutZ: [...maskU.cutZ.value].filter((v) => v < 90), rows: rig.cuts.map((c) => [c.atlas, c.ver, c.sent]) });
 window.__set = (o) => { if (o.gas != null) setGas(o.gas); if (o.aT != null) aTarget = o.aT; if (o.z != null) setDepth(o.z); };
-window.__dbg = () => ({ scene: LOG.scene, kd: rig.kd, kmax: rig.kmax, brake: rig.brake, stuck: rig.stuck, pinchN: rig.pinchN, chips: dust.rest.count, air: dust.airborne, cy, ne: rig.ne, v: rig.v, p: rig.p, x: rig.x, y: rig.y, a: rig.a, z: rig.z, cuts: rig.cuts.length, pieces: pieces.map((p) => ({ z0: p.z0, z1: p.z1, x: p.body.x, asleep: p.body.asleep })), arch: !!arch, touch: rig.touch });
+window.__dbg = () => ({ scene: LOG.scene, kd: rig.kd, kmax: rig.kmax, brake: rig.brake, stuck: rig.stuck, pinchN: rig.pinchN, chips: dust.rest.count, air: dust.airborne, cy, ne: rig.ne, v: rig.v, p: rig.p, x: rig.x, y: rig.y, a: rig.a, z: rig.z, cuts: rig.cuts.length, pieces: pieces.map((p) => ({ z0: p.z0, z1: p.z1, x: p.body.x, asleep: p.body.asleep })), arch: !!crollo, touch: rig.touch });
 window.__step = () => step3;
 window.__tree = () => tree;
 window.__pieces = () => pieces;

@@ -434,8 +434,9 @@ export function momentAt(rig, z) {
     const RB = (S - W * A) / (B - A), RA = W - RB;
     return M + (z > A ? RA * (z - A) : 0) + (z > B ? RB * (z - B) : 0);
   }
+  if (LOG.lying && LOG.lying(z)) return 0; // tratto steso a terra
   const q = rig.sp.rho * Math.PI * rig.r * rig.r * GRAV, W = q * (ze - zs), zg = (zs + ze) / 2;
-  const sup = LOG.supports.filter((s) => s > zs && s < ze);
+  const sup = (LOG.rests || LOG.supports).filter((s) => s > zs && s < ze);
   let M = -q * (z - zs) * (z - zs) / 2;
   if (sup.length >= 2) {
     const [A, B] = sup, RB = W * (zg - A) / (B - A), RA = W - RB;
@@ -871,13 +872,9 @@ export class Saw {
     }
     if (yc == null) return;
     let N = 0;
-    if (slot.sep) {
-      // dopo la rottura (a terra) le due metà ruotano sui tronchetti: ognuna spinge col suo peso finché il taglio stringe
-      if (LOG.scene !== 'terra' || sg < 0) return;
-      const hc = yc + this.r, q = this.sp.rho * Math.PI * this.r * this.r * GRAV, [A, B] = LOG.supports;
-      const NL = q * (slot.z - LOG.start) * ((LOG.start + slot.z) / 2 - A) / hc, NR = q * (LOG.end - slot.z) * (B - (LOG.end + slot.z) / 2) / hc;
-      N = Math.max(0, Math.min(NL, NR));
-    } else {
+    // diviso: a terra le parti si siedono (crollo.js) e il taglio in basso è aperto
+    if (slot.sep) return;
+    {
       const lever = (yc - lig.yc) * sg;
       if (lever <= 0.005) return;
       const th = kerfRotation(this, lig, M), thc = PINCH.gap / lever;
