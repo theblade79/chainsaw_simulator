@@ -36,4 +36,8 @@ export function fbmTile() {
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = (x + 0.5) / 16, v = (y + 0.5) / 16; d[y * N + x] = 0.5 * vn(u, v, 16, 0) + 0.25 * vn(2 * u, 2 * v, 32, 20) + 0.125 * vn(4 * u, 4 * v, 64, 60) + 0.125 * vn(8 * u, 8 * v, 128, 125); }
   return (FT = tile(d, N, true));
 }
-export const FBM_GLSL = 'uniform sampler2D fbT; float fbm2(vec2 p) { return texture2D(fbT, p / 16.0).r; }';
+// La corteccia legge già molte immagini e tanti telefoni ne accettano al massimo 16 per materiale: questi due rumori stanno nei canali rimasti
+// liberi del disturbo della corteccia (nz, vedi bosco.js), con lo stesso risultato
+export const rumori = () => [fbmTile().image.data, RND];
+export const FBM_NZ = 'float fbm2(vec2 p) { return texture2D(nz, p / 16.0).b; }';
+export const VN_NZ = 'float vn2(vec2 p) { vec2 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f); return textureLod(nz, (i + f + 0.5) / 256.0, 0.0).a; }';

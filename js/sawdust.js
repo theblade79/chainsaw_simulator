@@ -9,23 +9,22 @@
 // trucioli che urtano il corpo della motosega rimbalzano e scivolano via (non vengono fermati e buttati in basso);
 // la polvere più fine fa una nuvola chiara a cono lungo il getto. Poi si posano sul tronco o a terra.
 // Resa: in volo ogni truciolo si disegna come lo registra una videocamera, cioè una scia lunga quanto lo spostamento
-// durante l'otturatore (1/700 s), con la copertura distribuita sulla scia.
-// I trucioli veri sono 100-200 mila al secondo: ne disegno un campione e attorno a ogni truciolo disegnato un velo con
-// la copertura vera di quelli che rappresenta (vedi Sawdust); il loro volume va nel mucchio.
+// durante l'otturatore (1/420 s, come nei fotogrammi del video di riferimento: scie di 3-5 cm all'uscita, poi scaglie nette), con la
+// copertura distribuita sulla scia.
+// Scaglie e trucioli medi si calcolano uno per uno; del fine si disegna un campione e attorno a ogni granello un velo con la copertura
+// vera di quelli che rappresenta (vedi Sawdust). Il volume di tutti va nel mucchio.
 import * as THREE from 'three';
 import { GRAV } from './physics.js';
 import { TURN, skyAt, SKY_GLSL, VERT_LIGHT, noiseTile, VN_GLSL } from './luce.js';
 
 // otturatore di un telefono alla luce del giorno: nel video dell'abbattimento le scaglie si vedono quasi ferme, come
 // trattini lunghi due o tre volte il truciolo
-const SHUTTER = 1 / 700;
+const SHUTTER = 1 / 420;
 // segatura fresca sciolta: occupa circa 2,7 volte il volume del legno (massa volumica apparente ~300 kg/m³ contro
 // ~800 kg/m³ del legno fresco); angolo di riposo del mucchio ~40° (valori tipici per segatura)
 const LOOSE = 2.7, REPOSE = Math.tan(40 * Math.PI / 180);
-// volume medio di un truciolo per spessore unitario: E[lunghezza·larghezza] con le distribuzioni usate sotto (m²)
-const MEAN_LW = 14.7e-6;
 // un truciolo arricciato occupa in lunghezza poco più di metà del nastro steso
-const CURL = 0.55;
+const CURL = 0.55, FLAT = 0.82; // le scaglie grosse sono quasi stese
 // colore medio della segatura vera nella foto dell'ambiente (sRGB 203, 181, 147) e taratura della resa del mucchio
 const SAWDUST = new THREE.Color().setRGB(203 / 255, 181 / 255, 147 / 255, THREE.SRGBColorSpace);
 // taratura: moltiplicatore dell'albedo che fa uscire nella scena lo stesso colore della segatura della foto
@@ -71,8 +70,9 @@ function segBox(a, b, box) {
 // luce vista nella direzione riflessa
 // I trucioli in volo girano su sé stessi: in media sono illuminati come una superficie rivolta un po' in su e un po' verso chi
 // guarda. La luce è quindi la stessa per tutti: si calcola una volta per immagine
-const FLY = { ...TURN, luD: { value: new THREE.Vector3() }, luS: { value: new THREE.Vector3() }, shutter: { value: SHUTTER } };
-function flyLight(cam) {
+const FLY = { ...TURN, luD: { value: new THREE.Vector3() }, luS: { value: new THREE.Vector3() }, shutter: { value: SHUTTER }, pxK: { value: 0 } };
+function flyLight(cam, h) {
+  FLY.pxK.value = 2 * Math.tan(cam.fov * Math.PI / 360) / cam.zoom / h; // metri per punto dello schermo a un metro di distanza
   const e = cam.matrixWorld.elements, n = [0.4 * e[8], 0.6 + 0.4 * e[9], 0.4 * e[10]], l = Math.hypot(...n); for (let i = 0; i < 3; i++) n[i] /= l;
   const v = [e[8], e[9], e[10]], d = 2 * (n[0] * v[0] + n[1] * v[1] + n[2] * v[2]);
   FLY.luD.value.fromArray(skyAt(...n)); FLY.luS.value.fromArray(skyAt(d * n[0] - v[0], d * n[1] - v[1], d * n[2] - v[2]).map((x) => 0.05 * x));
@@ -81,22 +81,32 @@ const flyMat = (vertexShader, fragmentShader) => new THREE.ShaderMaterial({ unif
 function streakMaterial() {
   return flyMat(`${VERT_LIGHT}
 attribute vec3 iPos; attribute vec3 iVel; attribute vec3 iSize; attribute vec3 iCol; attribute float iW; attribute float iSeed;
-uniform float shutter; uniform vec3 luD, luS; varying vec3 vC; varying float vA; varying vec2 vQ; varying float vDust;
+uniform float shutter, pxK; uniform vec3 luD, luS; varying vec3 vC; varying float vA; varying vec2 vQ; varying float vDust, vSc, vSd;
 void main() {
   vec3 dsp = iVel * shutter;
   vec4 pa = viewMatrix * vec4(iPos - 0.5 * dsp, 1.0), pb = viewMatrix * vec4(iPos + 0.5 * dsp, 1.0);
   vec2 ax = pb.xy - pa.xy; float L = length(ax);
   // una scaglia lenta si vede ferma e rotola su se stessa: a volte larga, a volte di taglio
-  float tum = iSeed + dot(iPos, vec3(9.0, 7.0, 11.0)), slow = iSize.z > 0.0 && L < 0.6 * iSize.x ? 1.0 : 0.0;
+  float tum = iSeed + dot(iPos, vec3(9.0, 7.0, 11.0)), slow = iSize.z > 0.0 && L < 0.6 * iSize.x ? 1.0 : 0.0, sc = iSize.z > 1.5 ? 1.0 : 0.0;
+  // le scaglie si riconoscono una per una anche da lontano: mai meno di 3 punti per 2
+  float pm = -pa.z * pxK; vec2 sz = sc > 0.5 ? max(iSize.xy, pm * vec2(3.0, 2.0)) : iSize.xy;
   vec2 dn = slow > 0.5 ? vec2(cos(tum), sin(tum)) : L > 1e-7 ? ax / L : vec2(1.0, 0.0), pn = vec2(-dn.y, dn.x);
   vec4 mv = mix(pa, pb, position.x + 0.5);
-  mv.xy += dn * position.x * iSize.x + pn * position.y * iSize.y * (slow > 0.5 ? 0.35 + 0.65 * abs(sin(tum * 1.7 + iSeed)) : 1.0);
+  mv.xy += dn * position.x * sz.x + pn * position.y * sz.y * (slow > 0.5 || sc > 0.5 ? 0.35 + 0.65 * abs(sin(tum * 1.7 + iSeed)) : 1.0);
   gl_Position = projectionMatrix * mv;
-  vA = clamp(iW * iSize.x / (iSize.x + length(dsp)), 0.0, 1.0) * abs(iSize.z);
-  vDust = iSize.z < 0.0 ? 1.0 : 0.0;
-  vC = shown(iCol * (slow > 0.5 ? 0.85 + 0.35 * abs(cos(tum * 1.7 + iSeed)) : 1.0) * luD + luS); vQ = position.xy * 2.0;
-}`, `varying vec3 vC; varying float vA; varying vec2 vQ; varying float vDust;
-void main() { gl_FragColor = vec4(vC, vA * (vDust > 0.5 ? smoothstep(1.0, 0.0, length(vQ)) : smoothstep(1.0, 0.45, abs(vQ.y)) * smoothstep(1.0, 0.7, abs(vQ.x)))); }`);
+  vA = clamp(iW * sz.x / (sz.x + length(dsp) * (1.0 - 0.45 * sc)), 0.0, 1.0) * min(1.0, abs(iSize.z));
+  vDust = iSize.z < 0.0 ? 1.0 : 0.0; vSc = sc; vSd = iSeed;
+  vC = shown(iCol * (sc > 0.5 ? 0.62 + 0.62 * abs(cos(tum * 1.7 + iSeed)) : slow > 0.5 ? 0.85 + 0.35 * abs(cos(tum * 1.7 + iSeed)) : 1.0) * luD + luS); vQ = position.xy * 2.0;
+}`, `varying vec3 vC; varying float vA; varying vec2 vQ; varying float vDust, vSc, vSd;
+void main() {
+  if (vSc > 0.5) {
+    // scaglia: orlo storto e scheggiato, ognuna diversa, e un lato più in luce dell'altro perché è un po' arricciata
+    float a = fract(vSd * 0.37) * 6.2832, w = 1.0 - 0.30 * fract(vSd * 1.7) * abs(vQ.x) - 0.16 * sin(vQ.x * 3.1 + a), x = vQ.x + 0.32 * (fract(vSd * 2.9) - 0.5) * vQ.y + 0.10 * sin(vQ.y * 5.0 + a);
+    float d = max(abs(x) * 1.06, abs(vQ.y) / w), sh = 0.80 + 0.34 * smoothstep(-0.9, 0.9, vQ.y * cos(a) + 0.6 * vQ.x * sin(a));
+    gl_FragColor = vec4(vC * sh, vA * smoothstep(1.0, 0.80, d)); return;
+  }
+  gl_FragColor = vec4(vC, vA * (vDust > 0.5 ? smoothstep(1.0, 0.0, length(vQ)) : smoothstep(1.0, 0.45, abs(vQ.y)) * smoothstep(1.0, 0.7, abs(vQ.x))));
+}`);
 }
 
 // Compagni di un truciolo disegnato: i trucioli veri che rappresenta si disegnano sulla scheda grafica, VEIL per ogni
@@ -281,12 +291,14 @@ void main() {
   }
 }
 
-// Trucioli in volo: un campione calcolato uno per uno (array compatti, niente oggetti per truciolo) e, attorno a
-// ciascuno, gli altri trucioli veri che rappresenta. Un taglio di traverso in un tronco da 40 cm stacca 100-200 mila
-// scagliette al secondo (spessore 0,03-0,05 mm: ogni dente avanza di pochi centesimi di millimetro). Il campione
-// (fino a 14.000 in volo sul telefono, 30.000 sul computer) segue la fisica completa; per ognuno la scheda grafica
+// Trucioli in volo: calcolati uno per uno (array compatti, niente oggetti per truciolo), fino a 14.000 in volo sul telefono e 30.000 sul
+// computer. Un taglio di traverso stacca 60-80 cm³ di legno al secondo: qualche migliaio di scaglie, una decina di migliaia di trucioli
+// medi e molto fine. Del fine si calcola un campione; per ognuno la scheda grafica
 // disegna 8 compagni sparsi quanto la distanza fra un truciolo del campione e l'altro in quel punto del getto, con la
 // copertura dei trucioli veri che rappresentano (vedi veilMaterial). Così la densità del getto è quella vera.
+// l: lunghezza (m), w: larghezza (m), lw: lunghezza per larghezza media (m²), piu: quanti se ne disegnano per ognuno vero, quota: parte del
+// limite di trucioli disegnati al secondo
+const FORME = [{ l: [1.6e-3, 3.8e-3], w: [1.4e-3, 2.6e-3], lw: 4.6e-6, piu: 1, quota: 0.18 }, { l: [3.2e-3, 7.5e-3], w: [2.4e-3, 4e-3], lw: 15e-6, piu: 1.3, quota: 0.36 }, { l: [6e-3, 18e-3], w: [3.6e-3, 6.4e-3], lw: 52e-6, piu: 3.4, quota: 0.46 }];
 const STREAK = 0.62; // copertura media del quadrilatero di un truciolo (bordi sfumati)
 function flakeGeometry() {
   const g = new THREE.BufferGeometry(), P = [], N = [], C = [], I = [], S = 4;
@@ -309,7 +321,7 @@ export class Sawdust {
   constructor(scene, mobile) {
     this.maxAir = mobile ? 14000 : 30000;
     this.maxRest = mobile ? 12000 : 30000;
-    this.rate = mobile ? 24000 : 45000; // trucioli del campione al secondo, al massimo
+    this.rate = mobile ? 33000 : 54000; // trucioli del campione al secondo, al massimo
     this.restRate = mobile ? 5000 : 12000; // scaglie posate disegnate al secondo, al massimo
     this.load = 1; // quota della nuvola disegnata davvero (cala se il telefono rallenta: ogni truciolo ne vale di più)
     const N = this.maxAir, K = this.K = 8; // compagni disegnati per ogni truciolo del campione
@@ -346,7 +358,7 @@ export class Sawdust {
     this.defl = new Uint8Array(N);
     this.dust = new Uint8Array(N);
     this.n = 0;
-    this.pend = [0, 0];
+    this.pend = [0, 0, 0];
     // scaglie posate (in cima al mucchio e sul tronco): le ultime arrivate, ognuna nella sua posizione
     // scaglia: nastro ad arco in 4 tratti; scala x = lunghezza, y = altezza dell'arco (da quasi piatta a ricciolo),
     // z = larghezza. Sotto, spostata di lato, la sua ombra a terra (due triangoli scuri)
@@ -378,7 +390,7 @@ void main() {
     // frazione di trucioli di corteccia (area della corteccia sulla sezione) e loro colore
     this.barkFrac = 0.1;
     this.barkCol = new THREE.Color(0.13, 0.085, 0.055);
-    this.carry = [0, 0];
+    this.carry = [0, 0, 0];
     this.carryDust = 0;
     // volume di legno tagliato per ogni sbuffo di polvere disegnato
     this.dustVol = mobile ? 2.5e-7 : 1.25e-7;
@@ -389,16 +401,16 @@ void main() {
     this.dirty = true;
   }
   // luce dei trucioli in volo per questa inquadratura
-  light(camera) { flyLight(camera); }
+  light(camera, h) { flyLight(camera, h); }
   get meshes() { return [this.air, this.veil, this.rest, this.pile.mesh]; }
   get airborne() { return this.n; }
   reset(tint) {
     this.n = 0;
-    this.pend = [0, 0];
+    this.pend = [0, 0, 0];
     this.air.geometry.instanceCount = this.veil.geometry.instanceCount = 0;
     this.rest.count = this.restN = 0;
     this.restData.length = 0;
-    this.carry = [0, 0];
+    this.carry = [0, 0, 0];
     this.pile.reset();
     if (tint) {
       // colore della segatura: quello della segatura d'abete della foto, corretto per la specie (rel)
@@ -408,14 +420,14 @@ void main() {
   }
   // weight: per un truciolo quanti trucioli veri rappresenta; per la polvere la sezione d'ombra totale delle
   // particelle fini dello sbuffo (m²). qd: secondi fra un truciolo disegnato e il successivo in quel getto
-  add(px, py, pz, vx, vy, vz, len, wid, th, rho, weight, dust = false, bark = false, qd = 0) {
+  add(px, py, pz, vx, vy, vz, len, wid, th, rho, weight, dust = false, bark = false, qd = 0, big = false) {
     if (this.n >= this.maxAir) return false;
     const i = this.n++, o = 3 * i;
     const P = this.aPos.array, V = this.aVel.array, S = this.aSize.array, C = this.aCol.array;
     P[o] = px; P[o + 1] = py; P[o + 2] = pz;
     V[o] = vx; V[o + 1] = vy; V[o + 2] = vz;
     // area esposta media del ricciolo (lunghezza raccolta CURL·len), massa del nastro intero
-    const lc = dust ? len : len * CURL, area = (lc * wid + lc * wid * 0.6 + wid * th) / 2;
+    const lc = dust ? len : len * (big ? FLAT : CURL), area = (lc * wid + lc * wid * 0.6 + wid * th) / 2;
     this.k[i] = 0.5 * 1.2 * 1.1 * area / (rho * len * wid * th);
     // ogni truciolo ha il suo tono (legno primaticcio più chiaro, tardivo più scuro); quelli di corteccia sono bruni
     const c = bark ? this.col.copy(this.barkCol).multiplyScalar(0.7 + 0.5 * rand()) : this.col.copy(this.tint).multiplyScalar(dust ? 1.05 : 0.74 + 0.36 * rand());
@@ -439,7 +451,7 @@ void main() {
     } else {
       // dimensione apparente: un ricciolo che gira mostra la sua lunghezza raccolta e circa tre quarti della larghezza
       this.w[i] = weight;
-      S[o] = len * CURL; S[o + 1] = Math.max(wid * 0.75, th); S[o + 2] = 1;
+      S[o] = len * (big ? FLAT : CURL); S[o + 1] = Math.max(wid * (big ? 0.95 : 0.75), th); S[o + 2] = big ? 2 : 1;
       this.A[i] = STREAK * S[o] * S[o + 1];
       this.aW.array[i] = 1;
     }
@@ -456,55 +468,50 @@ void main() {
     this.defl[i] = this.defl[j]; this.dust[i] = this.dust[j];
     this.dirty = true;
   }
-  // getto di un passo: volume tagliato (m³), spessore del truciolo d0 (mm), dove esce, direzione e velocità.
-  // Dimensioni dal taglio: lo spessore è il truciolo preso da ogni dente; nel taglio di traverso il truciolo si spezza
-  // lungo le fibre, e i pezzi sono più lunghi quanto più è spesso: ~3 mm con 0,1 mm, ~8-10 mm con 0,5-0,65 mm (come
-  // nel video a 20.000 fps, dove con la catena affilata e spinta piena si vedono riccioli di 2-10 mm). Larghi quanto
-  // metà solco (un dente taglia metà della larghezza). Con trucioli sottili (spinta leggera) più polvere fine.
+  // getto di un passo: volume tagliato (m³), avanzamento medio per dente d0 (mm), dove esce, direzione e velocità.
+  // d0 è di pochi centesimi di millimetro, ma i denti non mordono tutti uguale: la catena saltella, un dente prende una scaglia spessa
+  // (il limitatore ne lascia fino a 0,65 mm) e i successivi strisciano. Una catena affilata butta fuori soprattutto scaglie larghe come
+  // mezzo solco, lunghe 6-18 mm; attorno volano trucioli medi e un po' di fine. Quote e spessori medi sono stime, tarate sul getto del
+  // video "$1,600 Chainsaw": bianco e coprente all'uscita, poi scaglie riconoscibili una per una. Con spinta leggera più fine
   emit(vol, d0, rho, exit, dir, speed, side, dt) {
     if (vol <= 0) return;
-    // d0 è l'avanzamento medio per dente (0,03-0,05 mm a pieni giri), ma i denti non mordono tutti uguale: la catena
-    // saltella, un dente prende una scaglia spessa e i successivi strisciano e fanno trucioli sottili. Nel video
-    // dell'abbattimento ("Plunge Cut Trigger") si vedono tutti e due: un getto bianco e fitto e, dentro, scaglie di
-    // diversi millimetri che volano fino a chi taglia. Un quarto del volume in scaglie da ~0,16 mm, il resto sottile (stime)
-    this.part(0, vol * 0.75, Math.max(0.05, d0), rho, exit, dir, speed, side, dt);
-    this.part(1, vol * 0.25, Math.max(0.16, d0), rho, exit, dir, speed, side, dt);
-    this.fine(vol, d0, rho, exit, dir, speed, side);
+    const k = Math.min(1, d0 / 0.03), sc = 0.35 + 0.23 * k, me = 0.32;
+    this.part(0, vol * (1 - sc - me), 0.05, rho, exit, dir, speed, side, dt);
+    this.part(1, vol * me, 0.12, rho, exit, dir, speed, side, dt);
+    this.part(2, vol * sc, 0.17 + 0.05 * k, rho, exit, dir, speed, side, dt);
+    this.fine(vol * 0.4, d0, rho, exit, dir, speed, side);
   }
-  part(kd, vol, dv, rho, exit, dir, speed, side, dt) {
-    const dm = Math.min(0.65, dv), th = dm / 1e3, lMean = (2 + 12 * dm) / 1e3;
-    // volume medio di un truciolo per spessore unitario con le distribuzioni qui sotto
-    const meanLW = lMean * 1.04 * Math.min(lMean, 4e-3) * 0.72;
-    // quanti disegnarne: al massimo rate al secondo, e meno quando lo spazio per i trucioli in volo si riempie (in modo
-    // da riempire il posto libero in non meno di 0,3 s), così il campione si dirada con continuità invece di
-    // interrompersi; ogni disegnato rappresenta allora più trucioli veri
-    const nReal = vol / (meanLW * th), free = Math.max(0, this.maxAir * this.load - this.n - 200);
-    const nRate = Math.min(nReal, 0.5 * this.rate * this.load * dt, 0.5 * free * dt / 0.3);
+  // kd: 0 fine, 1 trucioli medi, 2 scaglie; dm: spessore medio (mm)
+  part(kd, vol, dm, rho, exit, dir, speed, side, dt) {
+    const th = dm / 1e3, F = FORME[kd];
+    // quanti disegnarne: al massimo rate al secondo, e meno quando lo spazio per i trucioli in volo si riempie (in modo da riempire il posto
+    // libero in non meno di 0,3 s), così il campione si dirada con continuità invece di interrompersi. Uno disegnato può valere più trucioli
+    // veri (il fine) o meno di uno (le scaglie, che si disegnano più fitte del vero di F.piu volte: il volume nel mucchio resta quello giusto)
+    const nReal = vol / (F.lw * th), free = Math.max(0, this.maxAir * this.load - this.n - 200);
+    const nRate = Math.min(nReal * F.piu, F.quota * this.rate * this.load * dt, F.quota * free * dt / 0.3);
     this.carry[kd] += nRate;
     const n = Math.floor(this.carry[kd]);
     this.carry[kd] -= n;
     // quelli che non trovano posto passano ai prossimi disegnati un po' alla volta: la quantità vera non si perde
-    if (n <= 0) { this.pend[kd] += nReal; }
-    else {
-      const take = Math.min(this.pend[kd], nReal), weight = (nReal + take) / n, qd = dt / Math.max(1, nRate);
-      this.pend[kd] -= take;
-      const v = this.v, nrm = this.nrm.crossVectors(side, dir).normalize();
-      for (let i = 0; i < n; i++) {
-        const len = lMean * (0.45 + 1.1 * rand() ** 1.3) * (kd ? 1.1 + (rand() < 0.2 ? 1.2 * rand() : 0) : 1), wid = Math.min(len, 4e-3) * (0.45 + 0.55 * rand());
-        // quasi tutti escono lanciati dalla catena a 30-65% della sua velocità, a ventaglio (~±25° nel piano della barra,
-        // ~±10° di lato); uno su sette, staccato dai denti prima dell'uscita, cade dal solco quasi da fermo
-        const g1 = (rand() + rand() + rand() - 1.5) * 0.6;
-        if (rand() < 0.15) v.set((rand() - 0.5) * 0.6, -0.3 - 0.8 * rand(), (rand() - 0.5) * 0.3).addScaledVector(dir, 0.6 * rand());
-        // qualche scaglia rimbalza fra i denti e il bordo del solco e vola larga e lenta attorno a chi taglia (nel video si
-        // vedono una per una davanti alla manica)
-        else if (kd && rand() < 0.07) v.copy(dir).multiplyScalar(0.5 * rand()).addScaledVector(nrm, (rand() - 0.5) * 1.6).addScaledVector(side, (rand() - 0.5) * 1.6).multiplyScalar(speed * (0.1 + 0.14 * rand()));
-        else v.copy(dir).addScaledVector(nrm, g1).addScaledVector(side, (rand() - 0.5) * 0.36).normalize().multiplyScalar(speed * (0.3 + 0.35 * rand()));
-        // i trucioli escono di continuo durante il fotogramma (il getto si calcola prima del loro moto, nello stesso
-        // fotogramma): ognuno vola solo per il tempo che resta dal suo istante d'uscita
-        const r1 = (rand() - 0.5) * 0.006;
-        if (this.add(exit.x + side.x * r1, exit.y + side.y * r1, exit.z + side.z * r1, v.x, v.y, v.z,
-          len, wid, th * (0.8 + 0.4 * rand()), rho, weight, false, rand() < this.barkFrac, qd)) this.pre[this.n - 1] = -rand() * Math.min(dt, 0.1);
-      }
+    if (n <= 0) { this.pend[kd] += nReal; return; }
+    const take = Math.min(this.pend[kd], nReal), weight = (nReal + take) / n, qd = dt / Math.max(1, nRate);
+    this.pend[kd] -= take;
+    const v = this.v, nrm = this.nrm.crossVectors(side, dir).normalize();
+    for (let i = 0; i < n; i++) {
+      const len = F.l[0] + (F.l[1] - F.l[0]) * rand() ** 1.7, wid = Math.min(len, F.w[0] + (F.w[1] - F.w[0]) * rand());
+      // quasi tutti escono lanciati dalla catena a 30-65% della sua velocità, a ventaglio (~±25° nel piano della barra,
+      // ~±10° di lato); uno su sette, staccato dai denti prima dell'uscita, cade dal solco quasi da fermo
+      const g1 = (rand() + rand() + rand() - 1.5) * 0.6;
+      if (rand() < 0.15) v.set((rand() - 0.5) * 0.6, -0.3 - 0.8 * rand(), (rand() - 0.5) * 0.3).addScaledVector(dir, 0.6 * rand());
+      // qualche scaglia rimbalza fra i denti e il bordo del solco e vola larga e lenta attorno a chi taglia (nel video si
+      // vedono una per una davanti alla manica)
+      else if (kd === 2 && rand() < 0.1) v.copy(dir).multiplyScalar(0.5 * rand()).addScaledVector(nrm, (rand() - 0.5) * 1.6).addScaledVector(side, (rand() - 0.5) * 1.6).multiplyScalar(speed * (0.1 + 0.14 * rand()));
+      else v.copy(dir).addScaledVector(nrm, g1).addScaledVector(side, (rand() - 0.5) * 0.36).normalize().multiplyScalar(speed * (0.3 + 0.35 * rand()));
+      // i trucioli escono di continuo durante il fotogramma (il getto si calcola prima del loro moto, nello stesso
+      // fotogramma): ognuno vola solo per il tempo che resta dal suo istante d'uscita
+      const r1 = (rand() - 0.5) * 0.007;
+      if (this.add(exit.x + side.x * r1, exit.y + side.y * r1, exit.z + side.z * r1, v.x, v.y, v.z,
+        len, wid, th * (0.7 + 0.6 * rand()), rho, weight, false, rand() < this.barkFrac, qd, kd === 2)) this.pre[this.n - 1] = -rand() * Math.min(dt, 0.1);
     }
   }
   fine(vol, d0, rho, exit, dir, speed, side) {
@@ -707,7 +714,9 @@ void main() {
       // getto); il getto si apre di ~±25° nel piano della barra e ~±10° di lato (sezione ~0,3·s²) più ~1 cm all'uscita
       const s2 = this.s[i], v2 = Math.sqrt(vx * vx + vy * vy + vz * vz);
       H[i] = Math.min(0.15, Math.max(0.003, 1.5 * Math.cbrt((0.3 * s2 * s2 + 1e-4) * Math.max(v2, 0.3) * this.q[i])));
-      VW[i] = this.w[i] > 1 && this.q[i] > 0 ? (this.w[i] - 1) / K : 0;
+      // attorno alle scaglie e ai trucioli medi appena usciti ne volano altri, sfocati: danno corpo al getto, che nel video all'uscita è quasi
+      // coprente e poi si dirada
+      VW[i] = this.q[i] <= 0 ? 0 : S[o + 2] > 1.5 ? 0.3 * Math.exp(-s2 / 0.55) : this.w[i] > 1 ? (this.w[i] - 1) / K : 0.24 * Math.exp(-s2 / 0.55);
       i++;
     }
     this.pile.relax(dt);
