@@ -16,7 +16,7 @@ const IB = Object.fromEntries(B.map((k, i) => [k, i]));
 // sul tubo, gomiti (0 = giù, 90 = in fuori), spalle, piedi (punta rispetto al bacino: a sinistra e in avanti)
 const NP = 16, [PX, PZ, PH, YAW, LEAN, SIDE, TWIST, ROLL, EL, ER, CL, CR, LA, LF, RA, RF] = [...Array(NP).keys()];
 
-const _iq = new Q();
+const _iq = new Q(), _g = new THREE.Matrix4(), _me = new THREE.Matrix4();
 const _m = new THREE.Matrix4(), _a = new V(), _b = new V(), _c = new V(), _d = new V(), _e = new V(), _q = new Q(), _x = new V(), _y = new V(), _z = new V(), one = new V(1, 1, 1);
 // rotazione che porta x su a e y sulla parte di b perpendicolare ad a
 function frameQ(a, b, out) {
@@ -31,8 +31,15 @@ export class Operatore {
     this.u = { aoW: { value: new THREE.Vector4(0, 0, 1, 0) }, fade: { value: 1 }, near: { value: 1 }, gas: { value: 0 }, open: { value: 0 }, clip: { value: 0 }, capo: { value: 1 }, arti: { value: 0 } };
     this.p = new Float64Array(NP); this.v = new Float64Array(NP); this.t = new Float64Array(NP); this.time = 0; this.live = false; this.gas = 0; this.still = 0;
     this.feet = { L: { x: 0, z: 0, d: 0, s: 1, fx: 0, fz: 0, fd: 0, T: 0.3, up: 0 }, R: { x: 0, z: 0, d: 0, s: 1, fx: 0, fz: 0, fd: 0, T: 0.3, up: 0 } };
-    this.dirs = {}; this.dt = 0; this.R = {}; this.H = {}; for (const k of B) { this.R[k] = new Q(); this.H[k] = new V(); }
+    this.dirs = {}; this.dt = 0; this.adj = { L: new THREE.Matrix4(), R: new THREE.Matrix4() }; this.C = new THREE.Matrix4(); this.base = [0, 0.076]; this.R = {}; this.H = {}; for (const k of B) { this.R[k] = new Q(); this.H[k] = new V(); }
   }
+
+  // Cambia motosega: i guanti sono stati chiusi sulle impugnature di una Stihl 044; TL e TR le portano su quelle nuove (matrici per righe). C
+  // porta la 044 dove avrebbe le mani negli stessi punti: con quella si legge la tabella delle posture. base: quanto pende la barra (rad) e quanto
+  // è alto il suo asse quando la motosega sta posata a terra
+  presa(TL, TR, base) { if (TL) { this.adj.L.set(...TL); this.adj.R.set(...TR); this.base = base; } if (!this.rest) return;
+    const a = this.rest.L.W, b = this.rest.R.W, A = a.clone().applyMatrix4(this.adj.L), B = b.clone().applyMatrix4(this.adj.R), m = a.clone().add(b).multiplyScalar(0.5), M = A.clone().add(B).multiplyScalar(0.5), g = Math.atan2(A.y - B.y, A.x - B.x) - Math.atan2(a.y - b.y, a.x - b.x);
+    this.C.makeRotationZ(g).setPosition(M).multiply(_m.makeTranslation(-m.x, -m.y, -m.z)); const c = this.carry0 || (this.carry0 = { pos: this.carry.pos.clone(), rot: this.carry.rot.clone() }); _m.compose(c.pos, c.rot, one).multiply(this.C.clone().invert()).decompose(this.carry.pos, this.carry.rot, new V()); this.live = false; }
 
   // get(percorso): legge un file json; tex(percorso, colore): trama con l'origine in alto
   async load(get, tex) {
@@ -86,8 +93,7 @@ export class Operatore {
       }
     }
     this.colpo = H.colpo; this.pose = H.pose || {}; for (const q of Object.values(this.pose)) q.M = new THREE.Matrix4().set(...q.T, 0, 0, 0, 1);
-    this.sawAo = A(H.sega.ao, Uint8Array);
-    this.ready = true;
+    this.presa(); this.ready = true;
   }
 
   // mani: 1 e 2 le mani, che restano intere anche quando il corpo svanisce; 3 testa e casco, che in prima persona non si vedono
@@ -141,9 +147,9 @@ export class Operatore {
     return Math.atan2(-m[2], m[0]);
   }
 
-  // Postura voluta per la motosega in M
+  // Postura voluta per la motosega in M (env.finta: M è già quella della tabella)
   goal(M, env, out) {
-    const m = M.elements, ox = m[12], oy = m[13], oz = m[14];
+    if (!env.finta) M = _g.multiplyMatrices(M, this.C); const m = M.elements, ox = m[12], oy = m[13], oz = m[14];
     if (!env.vert) { this.look(ox + env.r, oy, Math.atan2(m[1], m[0]) / RD, out); out[PX] += ox; out[PZ] += oz; return out; }
     const eta = this.local(m, out), c = Math.cos(eta), s = Math.sin(eta), px = out[PX], pz = out[PZ];
     out[PX] = ox + c * px + s * pz; out[PZ] = oz - s * px + c * pz;
@@ -247,7 +253,7 @@ export class Operatore {
     if (!this.ready) return;
     this.group.visible = this.on; if (!this.on) return;
     this.env = env; this.time += dt; this.dt = this.live ? dt : 0; const M = saw.matrixWorld, m = M.elements, p = this.p, v = this.v, t = this.t, H = this.H, R = this.R, H0 = this.H0;
-    const oy = m[13]; if (env.pose) { t.set(env.pose); t[YAW] = p[YAW] + wrap((t[YAW] - p[YAW]) * RD) / RD; } else this.goal(M, env, t);
+    const ME = _me.multiplyMatrices(M, this.C), oy = ME.elements[13]; if (env.pose) { t.set(env.pose); t[YAW] = p[YAW] + wrap((t[YAW] - p[YAW]) * RD) / RD; } else this.goal(M, env, t);
     if (!Number.isFinite(p[0] + p[1] + p[2] + p[3] + p[4])) { this.live = false; this.dirs = {}; this.ka = this.gp = this.gz = this.hy = null; this.low = this.wk = this.sw = 0; } // mai restare con numeri non validi
     if (!this.live) { p.set(t); v.fill(0); this.tv = [0, 0]; this.to = [t[PX], t[PZ]]; this.live = true; for (const s of 'LR') { const g = this.footGoal(s, {}); Object.assign(this.feet[s], { x: g.x, z: g.z, d: g.d, s: 1, up: 0, pitch: 0 }); } }
     // chi sposta la motosega cammina con lei: il corpo parte insieme e resta indietro di poco (velocità della postura voluta, fino a 1,6 m/s)
@@ -277,7 +283,7 @@ export class Operatore {
     const P = H.Pelvis.set(p[PX] + 0.003 * sw * left.x, p[PH] - bob, p[PZ] + 0.003 * sw * left.z), next = (a, b, q) => H[b].copy(H0[b]).sub(H0[a]).applyQuaternion(q).add(H[a]);
     // polsi: sinistra girata attorno al tubo, destra fissa sul grilletto
     const G = {}; let open = 0; for (const s of 'LR') {
-      const r = this.rest[s], A = new THREE.Matrix4().copy(M); if (r.asse) { const q = aa(r.asse, p[ROLL] * RD), c = new V().copy(r.centro).applyQuaternion(q).negate().add(r.centro); A.multiply(_m.compose(c, q, one)); }
+      const r = this.rest[s], A = new THREE.Matrix4().multiplyMatrices(M, this.adj[s]); if (r.asse) { const q = aa(r.asse, p[ROLL] * RD), c = new V().copy(r.centro).applyQuaternion(q).negate().add(r.centro); A.multiply(_m.compose(c, q, one)); }
       G[s] = { A, W: r.W.clone().applyMatrix4(A), q: new Q().setFromRotationMatrix(_m.extractRotation(A)).multiply(r.Rh), r };
       // La mano lascia la motosega: hands[s] = { a, b, k }, da a verso b (k da 0 a 1). Ognuna è null (la motosega), { T, h, ro } (un manico
       // tondo) o { W } (mano libera: segue l'avambraccio)
@@ -293,7 +299,7 @@ export class Operatore {
     this.wrist = { L: G.L.W, R: G.R.W }; this.wq = { L: G.L.q, R: G.R.q };
     const Sh = {}, reach = (this.La + this.Lb) * 0.988; let mv = 0;
     for (let it = 0; it < 9; it++) {
-      if (env.trunk && it < 6) this.clearTrunk(P, env.trunk, M);
+      if (env.trunk && it < 6) this.clearTrunk(P, env.trunk, ME);
       torso(); next('Pelvis', 'Spine', R.Pelvis); next('Spine', 'Spine1', R.Spine); next('Spine1', 'Spine2', R.Spine1); next('Spine2', 'Neck', R.Spine2);
       let far = 0, dir = null;
       for (const s of 'LR') {

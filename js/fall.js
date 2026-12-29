@@ -19,7 +19,7 @@ import { Dondolo } from './dondolo.js';
 const G = 9.81;
 // Errori (tappa 4)
 // - Barra pizzicata: se la pianta pende indietro si siede sul taglio. La cerniera si piega di M/(k - W) e quando cede
-//   regge solo la barra (gioco: solco meno i 4,7 mm della barra) o il cuneo, che portano momento/braccio.
+//   regge solo la barra (gioco: solco meno lo spessore della barra, barT) o il cuneo, che portano momento/braccio.
 // - Fusto che si spacca ("barber chair"): il momento M che piega il legno rimasto (spessore t, larghezza w) può aprire una
 //   fessura lungo le fibre. Energia liberata per m² di fessura: g = 6 M² / (E w² t³). La cerniera che si piega non passa
 //   mai più di Mp, quindi con t piccolo g resta bassa: si spacca solo se la pianta tira molto in avanti quando il legno
@@ -30,7 +30,6 @@ const G = 9.81;
 // - Caduta di lato: seconda rotazione sg, di traverso. La cerniera la impedisce finché regge sc·t·w²/4 per la parte di
 //   fibre ancora intere; una cerniera più spessa da un lato gira l'asse di piega verso quel lato.
 const cl = (x, a, b) => Math.max(a, Math.min(x, b));
-const BARTH = 0.0047;
 // Curva del fusto che pende: dritto fino a 1,6 m (dove si taglia), poi si inclina in 3 m e prosegue diritto. Spostamento
 // di lato alla quota h per una pendenza di 1 rad
 export const sweep = (h) => h < 1.6 ? 0 : h < 4.6 ? (h - 1.6) ** 2 / 6 : h - 3.1;
@@ -69,9 +68,9 @@ export class TreeFall {
   // o: r raggio, H altezza, hb quota del taglio di abbattimento, sp specie (rho, mor, E), rAt(z) raggio del fusto,
   // crown(z) lunghezza dei rami alla quota z (0 sotto la chioma), lean e side pendenza (rad) verso la tacca e di traverso,
   // t0 distanza del fondo della tacca dall'asse, close angolo della tacca (rad), h quota del fondo della tacca,
-  // kerf altezza del solco, stop lunghezza a cui la fessura si ferma (nodi), se il fusto si spacca
+  // kerf altezza del solco, barT spessore della barra, stop lunghezza a cui la fessura si ferma (nodi), se il fusto si spacca
   constructor(o) {
-    Object.assign(this, { lean: 0, side: 0, kerf: 0.0085, stop: 3.5, cutK: 0 }, o);
+    Object.assign(this, { lean: 0, side: 0, kerf: 0.0085, barT: 0.0047, stop: 3.5, cutK: 0 }, o);
     const n = 80, dz = (o.H - o.hb) / n;
     let m = 0, S = 0, I2 = 0, D = 0, gc = 0;
     this.crownA = [];
@@ -148,7 +147,7 @@ export class TreeFall {
   // appoggi quando la pianta si siede indietro: solco chiuso, barra o cuneo
   prop(dt, bar) {
     const lever = this.r + this.pivot, C = this.cu; let floor = -this.kerf / lever, on = 'solco';
-    if (bar != null && this.pivot - bar > 0.03) { const f = -(this.kerf - BARTH) / (this.pivot - bar); if (f > floor) { floor = f; on = 'barra'; } }
+    if (bar != null && this.pivot - bar > 0.03) { const f = -(this.kerf - this.barT) / (this.pivot - bar); if (f > floor) { floor = f; on = 'barra'; } }
     if (this.wedged && this.wedge / lever > floor) { floor = this.wedge / lever; on = 'cuneo'; }
     const F = C.list.length ? C.floor(this) : null; if (F && F.who && F.th > floor) { floor = F.th; on = 'cunei'; } // messi a mano (cunei.js)
     // qualcuno spinge il fusto e lo tiene su finché la barra non è uscita (help: secondi che restano dopo l'uscita)

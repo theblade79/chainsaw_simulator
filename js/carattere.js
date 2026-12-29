@@ -217,7 +217,22 @@ export function contorno(C, zAt, bump) {
     const f = forma(C, n.th, n.z), dz = C.su * (zAt(n.th) - n.z) / (C.r * f), r = n.r / (C.r * f), fine = n.t === 1 ? 0.72 + 0.24 * n.s : 1.1; let b = 9;
     for (let ro = 0.06; ro <= Math.min(1, fine); ro += 0.05) b = Math.min(b, Math.abs(dz + C.ramo * (1 - ro)) / (r * (0.2 + 0.8 * ro))); if (b < 1) k.push([b - n.r * 9, n.th, r, dz, C.ramo, fine, n.s]);
   }
-  return { t: mezzo(d, NC), k: k.sort((a, b) => a[0] - b[0]).slice(0, NN) };
+  return { t: mezzo(d, NC), d, k: k.sort((a, b) => a[0] - b[0]).slice(0, NN) };
+}
+// Durezza del legno nel piano di un taglio, per la fisica: 0 legno normale, 255 nodo. Sono gli stessi rami, con la stessa forma, che lo shader
+// disegna sulla faccia (LEGNO_MAIN in legno.js): la catena rallenta dove il nodo si vede. c: contorno, s: il taglio (Slot), R raggio, cy confine del
+// legno (in raggi), sez: midollo fuori centro, a0: fusto abbattuto, girato. Un valore ogni due celle (~4 mm); null se il piano non incontra rami
+export function durezza(c, s, R, cy, sez, a0 = null) {
+  if (!c.k.length) return null;
+  const { N, G, hc, E } = s, H = new Uint8Array(N * N), K = c.k.map(([, th, r, dz, su, fi]) => ({ x: Math.cos(th), y: Math.sin(th), r, dz, su, fi })), ca = a0 == null ? 1 : Math.cos(a0), sa = a0 == null ? 0 : Math.sin(a0); let n = 0;
+  for (let i = 0; i < N; i += 2) for (let j = 0; j < N; j += 2) {
+    const x = -G + (j + 1) * hc, y = -G + (i + 1) * hc, X = E[0] * x + E[3] * y, Y = E[1] * x + E[4] * y, h = Math.hypot(X, Y); if (h > 1.25 * R || h < 1e-6) continue;
+    const vx = a0 == null ? X / h : (ca * X + sa * Y) / h, vy = a0 == null ? Y / h : (sa * X - ca * Y) / h, q = 4 * (((Math.atan2(vy, vx) / TAU + 1) % 1) * NC | 0), f = c.d[q], g = c.d[q + 1], p = Math.min(1, h / (R * (f + (g - f) * sm(0.55, 0.97, h / (R * g)))) / cy); if (p >= 1) continue;
+    const px = vx * p + sez[0] * (1 - p * p), py = vy * p + sez[1] * (1 - p * p); let m = 0;
+    for (const o of K) { const ro = px * o.x + py * o.y; if (ro < 0.03) continue; const w = o.r * (0.2 + 0.8 * ro) * Math.sqrt(cl((o.fi - ro) / (0.8 * o.r), 0.0025, 1)); m = Math.max(m, 1 - sm(0.9, 1.1, Math.hypot(px * o.y - py * o.x, o.dz + o.su * (1 - ro)) / w)); }
+    if (m <= 0) continue; const v = Math.round(255 * m), k = i * N + j; n++; H[k] = v; if (j + 1 < N) H[k + 1] = v; if (i + 1 < N) { H[k + N] = v; if (j + 1 < N) H[k + N + 1] = v; }
+  }
+  return n ? H : null;
 }
 export function metti(U, c) { U.ctrT.value = c ? c.t : tondo(); U.nN.value = c ? c.k.length : 0; if (c) c.k.forEach((q, i) => { U.nk.value[i].set(q[1], q[2], q[3], q[4]); U.nf.value[i].set(q[5], q[6]); }); }
 

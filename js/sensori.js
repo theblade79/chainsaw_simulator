@@ -19,7 +19,11 @@ const lerp = (a, b, t) => a + (b - a) * t;
 // Il periodo è di 50 ms. Al vibratore servono ~20 ms per fermarsi e ripartire: con pause più corte i colpi si fondono e nella
 // mano la vibrazione cala proprio sotto sforzo. Quindi sopra il 60% la pausa resta di 20 ms e si allunga il colpo, tenendo la
 // stessa frazione; dal 92% in su è continua.
-const LV = { idle: 0.15, air: 0.3, cut0: 0.6, cut1: 1, nIdle: 2800, nFree: 13500, Tpk: 4.35, body: 30 };
+// Dentro un nodo (rough da 0 a 1) i colpi diventano larghi e irregolari, 55-110 ms: la mano distingue subito la catena che salta sul legno
+// duro dal taglio nel legno pulito, che vibra continuo
+const LV = { idle: 0.15, air: 0.3, cut0: 0.6, cut1: 1, nIdle: 2800, nFree: 13000, Tpk: 3.3, body: 30 };
+// ogni motosega ha il suo: giri a vuoto, coppia massima, e quanto si sente nel taglio (la piccola meno, la grande di più: stima)
+export function vibraMoto(m) { LV.nFree = m.fis.nMax; LV.Tpk = m.fis.Tpk; [LV.cut0, LV.cut1] = m.vibra; }
 const PERIOD = 50, PAUSE = 20;
 export function level(ne, Te, state, idle = true) {
   if (state === 2) return lerp(LV.cut0, LV.cut1, clamp(Te / LV.Tpk, 0, 1));
@@ -39,7 +43,7 @@ export class Haptics {
     try { pref = localStorage.getItem('taglio3d.vib') !== '0'; idle = localStorage.getItem('taglio3d.vibIdle') !== '0'; } catch (e) { /* niente memoria */ }
     this.on = this.ok && pref;
     this.idle = idle;
-    this.p = null; this.v = null; this.aBody = 0; this.level = 0; this.duty = 0; this.sent = -1; this.next = 0;
+    this.p = null; this.v = null; this.aBody = 0; this.rough = 0; this.level = 0; this.duty = 0; this.sent = -1; this.next = 0;
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.silence(); });
   }
   set(on) {
@@ -73,6 +77,7 @@ export class Haptics {
     // lo schema nuovo parte alla fine di un colpo intero, subito se l'intensità sale di colpo
     if (now < this.next && this.duty < this.sent + 0.2) return;
     this.sent = this.duty;
+    if (this.rough > 0) { const a = 55 + 55 * Math.random(), b = 28 + 14 * this.rough, c = 55 + 55 * Math.random(); navigator.vibrate([a, b, c, b, a, b].map(Math.round)); this.next = now + a + 2 * b + c; return; }
     const [on, off] = beat(this.duty);
     if (on < 6) { navigator.vibrate(0); this.next = now + 150; return; }
     if (!off) { navigator.vibrate(300); this.next = now + 150; return; }

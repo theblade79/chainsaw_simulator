@@ -7,7 +7,8 @@
 // A ogni scoppio si prende un grano da ciascun gruppo attivo, tutti allineati, e si mescolano coi pesi che arrivano
 // dalla fisica (gas, carico del motore, catena nel legno). Dentro un gruppo si va avanti in ordine finché i giri del
 // ciclo registrato sono vicini a quelli voluti, così restano le irregolarità vere (scoppi saltati, il motore che
-// "caccia" a vuoto, la raspa del legno); altrimenti si salta a un ciclo registrato a giri vicini.
+// "caccia" a vuoto, la raspa del legno); altrimenti si salta a un ciclo registrato a giri vicini. rq: giri a cui cercare i
+// cicli, in proporzione a quelli di massima potenza: una motosega più lenta, caricata allo stesso modo, suona con gli stessi scoppi più radi.
 class Motore extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -55,13 +56,14 @@ class Motore extends AudioWorkletProcessor {
     for (let n = 0; n < this.banks.length; n++) {
       const wb = S.w[n];
       if (!(wb > 0.003)) continue;
-      const b = this.banks[n], k = this.pick(b, rpm);
+      const b = this.banks[n], k = this.pick(b, S.rq || rpm);
       const Pn = b.p[k] / this.step, H = Math.min(P, 1.8 * Pn);
       const g = this.pool.find((q) => !q.on);
       if (!g) break;
       g.on = true; g.i = 0; g.H = H; g.L = Math.floor(2 * H);
       this.act.push(g);
-      g.pos = b.m[k] - H * this.step;
+      // cilindrata diversa: la marmitta risuona più in alto (piccola) o più in basso (grande); il ritmo degli scoppi resta quello dei giri
+      g.st = this.step * (S.k || 1); g.pos = b.m[k] - H * g.st;
       // energia di ogni scoppio costante: a più giri più scoppi al secondo, quindi più potenza sonora
       g.amp = b.g * Math.sqrt(wb) * Math.sqrt(rpm / b.r[k]) * Math.sqrt(P / H) * S.vol;
       if (wb > wmax) { wmax = wb; jit = b.j[k]; }
@@ -71,7 +73,7 @@ class Motore extends AudioWorkletProcessor {
   process(inputs, outputs) {
     const out = outputs[0], ch0 = out[0];
     if (!this.ready) { for (const c of out) c.fill(0); return true; }
-    const A = this.A, st = this.step, act = this.act;
+    const A = this.A, act = this.act;
     for (let i = 0; i < ch0.length; i++) {
       if (this.until <= 0) this.spawn();
       this.until -= 1;
@@ -79,7 +81,7 @@ class Motore extends AudioWorkletProcessor {
       for (let q = act.length - 1; q >= 0; q--) {
         const g = act[q];
         const w = 0.5 - 0.5 * Math.cos(Math.PI * g.i / g.H);
-        const x = g.pos + g.i * st, k = x | 0, fr = x - k;
+        const x = g.pos + g.i * g.st, k = x | 0, fr = x - k;
         if (k >= 0 && k + 1 < A.length) s += g.amp * w * (A[k] + (A[k + 1] - A[k]) * fr);
         if (++g.i >= g.L) { g.on = false; act[q] = act[act.length - 1]; act.pop(); }
       }

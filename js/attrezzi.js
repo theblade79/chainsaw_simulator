@@ -136,7 +136,7 @@ export class Attrezzi {
   // fianco, girato di 47 gradi, con la spalla sinistra sopra il cuneo e un po' indietro: così vede il taglio, e si vede anche da fuori
   crouch(W, D, q) {
     const O = this.oper, kn = W.y < 0.55, R = this.oper.colpo.p, i = 16 * Math.round(0.35 * this.oper.colpo.n), l = new V().subVectors(O.H0['L UpperArm'], O.H0.Spine2), S = new V(), sh = () => S.copy(l).applyMatrix4(O.chest(q, _m));
-    O.goal(this.reach(W.clone().addScaledVector(D, -0.1), D), { vert: true }, q); q[YAW] = O.p[YAW] + wrapD(Math.atan2(D.x, D.z) / RD - 47 - O.p[YAW]); q[SIDE] = q[TWIST] = q[ROLL] = 0; q[ER] = 20; q[PH] = kn ? 0.52 : 0.888 - 0.5 * clamp(0.95 - W.y, 0, 0.42);
+    O.goal(this.reach(W.clone().addScaledVector(D, -0.1), D), { vert: true, finta: true }, q); q[YAW] = O.p[YAW] + wrapD(Math.atan2(D.x, D.z) / RD - 47 - O.p[YAW]); q[SIDE] = q[TWIST] = q[ROLL] = 0; q[ER] = 20; q[PH] = kn ? 0.52 : 0.888 - 0.5 * clamp(0.95 - W.y, 0, 0.42);
     if (kn) { q[LA] = R[i + LA]; q[RA] = R[i + RA]; q[LF] = 0.42; q[RF] = -0.42; } let a = 0, b = 88; for (let n = 0; n < 16; n++) { q[LEAN] = (a + b) / 2; if (sh().y > W.y + 0.38) a = q[LEAN]; else b = q[LEAN]; }
     sh(); q[PX] += W.x - 0.18 * D.x + 0.34 * D.z - S.x; q[PZ] += W.z - 0.18 * D.z - 0.34 * D.x - S.z; return q;
   }
@@ -154,7 +154,7 @@ export class Attrezzi {
   blow(kind, o) {
     const J = this.job; if (J) { if (J.kind !== kind || J.ph === 'riprende' || J.ph === 'svelto') return true; J.n = Math.min(3, J.n + 1); if (J.ph === 'torna') { J.ph = 'prende'; J.t = J.Tp * 0.5; J.q0.set(this.pose); } return true; }
     const O = this.oper, B = [O.p[PX], O.p[PZ]], no = o.avoid.slice();
-    if (o.place) { const s = o.spots[0], q = O.goal(this.reach(s.W.clone().addScaledVector(s.D, -0.1), s.D), { vert: true }, new Float64Array(16)); B[0] = q[PX]; B[1] = q[PZ]; } // parte da dove mette i cunei
+    if (o.place) { const s = o.spots[0], q = O.goal(this.reach(s.W.clone().addScaledVector(s.D, -0.1), s.D), { vert: true, finta: true }, new Float64Array(16)); B[0] = q[PX]; B[1] = q[PZ]; } // parte da dove mette i cunei
     const Mr = o.inWood ? null : this.rest(o.M), S = this.best(o.spots, B, no, Mr || o.M);
     this.job = { kind, S, o, n: 1, t: 0, f: 0.35, hits: 0, ph: '', q0: Float64Array.from(O.p), M0: o.M.clone(), Mr, off: 0, sh: new V(), P2: new V(-S.D.z, 0, S.D.x).normalize().multiplyScalar(0.045), put: o.place ? 0 : 2 };
     this.next(Mr ? 'posa' : o.place ? 'va' : 'prende'); return true;
@@ -344,7 +344,7 @@ export class Attrezzi {
   // motosega posata a terra lì vicino: dritta sul fondo, un po' più lontana dal fusto
   rest(M) {
     const m = M.elements, l = Math.hypot(m[0], m[2]) || 1, ux = m[0] / l, uz = m[2] / l;
-    return setPos(new M4().makeRotationY(Math.atan2(-uz, ux)), new V(m[12] - ux * 0.22, 0.076, m[14] - uz * 0.22));
+    const [b, h] = this.oper.base; return setPos(new M4().makeRotationY(Math.atan2(-uz, ux)).multiply(_m.makeRotationZ(b)), new V(m[12] - ux * 0.22, h, m[14] - uz * 0.22));
   }
 
   // Attrezzo portato dal corpo: come stava rispetto a chi era nella postura p0, adesso che è nella p
@@ -380,7 +380,7 @@ export class Attrezzi {
         const D = J.tgt.D, sx = J.S && J.rh && J.both ? J.S.sx : 0; J.S = this.best([{ W: J.tgt.W(), D }], [J.q0[PX], J.q0[PZ]], J.o.avoid, J.Mr || J.M || J.M0); J.keep = sx === J.S.sx; J.sh.set(0, 0, 0); J.tm = J.miss = 0; J.P2.set(-D.z, 0, D.x).normalize(); J.u = J.uf = 0; J.f = 0.35; J.sw = null; J.thru = 0;
       }
       J.both = false;
-    } else if (ph === 'va') { const D = J.S.D, W = this.spot(1).addScaledVector(D, -0.1), M = this.reach(W, D); O.goal(M, { vert: true }, J.q1); J.side = this.side(M, J.q1[YAW]); J.Tp = Math.max(0.6, dur(J.q1)); }
+    } else if (ph === 'va') { const D = J.S.D, W = this.spot(1).addScaledVector(D, -0.1), M = this.reach(W, D); O.goal(M, { vert: true, finta: true }, J.q1); J.side = this.side(M, J.q1[YAW]); J.Tp = Math.max(0.6, dur(J.q1)); }
     if (ph === 'prende') { this.swing(0.35, J.S, J.q1, J.T1 = new M4()); J.Tp = Math.max(0.75, dur(J.q1)); }
     if (ph === 'torna') { O.goal(J.Mr || J.M || J.M0, { vert: true }, J.q1); J.Tp = Math.max(0.7, dur(J.q1) * (J.man ? 1.2 : 1)); if (J.man && J.rh) J.Tp = Math.max(J.Tp, 1.4); }
     if (ph === 'svelto') { J.L = 0; J.M1 = (J.sega || J.M).clone(); J.h0 = this.hands; }

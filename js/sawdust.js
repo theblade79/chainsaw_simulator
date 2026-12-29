@@ -33,9 +33,20 @@ const PILE_CAL = new THREE.Color(1.45, 1.08, 0.48);
 const rand = Math.random;
 // primo punto (0-1) in cui il segmento a→b entra nella scatola [x0, x1, y0, y1, z0, z1]; -1 se non la tocca
 // corpo della motosega per gli urti dei trucioli (sistema della motosega: x dai ramponi, y dalla linea di taglio, z dal
-// piano della barra verso il lato frizione): fondo dalla scansione della 044, sopra 26 cm, di lato da -22 a +3,5 cm
-const UNDER = [[-0.447, 0.036], [-0.39, 0.02], [-0.33, 0.015], [-0.27, 0.005], [-0.21, -0.003], [-0.15, -0.009], [-0.11, -0.016], [-0.07, -0.019], [-0.03, -0.016], [-0.01, -0.007], [0.012, 0.01]];
-const BODY = { x0: -0.447, x1: 0.012, y1: 0.262, z0: -0.22, z1: 0.035 };
+// piano della barra verso il lato frizione): fondo e ingombri dalla scansione di quella in uso. OUT: dove il carter butta fuori i
+// trucioli, sotto il pignone. FK: grandezza dei trucioli rispetto a una catena 3/8" (solco di 8 mm): una catena più stretta fa scaglie
+// più strette e un po' più corte
+let UNDER = [[-0.45, 0], [0.012, 0]]; const BODY = { x0: -0.45, x1: 0.012, y0: -0.03, y1: 0.26, z0: -0.22, z1: 0.035 }, OUT = { x: -0.1, y: -0.024 }, FK = { w: 1, l: 1, t: 1 };
+export function corpoMoto(hull, box, xS, kerf, dMax) {
+  const x0 = box[0], x1 = Math.min(box[3], 0.012), n = 12; UNDER = [];
+  for (let i = 0; i <= n; i++) {
+    const x = x0 + (x1 - x0) * (0.01 + 0.98 * i / n); let y = 9;
+    for (let k = 0; k < hull.length; k++) { const a = hull[k], b = hull[(k + 1) % hull.length]; if ((a[0] - x) * (b[0] - x) <= 0 && a[0] !== b[0]) y = Math.min(y, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])); }
+    if (y < 9) UNDER.push([x, y]);
+  }
+  Object.assign(BODY, { x0, x1, y0: Math.min(...UNDER.map((q) => q[1])) - 0.004, y1: box[4], z0: box[2], z1: box[5] }); OUT.x = xS; OUT.y = underY(xS) - 0.007;
+  FK.w = kerf / 8e-3; FK.l = FK.w ** 0.7; FK.t = Math.sqrt(dMax / 0.65);
+}
 function under(x) {
   for (let i = 1; i < UNDER.length; i++) if (x <= UNDER[i][0]) {
     const [xa, ya] = UNDER[i - 1], [xb, yb] = UNDER[i], u = (x - xa) / (xb - xa);
@@ -390,6 +401,7 @@ void main() {
     // frazione di trucioli di corteccia (area della corteccia sulla sezione) e loro colore
     this.barkFrac = 0.1;
     this.barkCol = new THREE.Color(0.13, 0.085, 0.055);
+    this.knotFrac = 0; // trucioli di nodo: bruno-rossicci
     this.carry = [0, 0, 0];
     this.carryDust = 0;
     // volume di legno tagliato per ogni sbuffo di polvere disegnato
@@ -430,7 +442,8 @@ void main() {
     const lc = dust ? len : len * (big ? FLAT : CURL), area = (lc * wid + lc * wid * 0.6 + wid * th) / 2;
     this.k[i] = 0.5 * 1.2 * 1.1 * area / (rho * len * wid * th);
     // ogni truciolo ha il suo tono (legno primaticcio più chiaro, tardivo più scuro); quelli di corteccia sono bruni
-    const c = bark ? this.col.copy(this.barkCol).multiplyScalar(0.7 + 0.5 * rand()) : this.col.copy(this.tint).multiplyScalar(dust ? 1.05 : 0.74 + 0.36 * rand());
+    const c = bark === 2 ? this.col.copy(this.tint).multiplyScalar(0.8 + 0.4 * rand()) : bark ? this.col.copy(this.barkCol).multiplyScalar(0.7 + 0.5 * rand()) : this.col.copy(this.tint).multiplyScalar(dust ? 1.05 : 0.74 + 0.36 * rand());
+    if (bark === 2) { c.r *= 0.60; c.g *= 0.46; c.b *= 0.33; }
     C[o] = c.r; C[o + 1] = c.g; C[o + 2] = c.b;
     this.len[i] = len; this.wid[i] = wid; this.th[i] = th;
     this.dust[i] = dust ? 1 : 0;
@@ -483,11 +496,11 @@ void main() {
   }
   // kd: 0 fine, 1 trucioli medi, 2 scaglie; dm: spessore medio (mm)
   part(kd, vol, dm, rho, exit, dir, speed, side, dt) {
-    const th = dm / 1e3, F = FORME[kd];
+    const th = dm / 1e3 * FK.t, F = FORME[kd];
     // quanti disegnarne: al massimo rate al secondo, e meno quando lo spazio per i trucioli in volo si riempie (in modo da riempire il posto
     // libero in non meno di 0,3 s), così il campione si dirada con continuità invece di interrompersi. Uno disegnato può valere più trucioli
     // veri (il fine) o meno di uno (le scaglie, che si disegnano più fitte del vero di F.piu volte: il volume nel mucchio resta quello giusto)
-    const nReal = vol / (F.lw * th), free = Math.max(0, this.maxAir * this.load - this.n - 200);
+    const nReal = vol / (F.lw * FK.l * FK.w * th), free = Math.max(0, this.maxAir * this.load - this.n - 200);
     const nRate = Math.min(nReal * F.piu, F.quota * this.rate * this.load * dt, F.quota * free * dt / 0.3);
     this.carry[kd] += nRate;
     const n = Math.floor(this.carry[kd]);
@@ -498,7 +511,7 @@ void main() {
     this.pend[kd] -= take;
     const v = this.v, nrm = this.nrm.crossVectors(side, dir).normalize();
     for (let i = 0; i < n; i++) {
-      const len = F.l[0] + (F.l[1] - F.l[0]) * rand() ** 1.7, wid = Math.min(len, F.w[0] + (F.w[1] - F.w[0]) * rand());
+      const len = (F.l[0] + (F.l[1] - F.l[0]) * rand() ** 1.7) * FK.l, wid = Math.min(len, (F.w[0] + (F.w[1] - F.w[0]) * rand()) * FK.w);
       // quasi tutti escono lanciati dalla catena a 30-65% della sua velocità, a ventaglio (~±25° nel piano della barra,
       // ~±10° di lato); uno su sette, staccato dai denti prima dell'uscita, cade dal solco quasi da fermo
       const g1 = (rand() + rand() + rand() - 1.5) * 0.6;
@@ -511,7 +524,7 @@ void main() {
       // fotogramma): ognuno vola solo per il tempo che resta dal suo istante d'uscita
       const r1 = (rand() - 0.5) * 0.007;
       if (this.add(exit.x + side.x * r1, exit.y + side.y * r1, exit.z + side.z * r1, v.x, v.y, v.z,
-        len, wid, th * (0.7 + 0.6 * rand()), rho, weight, false, rand() < this.barkFrac, qd, kd === 2)) this.pre[this.n - 1] = -rand() * Math.min(dt, 0.1);
+        len, wid, th * (0.7 + 0.6 * rand()), rho, weight, false, rand() < this.barkFrac ? 1 : rand() < this.knotFrac ? 2 : 0, qd, kd === 2)) this.pre[this.n - 1] = -rand() * Math.min(dt, 0.1);
     }
   }
   fine(vol, d0, rho, exit, dir, speed, side) {
@@ -534,7 +547,7 @@ void main() {
       if (toBody) {
         const fi = (12 + 30 * rand()) * Math.PI / 180, psi = ((rand() + rand() - 1) * 30 + 8) * Math.PI / 180, sp = speed * (0.2 + 0.25 * rand());
         const vx = -sp * Math.cos(fi) * Math.cos(psi), vy = -sp * Math.sin(fi);
-        const lx = Sp.x - 0.1 * ca + 0.024 * sa, ly = Sp.y - 0.1 * sa - 0.024 * ca, lz = Sp.z + 0.03, wx = vx * ca - vy * sa, wy = vx * sa + vy * ca, wz = sp * Math.cos(fi) * Math.sin(psi);
+        const lx = Sp.x + OUT.x * ca - OUT.y * sa, ly = Sp.y + OUT.x * sa + OUT.y * ca, lz = Sp.z + 0.03, wx = vx * ca - vy * sa, wy = vx * sa + vy * ca, wz = sp * Math.cos(fi) * Math.sin(psi);
         if (vt) this.add(T[0] * lx + T[3] * ly + T[6] * lz, T[1] * lx + T[4] * ly + T[7] * lz + this.T0, T[2] * lx + T[5] * ly + T[8] * lz, T[0] * wx + T[3] * wy + T[6] * wz, T[1] * wx + T[4] * wy + T[7] * wz, T[2] * wx + T[5] * wy + T[8] * wz, sz, sz2, 1e-4, rho, Ad * (0.6 + 0.8 * rand()), true);
         else this.add(lx, ly, lz, wx, wy, wz, sz, sz2, 1e-4, rho, Ad * (0.6 + 0.8 * rand()), true);
       } else {
@@ -606,14 +619,14 @@ void main() {
         const Ax = ax * ca + ay * sa, Ay = -ax * sa + ay * ca, Az = oz - saw.z;
         const Bx = bx2 * ca + by2 * sa, By = -bx2 * sa + by2 * ca, Bz = z - saw.z;
         // scarta subito chi resta lontano dal corpo (scatola allargata)
-        const far = (Ax < BODY.x0 && Bx < BODY.x0) || (Ax > BODY.x1 && Bx > BODY.x1) || (Ay > BODY.y1 && By > BODY.y1) || (Ay < -0.03 && By < -0.03) || (Az < BODY.z0 && Bz < BODY.z0) || (Az > BODY.z1 && Bz > BODY.z1);
+        const far = (Ax < BODY.x0 && Bx < BODY.x0) || (Ax > BODY.x1 && Bx > BODY.x1) || (Ay > BODY.y1 && By > BODY.y1) || (Ay < BODY.y0 && By < BODY.y0) || (Az < BODY.z0 && Bz < BODY.z0) || (Az > BODY.z1 && Bz > BODY.z1);
         if (!far && !inBody(Ax, Ay, Az)) {
           let lo = 0, hi = -1;
           for (let t = 0.25; t <= 1; t += 0.25) if (inBody(Ax + (Bx - Ax) * t, Ay + (By - Ay) * t, Az + (Bz - Az) * t)) { hi = t; break; } else lo = t;
           if (hi > 0) {
             for (let m2 = 0; m2 < 4; m2++) { const m = (lo + hi) / 2; if (inBody(Ax + (Bx - Ax) * m, Ay + (By - Ay) * m, Az + (Bz - Az) * m)) hi = m; else lo = m; }
             const px = Ax + (Bx - Ax) * lo, py = Ay + (By - Ay) * lo, pz = Az + (Bz - Az) * lo;
-            if (px > -0.13 && py < 0.07 && pz > -0.035) {
+            if (px > OUT.x - 0.035 && py < 0.07 && pz > -0.035) {
               // carter della frizione (davanti in basso, attorno al pignone e alla catena che rientra): i trucioli
               // trascinati dalla catena escono dall'apertura in fondo al carter, verso il basso e indietro rispetto
               // alla motosega (15-40° sotto la barra, ±25° di lato e un po' verso il lato frizione) e conservano metà o
@@ -622,7 +635,7 @@ void main() {
               const sp2 = Math.sqrt(vx * vx + vy * vy + vz * vz) * (0.5 + 0.3 * rand()), fi = (15 + 25 * rand()) * Math.PI / 180, psi = ((rand() + rand() - 1) * 25 + 8) * Math.PI / 180;
               const lx = -sp2 * Math.cos(fi) * Math.cos(psi), ly = -sp2 * Math.sin(fi);
               const e1 = (rand() - 0.5) * 0.05, e2 = -0.02 * rand();
-              x = saw.x + (e1 - 0.1) * ca - (e2 - 0.024) * sa; y = saw.y + (e1 - 0.1) * sa + (e2 - 0.024) * ca; z = saw.z + 0.03 + (rand() - 0.5) * 0.03;
+              x = saw.x + (e1 + OUT.x) * ca - (e2 + OUT.y) * sa; y = saw.y + (e1 + OUT.x) * sa + (e2 + OUT.y) * ca; z = saw.z + 0.03 + (rand() - 0.5) * 0.03;
               vx = lx * ca - ly * sa; vy = lx * sa + ly * ca; vz = sp2 * Math.cos(fi) * Math.sin(psi);
               this.defl[i] = 2;
             } else {

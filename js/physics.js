@@ -2,74 +2,30 @@
 // (lo stesso rapporto di prima: il tronco da 30 cm era largo 1,458 unità).
 export var PER_M = 1;
 export var GRAV = 9.81;
-// Motosega di riferimento: Stihl 044 C, la motosega della scansione 3D.
-// Prova DLG/FPA n. 4612 (1997, valori misurati): 3,8 kW (3,8 N·m) a 9.500 giri/min; coppia massima 4,3 N·m a
-// 6.200 giri/min; minimo 2.500 giri/min; massimo a vuoto 13.500 giri/min; 6,3 kg senza barra e catena.
-// Manuale d'officina Stihl 044: la frizione innesta a circa 3.400 giri/min; pignone a 7 denti per catena 3/8"
-// (passo Stihl 9,32 mm, maglia motrice 1,6 mm); catena a 20,7 m/s a 9.500 giri/min.
-// Barra: Rollomatic E da 45 cm (quella della scansione: sporge 43 cm dai ramponi), 66 maglie motrici, puntale a 11 denti.
-export var SAW = {
-  pMax: 3.8e3,
-  nP: 9500,
-  TP: 3.8,
-  nIdle: 2500,
-  nMax: 13500,
-  nTq: 6200,
-  Tpk: 4.3,
-  nEngage: 3400,
-  pitch: 9.32e-3,
-  teeth: 7,
-  noseTeeth: 11,
-  links: 66,
-  gauge: 1.6e-3,
-  kerf: 8e-3,
-  // larghezza del solco: stima per catena 3/8" da 1,6 mm (le schede non la riportano)
-  bar: 5e-3,
-  // spessore della barra: stima
-  barVis: 0.425,
-  // tratto di barra che taglia, dai ramponi al centro del puntale
-  dOL: 0.5,
-  dMax: 0.65,
-  // spessore del truciolo (mm): oltre 0,5 mm lavora il limitatore di profondità, regolato a 0,65 mm (Stihl, 3/8")
-  Je: 1.4e-3,
-  Jc: 1.9e-4,
-  // inerzie (kg m²): albero motore con volano (stima per 70 cm³); catena (66 maglie, ~0,4 kg) con tamburo e pignone
-  Kcl: 3.27e-5,
-  // frizione centrifuga: coppia trasmissibile = Kcl·(ω² − ω_innesto²) (stima)
-  F0: 13.7,
-  kCH: 1.11
-  // forza sulla catena = F0 + kCH·forza di taglio: attriti di barra e catena (Otto e Parmigiani 2015)
-};
-SAW.rs = SAW.teeth * 2 * SAW.pitch / (2 * Math.PI);
-SAW.s = 4 * SAW.pitch;
-SAW.vMax = SAW.nMax * Math.PI / 30 * SAW.rs;
-// Curva di coppia a pieno gas. Fra 5.500 e 10.750 giri è quella misurata al banco nella prova DLG 4612 (grafico
-// "Motorkennlinien", letto ogni 500 giri a metà fra le righe della griglia; i due valori della tabella, 4,3 N·m a 6.200 e
-// 3,8 N·m a 9.500, cadono sulla curva). Sotto i 5.500 giri il grafico si ferma: la coppia scende come la parabola che
-// passa per i due punti della tabella. Sopra i 10.750 la prova non misura: la coppia deve arrivare a 13.500 giri (il
-// massimo a vuoto misurato dalla DLG, con barra e catena) proprio al valore che serve a trascinare la catena in aria,
-// F0·rs; la curva parte con la pendenza misurata e scende sempre più ripida (oltre i 12.000 giri, a vuoto, la miscela
-// del getto del massimo diventa grassa e il motore salta degli scoppi: è questo che lo ferma). Oltre i 13.500 cala
-// fino a zero con la stessa pendenza (senza catena il motore sale di poco più: il manuale Stihl dà circa 14.000).
-SAW.dn = (SAW.nP - SAW.nTq) / Math.sqrt(1 - SAW.TP / SAW.Tpk);
-const DLG_N = [5500, 5750, 6250, 6750, 7250, 7750, 8250, 8750, 9250, 9750, 10250, 10750];
-const DLG_T = [4.19, 4.24, 4.32, 4.35, 4.32, 4.26, 4.16, 4.04, 3.90, 3.76, 3.62, 3.46];
-const TQ = { n1: 10750, T1: 3.46, s0: -3.2e-4, n2: SAW.nMax };
-TQ.T2 = SAW.F0 * SAW.rs;
-TQ.s1 = 2 * (TQ.T2 - TQ.T1) / (TQ.n2 - TQ.n1);
-const lowScale = DLG_T[0] / (SAW.Tpk * (1 - ((DLG_N[0] - SAW.nTq) / SAW.dn) ** 2));
+// La motosega in uso (schede in motosega.js; la cambia setSaw, più sotto). Unità SI:
+// pMax, nP, TP: potenza massima, giri e coppia a cui la dà; nTq, Tpk: coppia massima; nIdle, nMax: minimo e massimo a vuoto (con barra e catena);
+// nEngage: giri a cui la frizione innesta; pitch, teeth, noseTeeth, links, gauge: passo della catena, denti di pignone e puntale, maglie, spessore
+// della maglia motrice; kerf: larghezza del solco (stima, le schede non la riportano); bar: spessore della barra; dOL, dMax: spessore del truciolo (mm):
+// oltre 0,5 mm lavora il limitatore di profondità, regolato a dMax (0,65 mm per la 3/8", 0,80 per la .404"); Je, Jc: inerzie di albero con volano e di
+// catena con tamburo (kg m²); Kcl: frizione centrifuga, coppia trasmissibile = Kcl·(ω² − ω_innesto²); forza sulla catena = F0 + kCH·forza di taglio:
+// attriti di barra e catena (Otto e Parmigiani 2015); fr: attrito del motore rispetto a un 70 cm³; nAuto: giri a cui chi taglia tiene il motore a orecchio
+export var SAW = { dOL: 0.5, kCH: 1.11 };
+// Curva di coppia a pieno gas: parabola larga fino alla coppia massima, poi scende sempre più ripida fino al punto di massima potenza (dove la coppia cala
+// quasi quanto crescono i giri) e un po' oltre. Al massimo a vuoto (misurato con barra e catena) resta proprio la coppia che serve a trascinare la catena in
+// aria, F0·rs: lì la miscela del getto del massimo diventa grassa e il motore salta degli scoppi. La forma è quella della prova DLG 4612 della Stihl 044
+let CV = null;
+function curve() {
+  const s0 = -0.85 * SAW.TP / SAW.nP, n1 = SAW.nP * 1.13, T1 = SAW.TP + s0 * (n1 - SAW.nP), T2 = SAW.F0 * SAW.rs;
+  CV = { s0, n1, T1, T2, s1: 2 * (T2 - T1) / (SAW.nMax - n1) };
+}
+const herm = (t, D, a, sa, b, sb) => { const t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * D * sa + (3 * t2 - 2 * t3) * b + (t3 - t2) * D * sb; };
 export function torque(n) {
-  if (n <= DLG_N[0]) { const x = (n - SAW.nTq) / SAW.dn; return Math.max(0, lowScale * SAW.Tpk * (1 - x * x)); }
-  if (n <= TQ.n1) {
-    let i = 1; while (DLG_N[i] < n) i++;
-    const u = (n - DLG_N[i - 1]) / (DLG_N[i] - DLG_N[i - 1]);
-    return DLG_T[i - 1] + (DLG_T[i] - DLG_T[i - 1]) * u;
-  }
-  if (n <= TQ.n2) {
-    const D = TQ.n2 - TQ.n1, t = (n - TQ.n1) / D, t2 = t * t, t3 = t2 * t;
-    return (2 * t3 - 3 * t2 + 1) * TQ.T1 + (t3 - 2 * t2 + t) * D * TQ.s0 + (3 * t2 - 2 * t3) * TQ.T2 + (t3 - t2) * D * TQ.s1;
-  }
-  return Math.max(0, TQ.T2 + TQ.s1 * (n - TQ.n2));
+  const { nTq, Tpk, nP, TP, nMax } = SAW, { s0, n1, T1, T2, s1 } = CV;
+  if (n <= nTq) { const x = 1 - n / nTq; return Tpk * (1 - 0.41 * x * x); }
+  if (n <= nP) return herm((n - nTq) / (nP - nTq), nP - nTq, Tpk, 0, TP, s0);
+  if (n <= n1) return TP + s0 * (n - nP);
+  if (n <= nMax) return herm((n - n1) / (nMax - n1), nMax - n1, T1, s0, T2, s1);
+  return Math.max(0, T2 + s1 * (n - nMax));
 }
 // Legni allo stato fresco, con corteccia.
 // k: resistenza specifica di taglio con catena (Pa): abete rosso 16-24, quercia 39-40, faggio 45-55 MPa (PMC4706016).
@@ -86,15 +42,18 @@ export function torque(n) {
 // sc: resistenza a compressione del legno verde lungo le fibre (Pa); gp: energia per far correre una fessura lungo le
 //    fibre (J/m²) nel piano più debole (TL): pino 187, frassino 407, ciliegio 352, quercia 488 misurate sul legno verde
 //    (Özden, Ennos, Cameron 2017); abete, faggio, castagno e platano stimate
+// nodo: quante volte più forza vuole la catena dentro un nodo. Misurato sul legno verde segato di traverso alla fibra: abete circa 4 volte
+//    (Can. J. For. Res. 1, 1971, x71-006), perché il ramo è 2,4 volte più denso (Caceres 2018) e lì il dente taglia le fibre di testa. Le altre specie
+//    sono stimate togliendo la parte dovuta alla densità: nel pino il nodo è ~2 volte più denso, nelle latifoglie ~1,25
 export var species = [
-  { name: 'abete', k: 19.9e6, rho12: 455, rho: 800, E: 9.0e9, mor: 51e6, sc: 17e6, gp: 230 },
-  { name: 'faggio', k: 49.9e6, rho12: 715, rho: 945, E: 9.9e9, mor: 62.9e6, sc: 25e6, gp: 400 },
-  { name: 'quercia', k: 39.9e6, rho12: 700, rho: 977, E: 9.0e9, mor: 61.6e6, sc: 25e6, gp: 488 },
-  { name: 'pino', k: 24e6, rho12: 510, rho: 830, E: 8.8e9, mor: 40e6, sc: 18.8e6, gp: 187 },
-  { name: 'castagno', k: 29e6, rho12: 560, rho: 960, E: 7.0e9, mor: 42e6, sc: 18e6, gp: 300 },
-  { name: 'frassino', k: 42e6, rho12: 710, rho: 850, E: 9.9e9, mor: 66e6, sc: 27.5e6, gp: 407 },
-  { name: 'ciliegio', k: 36e6, rho12: 630, rho: 880, E: 9.0e9, mor: 55e6, sc: 24.4e6, gp: 352 },
-  { name: 'platano', k: 40e6, rho12: 620, rho: 1000, E: 7.3e9, mor: 45e6, sc: 20.1e6, gp: 400 }
+  { name: 'abete', k: 19.9e6, rho12: 455, rho: 800, E: 9.0e9, mor: 51e6, sc: 17e6, gp: 230, nodo: 4 },
+  { name: 'faggio', k: 49.9e6, rho12: 715, rho: 945, E: 9.9e9, mor: 62.9e6, sc: 25e6, gp: 400, nodo: 1.9 },
+  { name: 'quercia', k: 39.9e6, rho12: 700, rho: 977, E: 9.0e9, mor: 61.6e6, sc: 25e6, gp: 488, nodo: 1.9 },
+  { name: 'pino', k: 24e6, rho12: 510, rho: 830, E: 8.8e9, mor: 40e6, sc: 18.8e6, gp: 187, nodo: 3.3 },
+  { name: 'castagno', k: 29e6, rho12: 560, rho: 960, E: 7.0e9, mor: 42e6, sc: 18e6, gp: 300, nodo: 1.9 },
+  { name: 'frassino', k: 42e6, rho12: 710, rho: 850, E: 9.9e9, mor: 66e6, sc: 27.5e6, gp: 407, nodo: 1.9 },
+  { name: 'ciliegio', k: 36e6, rho12: 630, rho: 880, E: 9.0e9, mor: 55e6, sc: 24.4e6, gp: 352, nodo: 1.9 },
+  { name: 'platano', k: 40e6, rho12: 620, rho: 1000, E: 7.3e9, mor: 45e6, sc: 20.1e6, gp: 400, nodo: 1.9 }
 ];
 // Forze di taglio e spinta in funzione dello spessore del truciolo d (Otto e Parmigiani, BioResources 2015):
 // entrambe crescono in proporzione a d, con pendenze che salgono con la densità; oltre d = 0,5 mm il limitatore
@@ -116,7 +75,6 @@ for (const sp of species) {
   sp.a = cF / cC;
   sp.a2 = (cF + 98.63) / cC;
   sp.r2 = (cC + 41.02) / cC;
-  sp.c1 = sp.k * SAW.kerf / SAW.s / 1e3 * SAW.wear;
   // quanto cresce la trazione sul puntale quando la barra scatta in su e il truciolo si ispessisce di colpo. L'usura del
   // tagliente è soprattutto attrito dello spigolo: alza la forza di base, non la crescita. Taratura (non misura) sugli
   // stessi casi tipici in tutti i legni: tuffo fatto bene senza contraccolpo, quarto superiore spinto a fondo sì
@@ -137,9 +95,8 @@ export function cutForces(sp, Fz, L) {
 }
 export var clamp = (v, l2, h2) => Math.max(l2, Math.min(v, h2));
 // Sul puntale il limitatore di profondità non protegge: lungo la curva il dente sporge oltre il suo limitatore di
-// 0,65 mm + l²/2R (l ≈ 8 mm fra limitatore e tagliente, R ≈ 39 mm fino allo spigolo dei denti) ≈ 1,5 mm. Un dente
-// del quarto superiore che deve prendere più di così si pianta nel legno: la catena si aggancia (stime geometriche).
-SAW.dNose = 0.65 + 8 * 8 / (2 * 39); // mm (prima il secondo termine era in metri: 0,0008 invece di 0,82 mm)
+// dMax + l²/2R (l ≈ 8 mm fra limitatore e tagliente, R fino allo spigolo dei denti, ~39 mm su una 3/8") ≈ 1,5 mm. Un dente
+// del quarto superiore che deve prendere più di così si pianta nel legno: la catena si aggancia (stime geometriche): SAW.dNose, in setSaw
 // Senza il limitatore che appoggia, il dente con il suo angolo di attacco si tira dentro il legno (come una catena
 // "aggressiva"): sul quarto superiore del puntale la spinta diventa una leggera trazione verso il legno, stimata al 20%
 // della forza di taglio. Con la reazione della catena (in su e indietro) rende instabile il contatto: più il puntale
@@ -193,30 +150,17 @@ OP.live = { side: 1.2, down: 1.35, up: 1.1, F: 200, Fup: 140, Fstop: 220, kv: 26
 // stesso per la rotazione (rad); sagW, sagZ: assestamento della punta (~2,4 Hz, metà dello smorzamento critico); sagC: quanto
 // resta indietro (stima: ~2° a 10 m/s²), al massimo sagMax
 OP.trk = { a: 220, k: 75, v: 5, near: 1.1, dec: 70, aa: 500, ka: 70, w: 9, sagW: 15, sagZ: 0.5, sagC: 0.05, sagMax: 0.07 };
-// Baricentro (nel sistema della barra, dai ramponi): corpo motore 6,6 kg (scheda Stihl 044) col baricentro ~13 cm
-// dietro i ramponi e ~6 cm sopra l'asse della barra (cilindro e albero motore); barra da 45 cm e catena ~1,5 kg a metà
-// del tratto sporgente (~22 cm davanti). Insieme: ~6,5 cm dietro e ~5 cm sopra (stima). Una spinta o una coppia
-// fanno girare la motosega attorno al baricentro, non attorno ai ramponi: i ramponi fanno da perno solo se premono
-// su qualcosa.
-SAW.com = [-0.065, 0.05];
+// Baricentro (SAW.com, nel sistema della barra, dai ramponi): corpo motore dietro i ramponi e sopra l'asse della barra (cilindro e
+// albero motore), barra e catena a metà del tratto sporgente (stima). Una spinta o una coppia fanno girare la motosega attorno al
+// baricentro, non attorno ai ramponi: i ramponi fanno da perno solo se premono su qualcosa.
 // Ramponi sulla corteccia: denti d'acciaio rivolti in avanti e in basso. Fanno presa (attrito ~0,7) contro gli
 // spostamenti che li trascinano verso l'alto e in avanti, cioè quando la catena tira la motosega verso il tronco o la
 // motosega gira attorno a loro; scivolano molto più facilmente (~0,15) quando le mani li fanno scendere lungo la
-// corteccia (stime).
+// corteccia; di quell'attrito metà la compensa chi taglia premendo di più, quindi 0,07 (stime).
 SAW.muSpikes = 0.7;
-SAW.muSpikesDown = 0.15;
+SAW.muSpikesDown = 0.07;
 SAW.muBody = 0.3;
-// Contorno del corpo macchina nel piano della barra (sistema della motosega: x dai ramponi, y dalla linea di taglio),
-// dalla scansione della 044: il fondo è più basso sotto il carter (1,9 cm sotto la linea di taglio, 6-8 cm dietro i
-// ramponi) e risale verso l'impugnatura posteriore (+3,6 cm in fondo); davanti i ramponi; sopra l'ingombro a 26 cm.
-SAW.hull = (() => {
-  const under = [[-0.447, 0.036], [-0.43, 0.026], [-0.41, 0.025], [-0.39, 0.02], [-0.37, 0.019], [-0.35, 0.017], [-0.33, 0.015], [-0.31, 0.012], [-0.29, 0.008], [-0.27, 0.005], [-0.25, 0.003], [-0.23, 0], [-0.21, -0.003], [-0.19, -0.006], [-0.17, -0.007], [-0.15, -0.009], [-0.13, -0.012], [-0.11, -0.016], [-0.09, -0.017], [-0.07, -0.019], [-0.05, -0.018], [-0.03, -0.016], [-0.01, -0.007], [0.012, 0.01]];
-  const pts = under.slice();
-  for (let y = 0.04; y <= 0.262; y += 0.03) pts.push([0.012, y]);
-  for (let x = -0.447; x <= 0.012; x += 0.03) pts.push([x, 0.262]);
-  for (let y = 0.066; y < 0.262; y += 0.03) pts.push([-0.447, y]);
-  return pts;
-})();
+// SAW.hull: contorno del corpo macchina nel piano della barra (x dai ramponi, y dalla linea di taglio), dalla scansione
 // Pizzicamento: attrito acciaio-legno (con olio di catena) 0,4; forza con cui l'operatore riesce a tirar fuori la
 // barra 250 N; gioco fra denti e pareti del solco 0,3 mm (rugosità); stime.
 // Contraccolpo: la motosega ruota attorno all'impugnatura posteriore. Inerzia di motosega e avambracci 0,9 kg m²;
@@ -228,7 +172,7 @@ SAW.hull = (() => {
 // (2,5 rad/s: i sobbalzi di un grado o due non lo fanno scattare) o quando la mano sinistra urta la protezione (oltre ~20°), il nastro stringe dopo ~20 ms e ferma la catena in 0,12 s (stime).
 export var PINCH = { mu: 0.4, pull: 250, gap: 3e-4 };
 export var KICK = { I: 0.9, k: 600, c: 150, brakeAcc: 300, brakeW: 2.5, brakeAng: 0.35, stop: 0.12 };
-export var KH = SAW.kerf / 2 * PER_M;
+export var KH = 4e-3; // mezzo solco
 // Scene. Cavalletto: tronco di 1,6 m su due cavalletti a X; il baricentro sta fra i due appoggi.
 // A terra: tronco di 3 m appoggiato su due tronchetti (diametro 16 cm) a 30 cm dalle estremità: tagliando fra gli
 // appoggi il peso chiude il taglio in alto e pizzica barra e catena.
@@ -250,44 +194,43 @@ export function setScene(name) {
 }
 
 // ---------------------------------------------------------------- barra: inviluppo dei denti nel sistema della motosega
-// x dai ramponi verso la punta, y dalla linea di taglio in su. La catena gira su due cerchi (puntale e cerchio
-// posteriore) uniti da tratti tangenti: sopra va verso la punta, gira attorno al puntale e torna sotto verso il motore.
-// SAMPLES: tratti di catena (centro, normale verso il legno, direzione della catena, lunghezza, tipo); POLY: inviluppo.
+// x dai ramponi verso la punta, y dalla linea di taglio in su. La catena corre sui binari della barra, che sono un po' curvi (vedi
+// percorso in motosega.js), gira attorno al puntale e torna sotto verso il motore; i denti sporgono di CH_OUT oltre i ribattini.
+// SAMPLES: tratti di catena (centro, normale verso il legno, direzione della catena, lunghezza, tipo: 0 sopra, 1 puntale, 2 sotto); POLY: inviluppo.
 export var SAMPLES = [], POLY = [];
-export function setBar(b) {
-  Object.assign(SAW, b);
-  const C1 = [b.rearX, b.rearY], R1 = b.rearR, C2 = [b.noseX, b.noseY], R2 = b.noseR;
-  const D = Math.hypot(C2[0] - C1[0], C2[1] - C1[1]), g = Math.atan2(C2[1] - C1[1], C2[0] - C1[0]);
-  const ph = Math.acos((R1 - R2) / D), pt = g + ph, pb = g - ph;
-  SAW.axis = g;
-  const on = (C, R, t) => [C[0] + R * Math.cos(t), C[1] + R * Math.sin(t)];
-  // tratto superiore dal piano dei ramponi (x = 0) al puntale
-  const a0 = on(C1, R1, pt), a1 = on(C2, R2, pt), b0 = on(C2, R2, pb), b1 = on(C1, R1, pb);
-  const cutX = (p, q) => { const t = (0 - p[0]) / (q[0] - p[0]); return [0, p[1] + t * (q[1] - p[1])]; };
-  const path = [];
-  const line = (p, q, kind) => {
-    const L = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.round(L / 0.004)), tx = (q[0] - p[0]) / L, ty = (q[1] - p[1]) / L;
-    for (let i = 0; i < n; i++) {
-      const s = (i + 0.5) / n;
-      path.push({ x: p[0] + (q[0] - p[0]) * s, y: p[1] + (q[1] - p[1]) * s, tx, ty, nx: -ty, ny: tx, w: L / n, kind, up: false });
-    }
-  };
-  line(cutX(a0, a1), a1, 0);
-  // puntale: dall'alto verso il basso passando per la punta (la catena gira in senso orario)
-  let span = pt - pb;
-  const na = Math.max(8, Math.round(R2 * span / 0.004));
-  for (let i = 0; i < na; i++) {
-    const t = pt - span * (i + 0.5) / na, rel = t - g;
-    path.push({ x: C2[0] + R2 * Math.cos(t), y: C2[1] + R2 * Math.sin(t), tx: Math.sin(t), ty: -Math.cos(t), nx: Math.cos(t), ny: Math.sin(t), w: R2 * span / na, kind: 1, up: rel > 20 * Math.PI / 180 && rel < 90 * Math.PI / 180 });
-  }
-  line(b0, cutX(b0, b1), 2);
-  SAMPLES.length = 0;
-  SAMPLES.push(...path);
-  POLY.length = 0;
-  POLY.push(cutX(a0, a1), a1);
-  for (let i = 1; i < 24; i++) POLY.push(on(C2, R2, pt - span * i / 24));
-  POLY.push(b0, cutX(b0, b1));
-  SAW.barH = cutX(a0, a1)[1];
+function setBar(P, Y0, out) {
+  SAMPLES.length = POLY.length = 0;
+  const { h, xt, tt, xN, RN } = P, e = 1e-4, R2 = RN + out, on = (x) => { const k = (h(x + e) - h(x - e)) / (2 * e), q = 1 / Math.hypot(1, k); return [x - k * q * out, h(x) + q * out, -k * q, q]; };
+  Object.assign(SAW, { axis: 0, noseX: xN, noseY: Y0, noseR: R2, barH: 2 * Y0, chOut: out });
+  // punto del binario (ribattini) da cui la catena taglia: 1,5 cm dietro il piano dei ramponi, perché il carter in basso è un po' arretrato e il
+  // legno arriva fin lì. Partendo da x = 0 restava una strisciolina dalla parte di chi taglia
+  let x0 = -0.015; for (let i = 0; i < 20; i++) x0 -= on(x0)[0] + 0.015;
+  const n = Math.max(1, Math.round((xt - x0) / 0.004)), top = [], bot = [];
+  for (let i = 0; i < n; i++) { const [x, y, nx, ny] = on(x0 + (xt - x0) * (i + 0.5) / n), w = (xt - x0) / n; top.push({ x, y: Y0 + y, tx: ny, ty: -nx, nx, ny, w, kind: 0, up: false }); bot.push({ x, y: Y0 - y, tx: -ny, ty: -nx, nx, ny: -ny, w, kind: 2, up: false }); }
+  const nose = [], span = Math.PI - 2 * tt, na = Math.max(8, Math.round(R2 * span / 0.004));
+  for (let i = 0; i < na; i++) { const t = Math.PI / 2 - tt - span * (i + 0.5) / na; nose.push({ x: xN + R2 * Math.cos(t), y: Y0 + R2 * Math.sin(t), tx: Math.sin(t), ty: -Math.cos(t), nx: Math.cos(t), ny: Math.sin(t), w: R2 * span / na, kind: 1, up: t > 20 * Math.PI / 180 && t < Math.PI / 2 }); }
+  SAMPLES.push(...top, ...nose, ...bot.reverse());
+  const q = Math.max(3, Math.round((xt - x0) / 0.05)), rail = []; for (let i = 0; i <= q; i++) { const p = on(x0 + (xt - x0) * i / q); rail.push([p[0], p[1]]); }
+  for (const [x, y] of rail) POLY.push([x, Y0 + y]);
+  for (let i = 1; i < 24; i++) { const t = Math.PI / 2 - tt - span * i / 24; POLY.push([xN + R2 * Math.cos(t), Y0 + R2 * Math.sin(t)]); }
+  for (const [x, y] of rail.reverse()) POLY.push([x, Y0 - y]);
+}
+// Cambia motosega: m scheda, d misure della scansione, P percorso della catena. Va fatto prima di creare una new Saw
+const OP0 = { Fmax: 120, Fhold: 150, Fbody: 220, Fair: 400 }, LIVE0 = { F: 200, Fup: 140, Fstop: 220, T: 14, dip: 1 };
+export function setSaw(m, d, P) {
+  Object.assign(SAW, m.fis, { cc: m.cc, massa: m.massa });
+  SAW.rs = SAW.teeth * 2 * SAW.pitch / (2 * Math.PI); SAW.s = 4 * SAW.pitch; SAW.vMax = SAW.nMax * Math.PI / 30 * SAW.rs;
+  SAW.fr = m.cc / 70.7; SAW.nAuto = SAW.nP + 0.325 * (SAW.nMax - SAW.nP); SAW.nBand = SAW.nMax - SAW.nP;
+  curve(); KH = SAW.kerf / 2;
+  for (const sp of species) sp.c1 = sp.k * SAW.kerf / SAW.s / 1e3 * SAW.wear;
+  setBar(P, d.Y0, m.out); SAW.dNose = SAW.dMax + 8 * 8 / (2e3 * SAW.noseR);
+  SAW.box = [d.box[0], 0, d.box[1], d.box[4]]; SAW.hull = d.hull; SAW.pivX = m.piv[0]; SAW.pivY = m.piv[1] + d.Y0;
+  // chi taglia: una motosega più pesante va più piano e preme di più col suo peso; una piccola il contrario
+  const k = m.F / 120, q = Math.sqrt((m.massa + 2) / 10); OP.M = m.massa + 2; OP.I = m.I; KICK.I = m.Ik; KICK.k = 600 * k; KICK.c = 150 * k;
+  // la tiene anche più salda, e con una barra più lunga fa più leva; smorzamento sempre a 0,7 di quello critico
+  const lv = k * Math.sqrt(SAW.noseX / 0.39); OP.kr = 800 * lv; OP.Tmax = 40 * lv; OP.Tlev = 30 * lv; OP.Tbore = 70 * lv; OP.cr = 1.4 * Math.sqrt(OP.kr * OP.I); OP.kh = 5000 * k; OP.ch = 1.34 * Math.sqrt(OP.kh * OP.M);
+  OP.Fmax = OP0.Fmax * k; OP.Fhold = OP0.Fhold * k; OP.Fbody = OP0.Fbody * Math.max(1, Math.sqrt(k)); OP.Fair = OP0.Fair * q;
+  for (const n in LIVE0) OP.live[n] = LIVE0[n] * q; OP.trk.sagC = 0.05 * q * q * (SAW.noseX / 0.4) ** 0.5;
 }
 
 // ---------------------------------------------------------------- piani di taglio inclinati (pianta in piedi)
@@ -338,6 +281,8 @@ export class Slot {
     this.torn = 0;
     this.ver = 1;
     this.lig = null;
+    // dove il piano incontra un ramo il legno è più duro (vedi durezza in carattere.js)
+    this.hard = rig.nodi ? rig.nodi(this) : null;
   }
   // piano nello spazio del fusto: normale e distanza dall'origine
   get plane() { const E = this.E; return [E[6], E[7], E[8], E[8] * this.z]; }
@@ -534,10 +479,12 @@ export class Saw {
     this.E = FLAT;
     this.voids = [];
     this.setR(this.r);
-    this.N = LOG.vertical ? Math.min(360, Math.ceil(2 * this.G / 0.0024)) : Math.min(256, Math.ceil(2 * this.G / 0.0018));
+    this.N = LOG.vertical ? Math.min(360, Math.ceil(2 * this.G / 0.0024)) : Math.min(this.r > 0.21 ? 300 : 256, Math.ceil(2 * this.G / 0.0018));
     this.hc = 2 * this.G / this.N;
     // posa: ramponi (origine del sistema della motosega) in (x, y) dal centro della sezione, barra inclinata di a
-    this.x = -this.r - 0.04;
+    // ramponi a 4 cm dal tronco, o meno se la barra passa appena dall'altra parte
+    this.gapX = clamp(SAW.noseX + SAW.noseR - 2 * Math.max(rMax, this.r) - 0.015, 0.008, 0.04);
+    this.x = -this.r - this.gapX;
     this.y = this.r + 0.035;
     this.a = 0;
     this.z = z0;
@@ -561,7 +508,7 @@ export class Saw {
     this.kerf = 0;
     this.extraF = 0;
     this.chips = new Map();
-    this.W = SAMPLES.map(() => ({ x: 0, y: 0, nx: 0, ny: 0, tx: 0, ty: 0, con: false, act: false, un: 0 }));
+    this.W = SAMPLES.map(() => ({ x: 0, y: 0, nx: 0, ny: 0, tx: 0, ty: 0, con: false, act: false, un: 0, h: 1 }));
     this.q = [0, 0, 0];
     this.lastOverlap = 0;
   }
@@ -575,11 +522,11 @@ export class Saw {
   // Acceleratore parziale: la farfalla del carburatore fa passare circa th^1,5 della carica (stima); a farfalla chiusa
   // il motore frena (0,35 N m più l'attrito che cresce coi giri) e la vite del minimo lo tiene a 2.500 giri/min.
   drive(dt2, th, Fc) {
-    const wI = SAW.nIdle * Math.PI / 30, wE = SAW.nEngage * Math.PI / 30, wM = 14000 * Math.PI / 30;
+    const wI = SAW.nIdle * Math.PI / 30, wE = SAW.nEngage * Math.PI / 30, wM = (SAW.nMax + 600) * Math.PI / 30;
     const J = SAW.Je, Jc = SAW.Jc, w0 = this.ne * Math.PI / 30, c0 = this.wc;
     let we = w0, wc = c0;
     if (this.brake) th = 0;
-    const f = Math.pow(th, 1.5), closed = we > wI ? -0.95 - 0.5 * (this.ne - SAW.nIdle) / 7000 : (wI - we) * 0.01;
+    const f = Math.pow(th, 1.5), closed = SAW.fr * (we > wI ? -0.95 - 0.5 * (this.ne - SAW.nIdle) / 7000 : (wI - we) * 0.01);
     const Te = f * torque(this.ne) + (1 - f) * closed;
     this.thEff = f;
     this.Te = Te;
@@ -775,13 +722,13 @@ export class Saw {
   // quasi statica: la forza delle braccia bilancia spinta e forze di taglio, che crescono con la velocità con cui
   // ogni tratto di catena entra nel legno (q = vx, vy della posa e velocità di rotazione attorno ai ramponi)
   solve(F, Lx, Ly, La, run, veff, dt, Px = 0, Py = 0) {
-    const sp = this.sp, K = 1e3 * SAW.s / veff, W = this.W, dlt = 0.75 * this.hc;
+    const sp = this.sp, K = 1e3 * SAW.s / veff, W = this.W, dlt = 0.75 * this.hc, hard = this.slot && this.slot.hard, kN = (sp.nodo - 1) / 255;
     let n = 0;
     for (let i = 0; i < W.length; i++) {
       const w = W[i];
       w.con = this.wood(w.x + w.nx * dlt, w.y + w.ny * dlt) || this.wood(w.x, w.y);
-      w.act = false;
-      if (w.con) n++;
+      w.act = false; w.h = 1;
+      if (w.con) { n++; if (hard) { const k = this.slot.index(w.x + w.nx * dlt, w.y + w.ny * dlt); if (k >= 0) w.h = 1 + kN * hard[k]; } }
     }
     // Eulero implicito: (M/dt + smorzamento + rigidezza·dt + legno) q = M/dt q_prima + forze delle mani
     // massa col baricentro fuori dai ramponi (c nel piano di taglio): [M 0 -M cy; 0 M M cx; -M cy M cx I]
@@ -810,8 +757,8 @@ export class Saw {
         if (!run) { bz = 1e6 * p.w; bc = 0; }
         else {
           const d = Math.max(K * Math.max(un, 0), 1e-3), f = cutLaw(sp, d);
-          bz = f.fz / d * K * p.w;
-          bc = f.fc / d * K * p.w;
+          bz = f.fz / d * K * p.w * w.h;
+          bc = f.fc / d * K * p.w * w.h;
         }
         const jn = [w.nx, w.ny, jn2];
         for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) A[r * 3 + k] += bz * jn[r] * jn[k];
@@ -867,12 +814,12 @@ export class Saw {
           const d = K * un;
           if (d > SAW.dNose) { if (d > hd) { hd = d; hook = w; } continue; }
           // spessore dovuto alla spinta delle mani, più quello aggiunto dalla rotazione (cresce meno: sp.slope)
-          const d0 = Math.max(0, d - K * Math.max(0, this.kw * lever)), f0 = cutLaw(sp, d0), f = { fc: f0.fc + (cutLaw(sp, d).fc - f0.fc) * sp.slope }, fz = SAW.aNose * f.fc, fx = -fz * w.nx - f.fc * w.tx, fy = -fz * w.ny - f.fc * w.ty;
+          const d0 = Math.max(0, d - K * Math.max(0, this.kw * lever)), f0 = cutLaw(sp, d0), f = { fc: f0.fc + (cutLaw(sp, d).fc - f0.fc) * sp.slope }; f.fc *= w.h; const fz = SAW.aNose * f.fc, fx = -fz * w.nx - f.fc * w.tx, fy = -fz * w.ny - f.fc * w.ty;
           tq += (rx * fy - ry * fx) * p.w;
           hit = true;
         } else {
           // resistenza alla rotazione del contraccolpo (taglio o urto se la catena è ferma)
-          const b = run ? cutLaw(sp, 1).fz * K * p.w : 1e5 * p.w;
+          const b = run ? cutLaw(sp, 1).fz * K * p.w * w.h : 1e5 * p.w;
           if (this.kw * lever > 0) damp += b * lever * lever;
         }
       }
@@ -1050,7 +997,10 @@ export class Saw {
       // torna a premere quando ha ripreso giri: a joystick a fondo prima restava ferma per sempre contro il legno
       const v = this.v, slow = th > 0.3 && this.touch;
       this.lift = clamp((this.lift ?? 1) + (slow && v < 6 ? -5 : v > 15 || !this.touch ? 1.5 : 0) * dt, 0.12, 1);
-      const eased = slow || this.lift < 1 ? this.lift : 1;
+      // Nodo: la barra rallenta e chi taglia insiste un po' per tenere il passo, finché sente che il motore regge (stima: fino al 40% in più)
+      const lt = this.contact ? 1 + 0.4 * (this.knot || 0) * clamp((this.ne / SAW.nP - 0.76) / 0.24, 0, 1) : 1;
+      this.lean = (this.lean ?? 1) + (lt - (this.lean ?? 1)) * Math.min(1, dt / (lt > (this.lean ?? 1) ? 0.25 : 0.45));
+      const eased = (slow || this.lift < 1 ? this.lift : 1) * Math.min(this.lean, 1 / jm);
       Px = OP.Fmax * jx * (brace ? this.ease : 1) * eased;
       Py = OP.Fmax * jy * (brace ? this.ease : 1) * eased;
     }
@@ -1304,16 +1254,16 @@ export class Saw {
       if (this.slot && !this.slot.sep) removed = this.slot.fill(this.poly(F), this.a, this.clk = (this.clk || 0) + dt);
     }
     // forze di taglio sulla catena e trucioli (volume, spessore, punto in cui la catena esce dal legno)
-    let Fc = 0, vol = 0, dsum = 0, Lsum = 0;
+    let Fc = 0, Fn = 0, vol = 0, vn = 0, dsum = 0, Lsum = 0;
     const sp = this.sp, K = 1e3 * SAW.s / veff, W = this.W;
     if (run) for (let i = 0; i < W.length; i++) {
       const w = W[i];
       if (!w.act || w.un <= 0) continue;
       const d = K * w.un, f = cutLaw(sp, d), L = SAMPLES[i].w;
-      Fc += f.fc * L;
+      Fc += f.fc * L * w.h; Fn += f.fc * L * (w.h - 1);
       Lsum += L;
       const dv = w.un * L * SAW.kerf * dt;
-      vol += dv;
+      vol += dv; if (w.h > 1.2) vn += dv;
       dsum += dv * d;
       // il truciolo viaggia con la catena finché la catena non esce dal legno
       let e = i;
@@ -1324,6 +1274,8 @@ export class Saw {
       this.chips.set(e, o);
     }
     this.Fc = Fc;
+    // parte dello sforzo dovuta ai nodi, e parte dei trucioli che viene da lì
+    this.knot = Fc > 0 ? Fn / Fc : 0; this.knotV = vol > 0 ? vn / vol : 0;
     if (this.slot && Lsum > 0) this.slot.adv += 1e3 * vol / (SAW.kerf * Lsum);
     this.d0 = vol > 0 ? dsum / vol : 0;
     this.contact = this.touch && run && Fc > 0;
@@ -1407,8 +1359,12 @@ export class Saw {
     const rcx = hx * c - hy * s, rcy = hx * s + hy * c;
     const sg = nx >= 0 ? -1 : 1, tx = -ny * sg, ty = nx * sg;
     const vtx = this.q[0] - this.q[2] * rcy, vty = this.q[1] + this.q[2] * rcx, vt = vtx * tx + vty * ty;
-    const mu = hx > -0.035 ? (vt > 0 ? SAW.muSpikesDown : SAW.muSpikes) : SAW.muBody;
-    const dvn = Math.max(-vn, 0) + Math.min(best / dt, 0.5), dv = Math.sign(vt) * Math.min(Math.abs(vt), mu * dvn);
+    // scendendo chi taglia preme di più e ne compensa circa metà: vale anche per lo spigolo in basso del carter, che è quello che tocca per primo
+    const mu = vt > 0 ? (hx > -0.06 ? SAW.muSpikesDown : 0.5 * SAW.muBody) : hx > -0.035 ? SAW.muSpikes : SAW.muBody;
+    // mentre taglia la velocità la decide il legno (quasi come in un fluido denso): l'attrito toglie solo la sua parte di spinta. A colpetti,
+    // togliendo tutta la velocità a ogni tocco, il taglio andava a metà
+    const quota = this.contact && vt > 0 && this.push > 5 ? clamp(mu * (this.Fc + (this.trkF || 0) + 20) / this.push, 0, 1) : 1;
+    const dvn = Math.max(-vn, 0) + Math.min(best / dt, 0.5), dv = Math.sign(vt) * Math.min(quota * Math.abs(vt), mu * dvn);
     this.q[0] -= dv * tx;
     this.q[1] -= dv * ty;
     this.x -= dv * tx * dt;

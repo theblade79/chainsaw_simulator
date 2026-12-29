@@ -1,4 +1,20 @@
-Licenze dei modelli usati per l'operatore (model/operatore.json e le trame tex/op_*)
+Autori e licenze dei modelli
+
+=== Motosega piccola (model/moto_piccola.bin, tex/moto_piccola*) ===
+"Motorsäge Stihl" di fhernand, https://sketchfab.com/3d-models/motorsage-stihl-61f9e45afac84e4da5f41f792f920efc
+Licenza Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/). Modificata: maglia ripulita e alleggerita, luci e
+ombre tolte dai colori, barra e catena ricostruite, manopola dell'avviamento separata.
+
+=== Motosega media (model/moto_media.bin, tex/moto_media*) ===
+"finalized" di lebernum, https://sketchfab.com/3d-models/finalized-5879e1122b9e4266ba09f8167aa634fb
+Licenza Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/). Modificata come sopra.
+
+=== Motosega grande (model/moto_grande.bin, tex/moto_grande*) ===
+"Stihl MS 881 3D scan" di tom tom, https://grabcad.com/library/stihl-ms-881-3d-scan-1
+Usata col permesso dell'autore, chiesto dal proprietario di questo progetto. Non è sotto licenza libera: per riusarla va chiesto all'autore.
+Colori, sporco, ramponi, barra e catena sono aggiunti.
+
+=== Operatore (model/operatore.json e le trame tex/op_*) ===
 
 === Corpo, testa, casco e visiera: Microsoft Rocketbox Avatar Library ===
 https://github.com/microsoft/Microsoft-Rocketbox (modificati: giacca e pantaloni ricolorati, maglie riassemblate, ossa ridotte)
