@@ -243,7 +243,10 @@ const newMaskU = () => ({ maskTex: { value: null }, cutZ: { value: new Float32Ar
   // fusto abbattuto: verso di caduta (x, y), acceso, quota sul fusto dell'origine z (la corteccia resta quella della pianta)
   fell: { value: new THREE.Vector4() },
   leanU: { value: new THREE.Vector2() }, spl: { value: new THREE.Vector4() }, splB: { value: new THREE.Vector4() },
-  kh: { value: KH }, gHalf: { value: 0.2 }, mN: { value: 128 }, rad: { value: 0.15 }, footU: { value: 0 } });
+  kh: { value: KH }, gHalf: { value: 0.2 }, mN: { value: 128 }, rad: { value: 0.15 }, footU: { value: 0 },
+  // riga di taglio: piano della barra (normale, quota sull'asse), colore e accesa, fine corsa (verso, distanza, acceso), quota oltre la
+  // quale è quasi trasparente (e da che parte)
+  lineN: { value: new THREE.Vector4(0, 0, 1, 0) }, lineC: { value: new THREE.Vector4() }, lineS: { value: new THREE.Vector4() }, lineK: { value: new THREE.Vector3() } });
 let maskU = newMaskU();
 // vertici: curva del fusto che pende e, per la lamina rimasta sul ceppo, piega ad arco (v: punto, h: quota sul fusto)
 const SWEEP_GLSL = `
@@ -453,7 +456,7 @@ vLz = lz; vXY = position.xy; transformed.xy += leanU * sweepAt(lz);
 transformed = slabBend(transformed);
 #endif`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float rad, chipW, lichenAmt, mossAmt, resin, footU; uniform vec4 upU; uniform vec3 inner, knotCol; uniform vec4 knots[48]; uniform int nKnots, nCut; uniform sampler2D knotMap; uniform vec2 knotR; varying float vLz; varying vec2 vXY; uniform vec2 north; uniform float tileV; uniform vec4 fell;' + BARK_GLSL + NOISE_GLSL + MASK_GLSL + `
+      .replace('#include <common>', '#include <common>\nuniform float rad, chipW, lichenAmt, mossAmt, resin, footU; uniform vec4 upU; uniform vec3 inner, knotCol; uniform vec4 knots[48]; uniform int nKnots, nCut; uniform sampler2D knotMap; uniform vec2 knotR; varying float vLz; varying vec2 vXY; uniform vec2 north; uniform float tileV; uniform vec4 fell, lineN, lineC, lineS; uniform vec3 lineK; float lineA = 0.0;' + BARK_GLSL + NOISE_GLSL + MASK_GLSL + `
 ${FBM_GLSL}`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
   float chip = 0.0, rim = 0.0, th = atan(vXY.y, vXY.x);
@@ -529,7 +532,16 @@ ${FBM_GLSL}`)
   }
   diffuseColor.rgb *= 1.0 - 0.35 * collar;
   // dentro: corteccia interna; sul bordo il gradino della corteccia fa ombra
-  diffuseColor.rgb = mix(diffuseColor.rgb, inner * (0.82 + 0.3 * vn2(vec2(th * rad, vLz) * 700.0)) * (1.0 - 0.45 * rim), chip);`)
+  diffuseColor.rgb = mix(diffuseColor.rgb, inner * (0.82 + 0.3 * vn2(vec2(th * rad, vLz) * 700.0)) * (1.0 - 0.45 * rim), chip);
+  // riga di taglio: dove il piano della barra incontra la corteccia. Larga almeno un pixel e mezzo anche da lontano
+  if (lineC.w > 0.0) {
+    float ld = dot(vXY, lineN.xy) + (vLz - lineN.w) * lineN.z, aw = fwidth(ld), lw = max(0.0024, lineK.z * aw), ph = fract(atan(vXY.y, vXY.x) * rad / 0.045);
+    lineA = (1.0 - smoothstep(lw, lw + aw, abs(ld))) * smoothstep(0.0, 0.06, 0.33 - abs(ph - 0.5));
+    if (lineS.w > 0.0) { float q = dot(vXY, lineS.xy) - lineS.z, aq = fwidth(q); lineA = max(lineA, (1.0 - smoothstep(max(0.0024, lineK.z * aq), max(0.0024, lineK.z * aq) + aq, abs(q))) * step(abs(ld), 0.026)); }
+    if (lineK.y != 0.0) lineA *= mix(0.3, 1.0, smoothstep(-0.002, 0.002, (vLz - lineK.x) * lineK.y));
+    lineA *= lineC.w; diffuseColor.rgb = mix(diffuseColor.rgb, lineC.rgb, 0.9 * lineA);
+  }`)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += lineC.rgb * lineA * 0.34;')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.55, chip);\n  roughnessFactor = max(roughnessFactor, moss);')
       .replace('#include <normal_fragment_maps>', barkNormal() + '\n  normal = normalize(mix(normal, nonPerturbedNormal, max(chip * 0.85, knot * 0.7)));');
   };
@@ -1754,6 +1766,7 @@ async function goTree(t) {
 // La pianta abbattuta resta com'è: ceppo, fusto, chioma, cunei della tacca. Passano al bosco le mesh vere con i loro
 // materiali; per la prossima pianta si fanno materiali e mappe dei tagli nuovi
 function freezeTree() {
+  maskU.lineC.value.w = 0;
   const root = new THREE.Group(), a = new THREE.Group(), st = new THREE.Group(), fl = new THREE.Group();
   a.rotation.x = -Math.PI / 2; root.add(a);
   st.add(...logs.children);
@@ -4153,6 +4166,7 @@ function nextHint() {
   if (!rig.cuts.length && LOG.vertical && bosco) return (leanSel === 4 || !leanSel ? leanText() : '') + pathText();
   if (!rig.cuts.length && leanSel) return ['', 'La pianta pende dalla parte di LATO 0\u00B0: con la tacca l\u00EC, tagliando da dietro il fusto pu\u00F2 spaccarsi', 'La pianta pende dalla parte opposta a LATO 0\u00B0: per farla cadere di qua servir\u00E0 il cuneo', 'La pianta pende di lato: la cerniera deve restare intera'][leanSel];
   if (tree && tree.strapA) return 'Il lembo dietro tiene la pianta: controlla la cerniera (' + decimal(tree.t * 100) + ' cm), poi taglia il lembo da dietro';
+  { const L = lineSay(); if (L) return L; }
   if (v) { const d = sideDir(); return v.d[0] * d[0] + v.d[1] * d[1] < -0.7 ? 'Dietro la tacca: ALTEZZA 2 cm sopra il fondo, poi taglia fino alla cerniera' : 'Tacca fatta: porta LATO dalla parte opposta e INCLINA in piano per il taglio di abbattimento'; }
   { const N = wedgeHeld(); if (N && N.F <= KNOCK) return 'Il cuneo \u00E8 attaccato per poco: trascinalo fuori col dito o tocca Togli il cuneo'; }
   if (b && rad - pivotT > rad * NOTCH) return Math.abs(incTarget) > 0.5 ? 'Ora il taglio inclinato: scendi finch\u00E9 incontra quello in piano' : 'Taglio in piano fatto: porta INCLINA a 60\u00B0 per chiudere la tacca';
@@ -4161,6 +4175,61 @@ function nextHint() {
 // ---------------------------------------------------------------- ciclo
 const decimal = (n) => n.toFixed(1).replace('.', ',');
 const sawM = new THREE.Matrix4(), sawL = new THREE.Matrix4();
+// ---------------------------------------------------------------- riga di taglio (menu, Riga di taglio)
+// Tratteggiata sulla corteccia: dove passerà la barra con l'altezza, il lato e l'inclinazione di adesso. Per la tacca il colore dice se il
+// taglio inclinato incontra il fondo di quello in piano: verde entro pochi millimetri, gialla se manca poco (2 cm), rossa se no. Per il
+// taglio di abbattimento conta l'altezza sul fondo della tacca (da 1 a 5 cm) e che sia in piano e dalla parte opposta. Le stanghette ai
+// lati sono il fine corsa: un quinto del diametro per la tacca, la cerniera (un decimo) per l'abbattimento
+const LINE = { verde: new THREE.Color('#2fe066'), gialla: new THREE.Color('#ffd21f'), rossa: new THREE.Color('#ff3b26') };
+const cutLine = { on: true, t: 9, st: null, a: 0, col: new THREE.Color() };
+try { cutLine.on = localStorage.getItem('taglio3d.riga') !== 'no'; } catch { /* niente memoria */ }
+const DEG = 180 / Math.PI, RADI = Math.PI / 180, cmOf = (m) => decimal(Math.max(0.1, Math.abs(m) * 100)) + ' cm';
+// quale taglio in piano, da questo lato, può chiudere la tacca (a qualunque altezza)
+const flatHere = (d) => rig.cuts.filter((c) => !c.tilted && c.cutIn > 0 && !rig.voids.some((v) => (v.a === c || v.b === c) && v.d[0] * d[0] + v.d[1] * d[1] > 0.7)).map((c) => ({ c, f: frontLine(c, d) })).filter((q) => q.f && q.f.t1 < rad * 0.96).sort((p, q) => Math.abs(p.c.z - zTarget) - Math.abs(q.c.z - zTarget))[0] || null;
+// retta del fondo di un taglio in piano: verso e distanza dall'asse. È il verso, entro 36 gradi da d, in cui il legno rimasto sporge meno
+function frontLine(c, d) {
+  const o = c.fline, a0 = Math.atan2(d[1], d[0]); if (o && o.ver === c.ver && Math.abs(wrapA(o.a - a0)) < 40 * RADI && Math.abs(wrapA(o.a0 - a0)) < 1 * RADI) return o.t1 == null ? null : o;
+  const at = (a) => { const f = c.front([Math.cos(a), Math.sin(a)]); return f ? f.t1 : 9; }; let b = a0, tb = at(a0);
+  if (tb < rad * 0.96) { for (const st of [12, 6, 3, 1.5]) for (const q of st === 12 ? [-3, -2, -1, 1, 2, 3] : [-1, 1]) { const a = b + q * st * RADI, t = at(a); if (Math.abs(wrapA(a - a0)) < 40 * RADI && t < tb - 1e-4) { tb = t; b = a; } } }
+  c.fline = { ver: c.ver, a0, a: b, d: [Math.cos(b), Math.sin(b)], t1: tb > 8 ? null : tb }; return tb > 8 ? null : c.fline;
+}
+function lineState() {
+  if (!rig || tools.busy || woodOn || moving || vacant || flee || rig.slot && rig.slot.sep) return null;
+  if (!LOG.vertical) return { c: rig.nearSupport && !rig.inLog() ? 'rossa' : 'verde', say: null };
+  if (!tree || tree.phase === 'su') { /* si taglia */ } else return null;
+  const d = sideDir(), E = rig.E, ph = Math.asin(clamp2(Math.hypot(E[6], E[7]), 0, 1)), v = notchOf(), W = ['verde', 'gialla', 'rossa'], flat = ph < 3 * RADI;
+  if (v) {
+    const k = v.d[0] * d[0] + v.d[1] * d[1]; if (k > 0.7) return { c: 'verde', say: null }; // si allarga la tacca
+    // abbattimento: in piano, dalla parte opposta, poco sopra il fondo della tacca
+    const up = rig.z - v.h, off = Math.acos(clamp2(-k, -1, 1)) * DEG, a = up > 0.0095 && up < 0.0505 ? 0 : up > -0.0005 && up < 0.08 ? 1 : 2, b = off < 6 ? 0 : off < 15 ? 1 : 2, c = flat ? 0 : ph < 10 * RADI ? 1 : 2, q = Math.max(a, b, c);
+    const say = !q ? null : c === q ? 'riporta INCLINA in piano per l\u2019abbattimento' : b === q ? 'porta LATO dalla parte opposta, mancano ' + Math.round(off) + '\u00B0' : up < 0.02 ? 'alza di ' + cmOf(0.02 - up) + ', sopra il fondo della tacca' : 'abbassa di ' + cmOf(up - 0.02) + ', verso il fondo della tacca';
+    return { c: W[q], say, stop: b < 2 ? [d[0], d[1], -v.t0 + 2 * rad * HINGE] : null };
+  }
+  const F = flatHere(d), deep = rad * (1 - 2 * NOTCH);
+  if (flat) return { c: 'verde', say: null, stop: [d[0], d[1], deep] };
+  if (!F) return { c: 'verde', say: null, ghost: true };
+  // dove i due piani si incontrano: retta orizzontale alla distanza t dall'asse, nel verso u (dalla parte di chi taglia)
+  const l = Math.hypot(E[6], E[7]); let u = [E[6] / l, E[7] / l], t = E[8] * (rig.z - F.c.z) / l; if (u[0] * d[0] + u[1] * d[1] < 0) { u = [-u[0], -u[1]]; t = -t; }
+  const g = F.f.d, co = clamp2(u[0] * g[0] + u[1] * g[1], -1, 1), si = Math.sqrt(1 - co * co), w = Math.sqrt(Math.max(0, rad * rad - F.f.t1 ** 2)) * 0.9, e0 = t - F.f.t1 * co, lo = e0 - w * si, hi = e0 + w * si, twist = Math.acos(co) * DEG;
+  // lo < 0: il taglio in piano finisce prima dell'incontro (il cuneo resta attaccato); hi > 0: va oltre (indebolisce la cerniera)
+  const m = lo > -0.004 && hi < 0.010 ? 0 : lo > -0.020 && hi < 0.025 ? 1 : 2, a = ph > 38 * RADI ? 0 : ph > 24 * RADI ? 1 : 2, q = Math.max(m, a), rise = Math.sign(E[8]) * l / Math.abs(E[8]) * Math.sign(E[6] * d[0] + E[7] * d[1]);
+  const dz = (F.f.t1 * co - t) * rise; // quanto spostare la barra in altezza perché l'incontro cada sul fondo
+  const say = !q ? null : m === q ? (twist > 5 ? 'porta LATO a ' + Math.round((Math.atan2(-g[0], g[1]) * DEG + 360) % 360) + '\u00B0, come il taglio in piano' : (dz > 0 ? 'alza' : 'abbassa') + ' di ' + cmOf(dz) + ' e i due tagli si incontrano') : 'tacca troppo stretta, inclina almeno a 40\u00B0';
+  return { c: W[q], say, clip: [F.c.z, Math.sign(-rise) || 1], miss: e0, stop: [g[0], g[1], F.f.t1] };
+}
+const lineUi = () => { $('#lineOn').textContent = cutLine.on ? 'S\u00EC' : 'No'; $('#lineOn').classList.toggle('on', cutLine.on); };
+$('#lineOn').onclick = () => { cutLine.on = !cutLine.on; cutLine.t = 9; try { localStorage.setItem('taglio3d.riga', cutLine.on ? 'si' : 'no'); } catch { /* niente memoria */ } lineUi(); };
+lineUi();
+const lineSay = () => { const L = cutLine.on && cutLine.st; return L && L.say && L.c !== 'verde' ? 'Riga ' + L.c + ': ' + L.say : null; };
+function lineTick(dt) {
+  const w = cutLine, M = maskU; w.t += dt; if (w.t > 0.09) { w.t = 0; w.st = w.on ? lineState() : null; }
+  const L = w.st; w.a += ((L ? L.ghost ? 0.75 : 1 : 0) - w.a) * Math.min(1, dt * 9); if (w.a < 0.02 && !L) { M.lineC.value.w = 0; return; }
+  if (L) {
+    w.col.lerp(LINE[L.c], M.lineC.value.w > 0.02 ? Math.min(1, dt * 10) : 1); const E = rig.E; M.lineN.value.set(E[6], E[7], E[8], rig.z - logOff);
+    if (L.stop) M.lineS.value.set(L.stop[0], L.stop[1], L.stop[2], 1); else M.lineS.value.w = 0; if (L.clip) { M.lineK.value.x = L.clip[0] - logOff; M.lineK.value.y = L.clip[1]; } else M.lineK.value.y = 0; M.lineK.value.z = 0.35 + 0.6 * renderer.getPixelRatio();
+  }
+  M.lineC.value.set(w.col.r, w.col.g, w.col.b, w.a);
+}
 // ---------------------------------------------------------------- dito sulla motosega (menu, Comandi: Dito)
 // Un dito tiene l'impugnatura: il punto toccato resta sotto il dito, senza ritardo (vedi OP.trk in physics.js). Un secondo dito
 // sulla barra la gira attorno al primo: come tenerla con due mani. Quando la catena taglia, la distanza fra dito e motosega è la
@@ -4828,6 +4897,7 @@ function step(now) {
     camera.lookAt(center.lerp(look, k));
   }
   woodCam(dt, center);
+  lineTick(dt);
   if (camFix) { camera.position.fromArray(camFix, 0); camera.lookAt(camFix[3], camFix[4], camFix[5]); }
   if (bosco && (LOG.vertical || pz)) { bosco.unblock(camera.position, center); bosco.near(camera.position); if (!pz) woodTags(); }
   fingerRing();
@@ -4865,7 +4935,7 @@ window.__hap = () => haptics;
 window.__sx = () => screenX();
 window.__cam = (...v) => { camFix = v.length ? v : null; };
 window.__dust = dust; window.__zT = () => LOG.vertical ? axisHeight() : zTarget; window.__inc = () => incTarget; window.__gov = () => [frameMs, dens, densTop, dust.load, slowGpu]; window.__fing = finger; window.__grip = gripPx; window.__barPx = (x) => toPx(sawPt(barPt(x), fV[0])); window.__plPx = (x, y) => { const g = GRIP[1], c = Math.cos(rig.a), q = Math.sin(rig.a), X = x + g.x * c - g.y * q, Y = y + g.x * q + g.y * c; return toPx(LOG.vertical ? planeWorld(X, Y, g.z, fV[0]) : fV[0].set(X, cy + Y, rig.z + g.z)); }; window.__ppm = () => planePx().up;
-window.__wood = () => bosco; window.__om = () => [rtShadow, ombra]; window.__oper = oper; window.__tools = tools; window.__work = workC; window.__sawM = () => { barG.updateWorldMatrix(true, false); return barG.matrixWorld.clone(); }; window.__flee = () => flee; window.__psi = () => LOG.psi || 0; window.__opt = (dt) => operTick(dt, sawPt(barPt(0.16), fV[0]));
+window.__wood = () => bosco; window.__om = () => [rtShadow, ombra]; window.__oper = oper; window.__tools = tools; window.__work = workC; window.__line = () => cutLine.st; window.__sawM = () => { barG.updateWorldMatrix(true, false); return barG.matrixWorld.clone(); }; window.__flee = () => flee; window.__psi = () => LOG.psi || 0; window.__opt = (dt) => operTick(dt, sawPt(barPt(0.16), fV[0]));
 window.__go = (i) => goTree(bosco.trees[i]);
 window.__side = () => scout;
 window.__tags = () => [woodK, woodOn, [...$('#tags').children].map((b) => [b.textContent, b.hidden, b.style.transform])];
