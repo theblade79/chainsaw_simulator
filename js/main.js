@@ -19,6 +19,7 @@ import { forza } from './cunei.js';
 import { Lavoro } from './lavoro.js';
 import { Tiro } from './tiro.js';
 import { Prova } from './prova.js';
+import { legnoU, LEGNO_GLSL, LEGNO_VERT, LEGNO_MAIN, LEGNO_SPEC, fascioGeo, strappo, load as legnoTex, setAniso, PESI } from './legno.js';
 
 const $ = (s) => document.querySelector(s);
 // numero di versione (?v=… nell'indirizzo di questo file, messo da tools/versione.py nella copia su GitHub): lo stesso
@@ -55,13 +56,8 @@ const BARK = [
 // ripetizioni intere attorno al tronco: la foto si allarga o si stringe un po' ma non resta la riga di giunzione
 const barkRep = (k, r) => Math.max(1, Math.round(2 * Math.PI * r / BARK[k].tile));
 for (const b of BARK) b.tileV = b.tileV || b.tile;
-// legno d'abete appena tagliato: L* 78, a* 5, b* 22 (stima: l'abete rosso secco e piallato misura L* 80-85;
-// il legno fresco, umido e segato, è un po' più scuro). In RGB lineare: 0,70 0,51 0,32.
-// FRESH_CAL porta la texture della sezione (media lineare 0,579 0,418 0,207) a quel colore medio.
-const FRESH_CAL = new THREE.Color(0.70 / 0.579, 0.51 / 0.418, 0.32 / 0.207);
-// facce fresche dei tronchi d'abete nella foto dell'ambiente (sRGB): servono solo per dare alla corteccia interna
-// la stessa resa del legno rispetto alla foto
-const FRESH_PHOTO = [165, 143, 118];
+// Colore del legno appena tagliato: quello delle sezioni (tex/*_sez.jpg, riflettanza del legno verde; abete: L* 78, a* 5, b* 22,
+// stima: il legno secco e piallato misura L* 80-85, quello fresco, umido e segato, è un po' più scuro)
 
 // ---------------------------------------------------------------- renderer e scena
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -236,7 +232,7 @@ float hs1(float x) { return fract(sin(x * 127.1) * 43758.5453); }
 float vn1(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(hs1(i), hs1(i + 1.0), f); }`;
 // ---------------------------------------------------------------- solco: mappa del taglio di ogni piano
 // Atlante di 16 piani di taglio uno sopra l'altro (lo stesso ordine di slot.row): canale R = legno tolto dalla catena,
-// G = fibre strappate alla rottura. La corteccia sparisce solo dove la catena l'ha davvero attraversata.
+// G = fibre strappate alla rottura, B = pendenza lasciata dalla barra che oscilla, A = verso della barra (vedi legno.js). La corteccia sparisce solo dove la catena l'ha davvero attraversata.
 const MAXS = 16;
 // I valori sono creati ogni volta che una pianta abbattuta resta nel bosco (vedi freezeTree): lei si tiene i suoi
 const newMaskU = () => ({ maskTex: { value: null }, cutZ: { value: new Float32Array(MAXS).fill(99) }, nCut: { value: 0 },
@@ -274,9 +270,9 @@ function maskAtlas(N, G) {
   if (maskTex && maskN === N) { maskData.fill(0); maskTex.needsUpdate = true; return; }
   if (maskTex) maskTex.dispose();
   maskN = N;
-  maskData = new Uint8Array(N * N * MAXS * 2);
+  maskData = new Uint8Array(N * N * MAXS * 4);
   maskTex = new THREE.DataArrayTexture(maskData, N, N, MAXS);
-  maskTex.format = THREE.RGFormat;
+  maskTex.format = THREE.RGBAFormat;
   maskTex.type = THREE.UnsignedByteType;
   maskTex.minFilter = maskTex.magFilter = THREE.LinearFilter;
   maskTex.unpackAlignment = 1;
@@ -291,7 +287,7 @@ function syncMasks() {
   maskU.nVoid.value = Math.min(4, rig.voids.length);
   rig.voids.slice(0, 4).forEach((v, i) => { maskU.voidA.value[i].set(...v.A); maskU.voidB.value[i].set(...v.B); });
   // fusto a pezzi: l'ultima riga vale "tutto tagliato"; quando le righe finiscono ci passano i tagli completati più vecchi
-  if (pz && !pz.full) { pz.full = true; maskTex.addLayerUpdate(MAXS - 1); maskData.fill(255, (MAXS - 1) * maskN * maskN * 2); dirty = true; }
+  if (pz && !pz.full) { pz.full = true; maskTex.addLayerUpdate(MAXS - 1); const o = (MAXS - 1) * maskN * maskN * 4; for (let i = o; i < maskData.length; i += 4) { maskData[i] = 255; maskData[i + 1] = 0; maskData[i + 2] = 128; maskData[i + 3] = 150; } dirty = true; }
   if (pz) used.add(MAXS - 1);
   for (const s of rig.cuts) {
     if (s.atlas === MAXS - 1 && pz) continue;
@@ -307,10 +303,13 @@ function syncMasks() {
     dirty = true;
     // si rimanda alla scheda grafica solo il piano cambiato
     maskTex.addLayerUpdate(s.atlas);
-    const N = maskN, off = s.atlas * N * N * 2, c = s.cut;
+    const N = maskN, off = s.atlas * N * N * 4, c = s.cut, w = s.wave, d = s.dir;
     for (let i = 0; i < N * N; i++) {
-      maskData[off + 2 * i] = c[i] === 1 ? 255 : 0;
-      maskData[off + 2 * i + 1] = c[i] === 2 ? 255 : 0;
+      const o = off + 4 * i;
+      maskData[o] = c[i] === 1 ? 255 : 0;
+      maskData[o + 1] = c[i] === 2 ? 255 : 0;
+      maskData[o + 2] = w[i];
+      maskData[o + 3] = d[i];
     }
   }
   if (dirty) maskTex.needsUpdate = true;
@@ -329,10 +328,10 @@ bool splGone(vec2 h, float z) {
   return splB.w > 0.0 && dot(spl.xy, h) > spl.z && z > splB.x && z < spl.w - rag(h.y * spl.x - h.x * spl.y);
 #endif
 }
-vec2 maskAt(int k, vec2 p) {
+vec4 maskAt(int k, vec2 p) {
   vec2 uv = (p + gHalf) / (2.0 * gHalf);
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec2(0.0);
-  return texture(maskTex, vec3(uv, float(k))).rg;
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec4(0.0);
+  return texture(maskTex, vec3(uv, float(k)));
 }
 bool inVoid(vec3 p) {
   for (int i = 0; i < 4; i++) if (i < nVoid && dot(voidA[i].xyz, p) > voidA[i].w && dot(voidB[i].xyz, p) < voidB[i].w) return true;
@@ -474,17 +473,18 @@ ${FBM_GLSL}`)
     float zr = vLz - cutZ[k], tq = -vXY.x * cp.y + vXY.y * cp.x, sq = vXY.x * cp.x + vXY.y * cp.y;
     float ds = zr * cp.z - tq * cp.w, d = abs(ds) - kh, tp = tq * cp.z + zr * cp.w;
     if (d > chipW * 2.2) continue;
-    vec2 mk = maskAt(k, sq * cp.xy + tp * vec2(-cp.y, cp.x));
+    vec2 mk = maskAt(k, sq * cp.xy + tp * vec2(-cp.y, cp.x)).rg;
     // qui la catena non è passata: la corteccia è intera
     if (mk.r < 0.5 && mk.g < 0.5) continue;
     // dentro il solco la corteccia non c'è più
     if (d < 0.0) { if (mk.r >= 0.5) discard; continue; }
     // più scheggiature dove la catena esce dalla corteccia: dal lato del corpo macchina (x < 0) e sotto
-    float side = 0.45 + 0.7 * max(0.0, -cos(th)) + 0.8 * max(0.0, -sin(th));
-    float sd = step(0.0, ds) * 7.0 + cutZ[k] * 53.0;
-    float w = chipW * side * smoothstep(0.45, 0.8, vn2(vec2(th * rad / 0.012, sd))) * (0.7 + 0.6 * vn2(vec2(th * rad / 0.003, sd + 3.0)));
-    float c = (1.0 - smoothstep(w - 0.001, w, d)) * step(0.0008, w);
-    if (c > chip) { chip = c; rim = smoothstep(w - 0.003, w - 0.001, d); }
+    // e dove le placche sporgono (chiare nella foto); il bordo è rotto a pezzetti di 2-4 mm
+    float side = 0.45 + 0.5 * max(0.0, -cos(th)) + 0.5 * max(0.0, -sin(th)), u = th * rad;
+    float sd = step(0.0, ds) * 7.0 + cutZ[k] * 53.0, pla = textureLod(map, vMapUv * vec2(1.0, tileV), 2.5).g;
+    float w = chipW * 0.75 * side * smoothstep(0.40, 0.80, vn2(vec2(u / 0.011, sd)) * 0.75 + pla * 0.45) * (0.35 + 1.0 * vn2(vec2(u / 0.0042, sd + 3.0)));
+    float dd = d + (vn2(vec2(u, vLz) / 0.0022 + sd) - 0.5) * 0.0030, c = (1.0 - smoothstep(w - 0.0008, w, dd)) * step(0.0008, w);
+    if (c > chip) { chip = c; rim = smoothstep(w - 0.0032, w - 0.0008, dd); }
   }`)
       .replace('#include <map_fragment>', `
   vec3 BP = fell.z > 0.5 ? vec3(vXY.x * fell.y - vXY.y * fell.x, -vXY.x * fell.x - vXY.y * fell.y, fell.w - vLz) : vec3(vXY, vLz);
@@ -537,7 +537,12 @@ ${FBM_GLSL}`)
   }
   diffuseColor.rgb *= 1.0 - 0.35 * collar;
   // dentro: corteccia interna; sul bordo il gradino della corteccia fa ombra
-  diffuseColor.rgb = mix(diffuseColor.rgb, inner * (0.82 + 0.3 * vn2(vec2(th * rad, vLz) * 700.0)) * (1.0 - 0.45 * rim), chip);
+  // (lo strato interno si sfalda a scagliette lungo il tronco: toni diversi da una all'altra, più scuro verso fuori)
+  if (chip > 0.0) {
+    vec2 ip = vec2(th * rad, vLz); float la = vn2(ip * vec2(420.0, 130.0) + 5.0), lb = vn2(ip * vec2(1500.0, 420.0));
+    vec3 ic = mix(inner, vec3(dot(inner, vec3(0.3, 0.55, 0.15))), 0.25) * (0.34 + 0.42 * la + 0.30 * lb) * (1.0 - 0.55 * rim);
+    diffuseColor.rgb = mix(diffuseColor.rgb, ic, chip);
+  }
   // riga di taglio: dove il piano della barra incontra la corteccia. Larga almeno un pixel e mezzo anche da lontano
   if (lineC.w > 0.0) {
     float ld = dot(vXY, lineN.xy) + (vLz - lineN.w) * lineN.z, aw = fwidth(ld), lw = max(0.0024, lineK.z * aw), ph = fract(atan(vXY.y, vXY.x) * rad / 0.045);
@@ -547,7 +552,7 @@ ${FBM_GLSL}`)
     lineA *= lineC.w; diffuseColor.rgb = mix(diffuseColor.rgb, lineC.rgb, 0.9 * lineA);
   }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += lineC.rgb * lineA * 0.34;')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.55, chip);\n  roughnessFactor = max(roughnessFactor, moss);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.85, chip);\n  roughnessFactor = max(roughnessFactor, moss);')
       .replace('#include <normal_fragment_maps>', barkNormal() + '\n  normal = normalize(mix(normal, nonPerturbedNormal, max(chip * 0.85, knot * 0.7)));');
   };
   return m;
@@ -562,16 +567,15 @@ function dispData(im) {
   for (let i = 0; i < a.length; i++) a[i] = d[i * 4] / 255;
   return { w: c.width, h: c.height, a };
 }
-// Le foto di una specie si scaricano solo quando la si sceglie. Le sezioni di pino, castagno, frassino, ciliegio e platano
-// derivano dalle foto di abete, quercia e faggio (stessi anelli e segni della catena, colori della specie)
-const endNor = [], disp = [], endIm = [], barkIm = [], loading = [];
-const END_NOR = ['abete', 'faggio', 'quercia', 'abete', 'quercia', 'quercia', 'faggio', 'faggio'];
+// Le foto di una specie si scaricano solo quando la si sceglie. La sezione del legno (anelli, durame) è simulata, senza segni
+// di sega: quelli li mette legno.js nel verso vero della barra
+const disp = [], endIm = [], loading = [], fuU = [];
+setAniso(maxAniso);
 function loadSpecies(k) {
   if (loading[k]) return loading[k];
-  const n = NAMES[k], f = (s) => image(`tex/${s}`);
-  return (loading[k] = Promise.all([f(n + '_dsp.png'), f(n + '_end_col.jpg'), f(n + '_col.jpg'), f(n + '_nor.jpg'), f(n + '_rgh.jpg'), f(n + '_ao.jpg'), f(END_NOR[k] + '_end_nor.jpg')]).then(([d, e, b]) => {
-    disp[k] = dispData(d); endIm[k] = e; barkIm[k] = b;
-    endNor[k] = tex(`tex/${END_NOR[k]}_end_nor.jpg`, false, false);
+  const n = NAMES[k], f = (s) => image(`tex/${s}`), U = woodFaceU(k, 0.15);
+  return (loading[k] = Promise.all([f(n + '_dsp.png'), f(n + '_sez.jpg'), f(n + '_col.jpg'), f(n + '_nor.jpg'), f(n + '_rgh.jpg'), f(n + '_ao.jpg'), f('taglio_testa.jpg'), f('taglio_fianco.jpg'), f(U.corT.value.userData.url)]).then(([d, e]) => {
+    disp[k] = dispData(d); endIm[k] = e;
     barkMat[k] = shaded(makeBark(k));
   }).catch((e) => { loading[k] = null; throw e; }));
 }
@@ -580,161 +584,70 @@ const steel = new THREE.MeshStandardMaterial({ color: 0x8d9298, metalness: 1, ro
 const chainSteel = new THREE.MeshStandardMaterial({ color: 0x4a4d51, metalness: 1, roughness: 0.34, transparent: true });
 const darkSteel = new THREE.MeshStandardMaterial({ color: 0x3a3c3f, metalness: 0.8, roughness: 0.5 });
 
-// faccia del taglio: legno della specie al centro e anello di corteccia attorno, con lo spessore reale
+// ---------------------------------------------------------------- facce dei tagli (vedi legno.js)
+const woodFaceU = (k, r, more = {}) => legnoU({ k, name: NAMES[k], r, ring: BARK[k].ring, rel: BARK[k].relief, inner: BARK[k].inner, ...more });
+// forma liscia del fusto nel punto z del legno, per lo shader (vedi radiusAt); fusto abbattuto: girato e capovolto
+function shapeU(U, zw) {
+  const p = logShape.ph, h = pz ? pz.h0 - zw : zw;
+  U.shp.value.set(p[0], p[1], 0.004 * Math.sin(h * 9 + p[2]), pz ? -1 : 1); U.shA.value = pz ? pz.a0 : 0;
+}
+// testata vecchia: quella del tronco abbattuto da giorni e dei pali del cavalletto
 const faceCache = new Map();
-function faceMaterial(kind, r) {
+function faceMaterial(kind, r, zw = 0) {
   const key = kind + ':' + r;
-  if (faceCache.has(key)) return faceCache.get(key);
-  const S = 1024, c = document.createElement('canvas');
-  c.width = c.height = S;
-  const g = c.getContext('2d');
-  const rr = S / 2, rw = rr * (1 - BARK[kind].ring / r), ri = rw - rr * 0.003 / r, px = rr / r;
-  let sd = 1 + Math.round(r * 1e4) + kind * 97;
-  const rnd = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
-  g.save();
-  g.beginPath();
-  g.arc(rr, rr, rr, 0, Math.PI * 2);
-  g.clip();
-  // anello di corteccia: la stessa corteccia vista in sezione, più scura; dentro la corteccia interna (3 mm)
-  g.filter = 'brightness(0.62) saturate(0.9)';
-  g.drawImage(barkIm[kind], 0, 0, S, S);
-  g.filter = 'none';
-  g.beginPath();
-  g.arc(rr, rr, rw, 0, Math.PI * 2);
-  g.fillStyle = `rgb(${BARK[kind].inner.map((v) => Math.round(v * 0.75)).join(',')})`;
-  g.fill();
-  g.beginPath();
-  g.arc(rr, rr, ri, 0, Math.PI * 2);
-  g.clip();
-  g.drawImage(endIm[kind], rr - ri, rr - ri, ri * 2, ri * 2);
-  // Testata vecchia (tronco abbattuto da giorni): il legno all'aria si ossida e ingrigisce, con macchie di terra e
-  // linfa; asciugando si apre in crepe radiali dal bordo verso il centro; restano gli archi della motosega che l'ha
-  // tagliata (stime da foto di cataste)
-  g.globalCompositeOperation = 'saturation';
-  g.fillStyle = 'rgba(128,128,128,0.45)';
-  g.fillRect(0, 0, S, S);
-  g.globalCompositeOperation = 'multiply';
-  g.fillStyle = 'rgb(214,208,198)';
-  g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 14; i++) {
-    const x = rr + (rnd() - 0.5) * 2 * ri, y = rr + (rnd() - 0.5) * 2 * ri, R = (0.02 + 0.06 * rnd()) * px, gr = g.createRadialGradient(x, y, 0, x, y, R);
-    gr.addColorStop(0, `rgba(120,100,80,${0.25 + 0.3 * rnd()})`);
-    gr.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = gr;
-    g.fillRect(x - R, y - R, 2 * R, 2 * R);
+  let m = faceCache.get(key);
+  if (!m) {
+    const U = { ...woodFaceU(kind, r, { a: 0.31 + 0.17 * (kind % 4) }), rad: { value: r }, shp: { value: new THREE.Vector4() }, shA: { value: 0 } };
+    U.sem.value = (r * 37.7 + kind * 0.37) % 1;
+    m = new THREE.MeshStandardMaterial({ roughness: 0.9 }); m.userData.U = U; m.defines = { VECCHIO: 1 };
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vP; varying float vUp, vLato; varying vec3 vAx, vAy;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position.xy; vLato = normal.z; vAx = normalize(normalMatrix * vec3(1.0, 0.0, 0.0)); vAy = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));\n' + LEGNO_VERT);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float rad; varying vec2 vP; varying vec3 vAx, vAy;' + LEGNO_GLSL)
+        .replace('#include <map_fragment>', 'vec2 vH = vP; float aperto = 0.25, fondo = 1.0;' + LEGNO_MAIN + '\n  diffuseColor.rgb = wood;')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = wrg;')
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  normal = normalize(normal - (vAx * wsl.x + vAy * wsl.y) * 0.9);')
+        .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n  ' + LEGNO_SPEC);
+    };
+    shaded(m); faceCache.set(key, m);
   }
-  // archi della catena: un arco ogni passata, con bande appena più chiare o più scure
-  g.globalCompositeOperation = 'source-over';
-  const ax = rr - 1.8 * S, ay = rr + (rnd() - 0.5) * S;
-  for (let R = 1.8 * S - ri; R < 1.8 * S + ri; R += (0.002 + 0.004 * rnd()) * px) {
-    g.beginPath();
-    g.arc(ax, ay, R, -0.5, 0.5);
-    g.strokeStyle = rnd() < 0.5 ? 'rgba(255,245,230,0.05)' : 'rgba(60,40,20,0.06)';
-    g.lineWidth = 1 + 2 * rnd();
-    g.stroke();
-  }
-  // crepe radiali: partono dal bordo larghe 1-2,5 mm e si chiudono a cuneo verso il centro; dentro sono in ombra
-  const nc = 3 + Math.floor(rnd() * 5);
-  for (let i = 0; i < nc; i++) {
-    const a0 = rnd() * Math.PI * 2, r0 = ri * (0.2 + 0.45 * rnd()), w = (0.001 + 0.0015 * rnd()) * px, pts = [];
-    let aa = a0;
-    for (let t = 0; t <= 16; t++) {
-      const rad2 = ri - (ri - r0) * t / 16, ww = w * (1 - t / 16) ** 1.3 / 2 / rad2;
-      aa += (rnd() - 0.5) * 0.03;
-      pts.push([rad2, aa, ww]);
-    }
-    g.beginPath();
-    pts.forEach(([rad2, aa2, ww], j) => g[j ? 'lineTo' : 'moveTo'](rr + Math.cos(aa2 + ww) * rad2, rr + Math.sin(aa2 + ww) * rad2));
-    for (let j = pts.length - 1; j >= 0; j--) { const [rad2, aa2, ww] = pts[j]; g.lineTo(rr + Math.cos(aa2 - ww) * rad2, rr + Math.sin(aa2 - ww) * rad2); }
-    g.closePath();
-    g.fillStyle = 'rgba(52,36,22,0.82)';
-    g.fill();
-  }
-  g.restore();
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = maxAniso;
-  const m = new THREE.MeshStandardMaterial({ map: t, normalMap: endNor[kind], normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.88 });
-  shaded(m);
-  faceCache.set(key, m);
+  shapeU(m.userData.U, zw);
   return m;
-}
-
-// Facce appena tagliate. Colore: quello delle facce fresche della foto (taratura FRESH_CAL). Rilievo: le passate dei
-// denti lasciano righe parallele alla barra (una ogni ~0,7 mm, il truciolo di un dente) e l'avanzamento irregolare
-// lascia onde di qualche millimetro. Dove le ultime fibre si sono strappate (legamento) la superficie è sfibrata.
-const freshCache = new Map();
-function freshCanvas(kind, r) {
-  const key = kind + ':' + r;
-  if (freshCache.has(key)) return freshCache.get(key);
-  const S = 1024, c = document.createElement('canvas');
-  c.width = c.height = S;
-  const g = c.getContext('2d'), rr = S / 2, rb = rr * (1 - BARK[kind].ring / r), ri = rb - rr * 0.003 / r;
-  g.save();
-  g.beginPath();
-  g.arc(rr, rr, rr, 0, Math.PI * 2);
-  g.clip();
-  // corteccia in sezione, poi la corteccia interna (3 mm) e il legno
-  g.filter = 'brightness(0.6)';
-  g.drawImage(barkIm[kind], 0, 0, S, S);
-  g.filter = 'none';
-  g.beginPath();
-  g.arc(rr, rr, rb, 0, Math.PI * 2);
-  g.fillStyle = `rgb(${BARK[kind].inner.join(',')})`;
-  g.fill();
-  g.beginPath();
-  g.arc(rr, rr, ri, 0, Math.PI * 2);
-  g.clip();
-  g.drawImage(endIm[kind], rr - ri, rr - ri, ri * 2, ri * 2);
-  g.restore();
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = maxAniso;
-  const out = { t, rWood: r * (1 - BARK[kind].ring / r - 0.003 / r) };
-  freshCache.set(key, out);
-  return out;
-}
-// moltiplicatore per corteccia e corteccia interna nella sezione: la stessa resa del legno rispetto alla foto
-function photoGain(kind) {
-  const w = woodColor(0), ph = new THREE.Color().setRGB(...FRESH_PHOTO.map((v) => v / 255), THREE.SRGBColorSpace);
-  return new THREE.Color(FRESH_CAL.r * w.r / ph.r, FRESH_CAL.g * w.g / ph.g, FRESH_CAL.b * w.b / ph.b);
 }
 // faccia fresca del piano di taglio slot. wall: parete del solco ancora aperto (si vede solo dove la catena ha tolto
 // il legno); altrimenti faccia di un pezzo staccato, con la zona strappata dove il legno ha ceduto
-function freshMaterial(kind, r, slot, wall = false, piece = false) {
-  const MU = maskU, cv = freshCanvas(kind, r), key = kind + ':' + r + ':' + slot.atlas + ':' + wall + ':' + piece;
+function freshMaterial(kind, r, slot, wall = false, piece = false, lim = null) {
+  const MU = maskU, key = kind + ':' + r + ':' + slot.atlas + ':' + wall + ':' + piece + ':' + (lim || '');
   slot.fm = slot.fm || {};
   if (slot.fm[key]) return slot.fm[key];
-  const m = new THREE.MeshStandardMaterial({ map: cv.t, normalMap: endNor[kind], normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.9 });
-  const U = { row: { value: slot.atlas }, wall: { value: wall ? 1 : 0 }, rWood: { value: cv.rWood }, tint: { value: FRESH_CAL }, gain: { value: photoGain(kind) }, seed: { value: Math.abs(slot.z * 97.3) % 13 },
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.9 });
+  const U = { ...woodFaceU(kind, r, { tilt: slot.tilted && Math.abs(Math.sin(slot.phi)) > 0.3, chipTint: chipTintOf(kind) }), row: { value: slot.atlas }, wall: { value: wall ? 1 : 0 }, posa: { value: piece ? 0.2 : 1 }, zl: { value: new THREE.Vector2(...(lim || [-99, 99])) }, shp: { value: new THREE.Vector4() }, shA: { value: 0 },
     // orientamento del piano nello spazio del fusto, e quota locale del piano nella geometria
     pl: { value: slot.tilted ? new THREE.Vector4(Math.cos(slot.psi), Math.sin(slot.psi), Math.cos(slot.phi), Math.sin(slot.phi)) : new THREE.Vector4(1, 0, 1, 0) }, z0: { value: slot.z }, zs: { value: slot.tilted || piece ? 0 : slot.z } };
+  U.sem.value = Math.abs(slot.z * 97.3) % 1; shapeU(U, slot.z - logOff);
   if (piece) U.nVoid = { value: 0 };
   // fusto che si assottiglia: raggio in quel punto
-  if (slot.rs) { U.rad = { value: slot.rs }; U.rWood.value *= slot.rs / r; }
+  if (slot.rs) { U.rad = { value: slot.rs }; const q = U.corK.value, f = r / slot.rs; q.y = 1 - (1 - q.y) * f; q.z = 1 + (q.z - 1) * f; }
   m.userData.row = U.row;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, MU, U);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vP; varying float vZo; varying vec3 vAx, vAy;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position.xy; vZo = position.z; vAx = normalize(normalMatrix * vec3(1.0, 0.0, 0.0)); vAy = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));');
+      .replace('#include <common>', '#include <common>\nvarying vec2 vP; varying float vZo, vUp; varying vec3 vAx, vAy;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position.xy; vZo = position.z; vAx = normalize(normalMatrix * vec3(1.0, 0.0, 0.0)); vAy = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));\n' + LEGNO_VERT);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform float rad, rWood, seed, row, wall, z0, zs; uniform vec4 pl; uniform vec3 tint, gain; varying vec2 vP; varying float vZo; varying vec3 vAx, vAy;` + NOISE_GLSL + MASK_GLSL + `
-float stri(vec2 p, float fade) {
-  float fine = vn1(p.y / 0.0007 + vn1(p.x / 0.03 + seed) * 3.0) * 0.00004 * fade;
-  float band = vn1(p.y / 0.006 + seed * 3.0 + vn1(p.x / 0.08) * 0.6) * (0.4 + 0.6 * vn1(p.x / 0.05 + 5.0 + seed)) * 0.00018;
-  return fine + band;
-}`)
+uniform float rad, row, wall, posa, z0, zs; uniform vec2 zl; uniform vec4 pl; varying vec2 vP; varying float vZo; varying vec3 vAx, vAy;` + LEGNO_GLSL + MASK_GLSL)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-  vec2 mk = maskAt(int(row + 0.5), vP);
+  int lay = int(row + 0.5);
+  vec4 mk = maskAt(lay, vP);
   if (wall > 0.5 && mk.r < 0.5) discard;
   // punto nello spazio del fusto: H orizzontale, quota, normale del piano
   float sq = vP.x * pl.x + vP.y * pl.y, tq = -vP.x * pl.y + vP.y * pl.x, off = vZo - zs;
   vec3 pn = vec3(pl.y * pl.w, -pl.x * pl.w, pl.z);
   vec2 vH = sq * pl.xy + tq * pl.z * vec2(-pl.y, pl.x);
   vec3 p3 = vec3(vH, z0 + tq * pl.w) + pn * off;
-  if (splGone(vH, z0 + off)) discard;
+  if (p3.z < zl.x || p3.z > zl.y || splGone(vH, z0 + off)) discard;
   float open = 0.0, apex = 1.0;
   if (nVoid > 0) {
     if (inVoid(p3)) discard;
@@ -742,78 +655,35 @@ float stri(vec2 p, float fade) {
     if (inVoid(p3 - pn * sign(off) * 4.0 * kh)) open = 1.0;
     for (int i = 0; i < 4; i++) if (i < nVoid) apex = min(apex, max(abs(dot(voidA[i].xyz, p3) - voidA[i].w), abs(dot(voidB[i].xyz, p3) - voidB[i].w)));
   }`)
-      .replace('#include <map_fragment>', `#include <map_fragment>
-  diffuseColor.rgb *= length(vH) < rWood ? tint : gain;
-  // taglio inclinato: la catena lavora un po' lungo le fibre, che si vedono come righe nel verso della pendenza
-  diffuseColor.rgb *= 1.0 + 0.34 * abs(pl.w) * (vn2(vec2(sq / 0.0011, tq / 0.035) + seed) - 0.5) + 0.2 * abs(pl.w) * (vn2(vec2(sq / 0.005, tq / 0.09) + seed + 9.0) - 0.5);
-  float lig = step(0.5, mk.g + (vn2(vP / 0.003 + seed) - 0.5) * 0.5) * step(length(vH), rWood) * (1.0 - wall);
-  // fibre strappate: fasci un po' più chiari dove sporgono, buche più scure dove sono stati tirati via
-  diffuseColor.rgb *= mix(1.0, 0.86 + 0.24 * vn2(vec2(vP.x / 0.0015, vP.y / 0.004) + seed), lig);
+      .replace('#include <map_fragment>', `float aperto = posa * max(1.0 - wall, open), fondo = open > 0.5 ? apex : 1.0;` + LEGNO_MAIN + `
+  diffuseColor.rgb = wood;
   // dentro il solco aperto arriva poca luce
   diffuseColor.rgb *= 1.0 - 0.35 * wall * (1.0 - open);
   // in fondo alla tacca arriva meno luce
   diffuseColor.rgb *= 1.0 - 0.4 * open * (1.0 - smoothstep(0.0, 0.05, apex));
   // la faccia inclinata guarda in basso: la illumina soprattutto la luce rimandata dal legno chiaro del piano sotto
   diffuseColor.rgb *= 1.0 + 1.5 * open * abs(pl.w) * (1.0 - 0.6 * smoothstep(0.04, 0.16, apex));`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 1.0, lig);')
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-  float fd = 1.0 - smoothstep(0.3, 1.0, fwidth(vP.y / 0.0007)), e = 0.00015;
-  float sy = (stri(vP + vec2(0.0, e), fd) - stri(vP - vec2(0.0, e), fd)) / (2.0 * e), sx = (stri(vP + vec2(e, 0.0), fd) - stri(vP - vec2(e, 0.0), fd)) / (2.0 * e);
-  vec2 tn = vec2(vn2(vec2(vP.x / 0.0012, vP.y / 0.003) + seed) - 0.5, vn2(vec2(vP.x / 0.0012, vP.y / 0.003) + seed + 31.0) - 0.5) * 0.7;
-  normal = normalize(normal - (vAx * sx + vAy * sy) * (1.0 - lig) + (vAx * tn.x + vAy * tn.y) * lig);`);
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = wrg;')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  normal = normalize(normal - vAx * wsl.x - vAy * wsl.y);')
+      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n  ' + LEGNO_SPEC);
   };
   slot.fm[key] = m;
   return m;
 }
-// schegge del legamento: fasci di fibre tirati fuori da una faccia (sull'altra resta la buca). Lunghezze a
-// distribuzione log-normale con mediana 4 mm (1,5-25 mm), larghe 1-3 mm: stime da foto di tagli finiti a strappo
-const splinterGeo = (() => {
-  const g = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5), a = g.attributes.position;
-  for (let i = 0; i < a.count; i++) if (a.getZ(i) > 0.5) a.setXYZ(i, a.getX(i) * 0.25 + 0.08, a.getY(i) * 0.3, 1);
-  g.computeVertexNormals();
-  return g;
-})();
-const toothGeo = (() => {
-  const g = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5), a = g.attributes.position;
-  for (let i = 0; i < a.count; i++) if (a.getZ(i) > 0.5) a.setXYZ(i, a.getX(i) * 0.6, a.getY(i) * 0.6, a.getX(i) > 0 ? 1 : 0.8);
-  g.computeVertexNormals();
-  return g;
-})();
-function splinters(slot, parent, y0, z0, dir, side, mat) {
+// fibre strappate alla fine del taglio, o dalla cerniera quando la pianta va giù (vedi strappo in legno.js)
+function splinters(slot, parent, y0, z0, dir, side) {
   let s = Math.floor((slot.z + 7) * 1e5) + side * 7919;
   const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
   // solo nel legno: la corteccia non si sfibra così
-  const rW = rig.r - BARK[kind].ring - 0.003, cells = [];
+  const rW = (slot.rs || rig.r) - BARK[kind].ring - 0.003, cells = [];
   for (let k = 0; k < slot.cut.length; k++) if (slot.cut[k] === 2) {
     const x = -slot.G + ((k % slot.N) + 0.5) * slot.hc, y = -slot.G + (Math.floor(k / slot.N) + 0.5) * slot.hc;
     if (Math.hypot(x, y) < rW) cells.push([x, y]);
   }
-  const area = cells.length * slot.hc * slot.hc, n = Math.min(slot.hinge ? 1600 : 600, Math.round(area * 1e4 * (slot.hinge ? 16 : 4)));
-  if (!n) return;
-  // i fasci vicini si strappano a lunghezze simili: ciuffi larghi ~1,5 cm
-  const f1 = rnd() * 6, f2 = rnd() * 6, bunch = (x, y) => 0.9 * (Math.sin(x * 260 + f1) * Math.sin(y * 230 + f2) + Math.sin(x * 410 - y * 330 + f2) * 0.6 + Math.sin(y * 560 + x * 90 + f1) * 0.5);
-  const hd = tree ? tree.d : [1, 0];
-  let q0 = 1, q1 = -1;
-  for (const [x, y] of cells) { const q = x * hd[0] + y * hd[1]; q0 = Math.min(q0, q); q1 = Math.max(q1, q); }
-  if (slot.hinge) { mat = new THREE.MeshPhysicalMaterial({ color: mat.color.clone().multiply(new THREE.Color(1.6, 1.4, 1.1)), roughness: 1, specularIntensity: 0.2 }); }
-  const m = new THREE.InstancedMesh(slot.hinge ? toothGeo : splinterGeo, mat, n), d = new THREE.Object3D();
-  for (let k = 0; k < n; k++) {
-    const [x, y] = cells[Math.floor(rnd() * cells.length)], gauss = Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(6.2832 * rnd());
-    // cerniera di una pianta (ceppo del video "Plunge Cut Trigger"): denti squadrati fitti, cortissimi verso la tacca e
-    // di 1-3 cm verso il dietro, a ciuffi; una fibra su cento circa esce lunga 5-14 cm. Restano soprattutto sul ceppo
-    let L = Math.min(0.025, Math.max(0.0015, 0.004 * Math.exp(0.6 * gauss)));
-    if (slot.hinge) {
-      const u = (q1 - (x * hd[0] + y * hd[1])) / Math.max(q1 - q0, 1e-3);
-      L = rnd() < 0.012 && dir > 0 ? 0.05 + 0.09 * rnd() : Math.min(0.04, (dir > 0 ? 0.003 + 0.013 * u : 0.002 + 0.006 * (1 - u)) * Math.exp(0.35 * gauss + 0.55 * bunch(x, y)));
-    }
-    d.position.set(x + (rnd() - 0.5) * slot.hc, y0 + y + (rnd() - 0.5) * slot.hc, z0);
-    d.rotation.set((rnd() - 0.5) * 0.3, (dir < 0 ? Math.PI : 0) + (rnd() - 0.5) * 0.3, rnd() * Math.PI);
-    d.scale.set(slot.hinge ? 0.0025 + 0.003 * rnd() : 0.001 + rnd() * 0.002, slot.hinge ? 0.0018 + 0.0015 * rnd() : 0.0003 + rnd() * 0.0005, L);
-    d.updateMatrix();
-    m.setMatrixAt(k, d.matrix);
-  }
-  m.castShadow = true;
-  parent.add(m);
+  if (!cells.length) return;
+  // appena strappato il legno è più chiaro e carico di quello segato
+  const w = woodColor(kind), col = new THREE.Color(w.r * 1.7, w.g * 1.6, w.b * 1.36);
+  parent.add(...strappo({ cells, ok: (x, y) => { const k = slot.index(x, y); return k >= 0 && slot.cut[k] === 2 && Math.hypot(x, y) < rW; }, hinge: !!slot.hinge, dir, hd: tree ? tree.d : [1, 0], rnd, y0, z0, col, hc: slot.hc }));
 }
 // ---------------------------------------------------------------- tronco: forma irregolare e corteccia in rilievo
 function sampleDisp(kind, u, v) {
@@ -977,7 +847,7 @@ function wedgeMesh(v) {
     const f = new THREE.BufferGeometry(), w = woodColor(kind);
     f.setAttribute('position', new THREE.Float32BufferAttribute([ra[0], ra[N], rb[N], ra[0], rb[N], rb[0]].flat(), 3));
     f.computeVertexNormals();
-    g.add(new THREE.Mesh(f, new THREE.MeshStandardMaterial({ color: new THREE.Color(w.r * FRESH_CAL.r, w.g * FRESH_CAL.g, w.b * FRESH_CAL.b), roughness: 0.95, side: THREE.DoubleSide })));
+    g.add(new THREE.Mesh(f, new THREE.MeshStandardMaterial({ color: w, roughness: 0.95, side: THREE.DoubleSide })));
   }
   return g;
 }
@@ -1475,22 +1345,24 @@ function buildSegment(s, parent, oy, oz, moving = false) {
   const side = new THREE.Mesh(sideGeometry(k, r, s.z0 + oz, s.z1 + oz, oz), mat);
   side.position.y = oy;
   parent.add(side);
-  const wood = woodColor(k), splMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(wood.r * FRESH_CAL.r * 1.08, wood.g * FRESH_CAL.g * 1.08, wood.b * FRESH_CAL.b * 1.08), roughness: 0.85 });
   for (const [z, dir, slot] of [[s.z0, -1, s.slot0], [s.z1, 1, s.slot1]]) {
     const c = new THREE.Mesh(capGeometry(k, r, z + oz, dir, oz), slot ? freshMaterial(k, r, slot) : faceMaterial(k, r));
     c.position.y = oy;
     c.userData.top = LOG.vertical && z > LOG.end - 1e-6;
     parent.add(c);
-    if (slot && slot.torn > 0) splinters(slot, parent, oy, z + oz, dir, dir > 0 ? 1 : 0, splMat);
+    if (slot && slot.torn > 0) splinters(slot, parent, oy, z + oz, dir, dir > 0 ? 1 : 0);
   }
   // solchi non ancora completati dentro questo tratto: le due pareti e il fondo del taglio
   for (const slot of rig.cuts) {
     if (slot.tilted) {
-      // i tagli inclinati si disegnano una volta sola, col tratto in cima
-      if (s.z1 < LOG.end - 1e-6) continue;
-      const holder = onPlane(new THREE.Group(), slot);
-      for (const dir of [-1, 1]) { const c = new THREE.Mesh(tiltedCap(k, r, slot, -dir * KH, dir), freshMaterial(k, r, slot, true)); c.userData.air = facesAir(slot, dir); holder.add(c); }
-      const fl = slot.floor = new THREE.Mesh(new THREE.BufferGeometry(), kerfFloorMat);
+      // i tagli inclinati si disegnano una volta sola, col tratto in cima. Finito il taglio di abbattimento, quel che sta sotto
+      // (l'ultimo pezzo della faccia inclinata, fino al fondo della tacca) resta sul ceppo
+      const F = tree && tree.slot && !tree.slot.tilted ? tree.slot.z : null, top = s.z1 > LOG.end - 1e-6, stump = F != null && Math.abs(s.z1 - F + KH) < 1e-6;
+      if (!top && !stump) continue;
+      const zl = F == null ? null : stump ? [-99, F - KH] : [F + KH, 99], holder = onPlane(new THREE.Group(), slot);
+      for (const dir of [-1, 1]) { const c = new THREE.Mesh(tiltedCap(k, r, slot, -dir * KH, dir), freshMaterial(k, r, slot, true, false, zl)); c.userData.air = facesAir(slot, dir); holder.add(c); }
+      const fl = new THREE.Mesh(new THREE.BufferGeometry(), kerfFloorMat);
+      fl.userData.zl = zl; fl.userData.twin = slot.floor; slot.floor = fl;
       fl.frustumCulled = false;
       holder.add(fl);
       parent.add(holder);
@@ -1515,34 +1387,50 @@ function buildSegment(s, parent, oy, oz, moving = false) {
   }
 }
 // fondo del solco: il contorno fra legno intero e legno tolto (marching squares sulla mappa), alto quanto il solco
+// (i denti lo grattano lungo le fibre: striature fitte e disuguali da una parete all'altra, in ombra; colore della specie)
 const kerfFloorMat = new THREE.MeshStandardMaterial({ color: 0x8a6a48, roughness: 1, side: THREE.DoubleSide });
+kerfFloorMat.onBeforeCompile = (sh) => {
+  sh.uniforms.vnT = { value: noiseTile() };
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vQ;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvQ = vec3(position.x * -normal.y + position.y * normal.x, position.z, dot(position.xy, normal.xy));');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vQ;' + VN_GLSL).replace('#include <map_fragment>', `
+  float k1 = vn2(vec2(vQ.x / 0.0007, vQ.y / 0.009)), k2 = vn2(vec2(vQ.x / 0.0026 + 9.0, vQ.y / 0.014)), k3 = vn2(vec2(vQ.x / 0.012, vQ.z / 0.006 + 4.0));
+  diffuseColor.rgb *= (0.50 + 0.50 * k1) * (0.72 + 0.48 * k2) * (0.80 + 0.35 * k3) * mix(0.62, 1.0, smoothstep(0.0, 0.0016, ${KH.toFixed(5)} - abs(vQ.y)));`)
+    .replace('#include <normal_fragment_maps>', 'normal = normalize(normal + vec3((k1 - 0.5) * 0.5 + (k2 - 0.5) * 0.5, 0.0, 0.0));');
+};
 function kerfFloor(slot) {
   if (!slot.floor || slot.floorVer === slot.ver) return;
   slot.floorVer = slot.ver;
-  const { N, G, hc, cut, inside } = slot, pos = [], nor = [];
-  const solid = (i, j) => i >= 0 && j >= 0 && i < N && j < N && inside[i * N + j] === 1 && cut[i * N + j] === 0;
-  const kerf = (i, j) => i >= 0 && j >= 0 && i < N && j < N && cut[i * N + j] === 1;
-  const X = (j) => -G + (j + 0.5) * hc;
-  const seg = (ax, ay, bx, by) => {
-    pos.push(ax, ay, -KH, bx, by, -KH, bx, by, KH, ax, ay, -KH, bx, by, KH, ax, ay, KH);
-    const l = Math.hypot(bx - ax, by - ay) || 1, nx = (by - ay) / l, ny = (ax - bx) / l; for (let q = 0; q < 6; q++) nor.push(nx, ny, 0);
-  };
+  const { N, G, hc, cut, inside, E } = slot, at = (i, j) => i >= 0 && j >= 0 && i < N && j < N ? i * N + j : -1;
+  const solid = (i, j) => { const k = at(i, j); return k >= 0 && inside[k] === 1 && cut[k] === 0; };
+  const kerf = (i, j) => { const k = at(i, j); return k >= 0 && cut[k] === 1; };
+  const X = (j) => -G + (j + 0.5) * hc, S = [];
+  // verso della parete in quel punto: dalla parte dove c'è meno legno, su una finestra di 1 cm (il contorno fa gradini di una cella)
+  const facing = (i, j) => { let x = 0, y = 0; for (let a = -2; a <= 3; a++) for (let b = -2; b <= 3; b++) if (solid(i + a, j + b)) { x -= b - 0.5; y -= a - 0.5; } const l = Math.hypot(x, y); return l > 1e-6 ? [x / l, y / l] : null; };
   for (let i = -1; i < N; i++) for (let j = -1; j < N; j++) {
     const a = solid(i, j), b = solid(i, j + 1), c = solid(i + 1, j + 1), d = solid(i + 1, j);
     const idx = (a ? 1 : 0) | (b ? 2 : 0) | (c ? 4 : 0) | (d ? 8 : 0);
     if (idx === 0 || idx === 15) continue;
     // solo dove dall'altra parte c'è il solco (non l'aria fuori dal tronco: lì c'è già la corteccia)
     if (!(kerf(i, j) || kerf(i, j + 1) || kerf(i + 1, j + 1) || kerf(i + 1, j))) continue;
-    const x0 = X(j), y0 = X(i), h = hc / 2;
+    const x0 = X(j), y0 = X(i), h = hc / 2, n = facing(i, j);
     const B = [x0 + h, y0], R = [x0 + hc, y0 + h], T = [x0 + h, y0 + hc], L = [x0, y0 + h];
     const e = { 1: [L, B], 2: [B, R], 3: [L, R], 4: [R, T], 5: [L, T, B, R], 6: [B, T], 7: [L, T], 8: [T, L], 9: [T, B], 10: [B, L, R, T], 11: [T, R], 12: [R, L], 13: [R, B], 14: [B, L] }[idx];
-    for (let q = 0; q < e.length; q += 2) seg(e[q][0], e[q][1], e[q + 1][0], e[q + 1][1]);
+    for (let q = 0; q < e.length; q += 2) S.push([...e[q], ...e[q + 1], n]);
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  slot.floor.geometry.dispose();
-  slot.floor.geometry = g;
+  for (let f = slot.floor; f; f = f.userData.twin) {
+    const pos = [], nor = [], zl = f.userData.zl;
+    for (let [ax, ay, bx, by, n] of S) {
+      // la faccia davanti è quella verso l'aria
+      if (n && n[0] * (by - ay) + n[1] * (ax - bx) < 0) [ax, ay, bx, by] = [bx, by, ax, ay];
+      if (zl) { const z = (E[2] * (ax + bx) + E[5] * (ay + by)) / 2 + slot.z; if (z < zl[0] || z > zl[1]) continue; }
+      pos.push(ax, ay, -KH, bx, by, -KH, bx, by, KH, ax, ay, -KH, bx, by, KH, ax, ay, KH);
+      const l = Math.hypot(bx - ax, by - ay) || 1, nx = n ? n[0] : (by - ay) / l, ny = n ? n[1] : (ax - bx) / l; for (let q = 0; q < 6; q++) nor.push(nx, ny, 0);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    f.geometry.dispose(); f.geometry = g;
+  }
 }
 // ---------------------------------------------------------------- pianta in piedi: fusto alto e chioma
 // Sopra la zona della fisica (fino a 1,6 m) il fusto continua fino alla cima con la stessa corteccia, rastremato fino a
@@ -1810,7 +1698,7 @@ function freezeTree() {
   root.userData.near = [];
   root.traverse((o) => {
     if (!o.isMesh) return;
-    if (o.isInstancedMesh && (o.geometry === toothGeo || o.geometry === splinterGeo)) return root.userData.near.push(o);
+    if (o.geometry === fascioGeo || o.userData.fili) return root.userData.near.push(o);
     const g = o.geometry, N = mobile ? 128 : 208, rows = g.attributes.lz && g.index ? g.attributes.lz.count / (N + 1) : 0;
     if (rows < 8 || rows % 1 || g.index.count !== (rows - 1) * N * 6) return;
     const ix = [];
@@ -1988,7 +1876,7 @@ function clipMesh(o, root, P, keep) {
   const h = new THREE.BufferGeometry();
   names.forEach((nm, q) => { const a = A[q], arr = new a.array.constructor(a.array.length + add[q].length); arr.set(a.array); arr.set(add[q], a.array.length); h.setAttribute(nm, new THREE.BufferAttribute(arr, a.itemSize, a.normalized)); });
   h.setIndex(idx);
-  if (g !== splinterGeo && g !== toothGeo) g.dispose();
+  if (g !== fascioGeo) g.dispose();
   o.geometry = h;
 }
 const slantCut = () => tree && tree.slot && tree.slot.tilted ? tree.slot : null;
@@ -2006,10 +1894,10 @@ function buildSlant(segs) {
   if (!tree.felled) part(fallLog, 1);
 }
 function buildLog() {
-  logs.traverse((o) => o.geometry && o.geometry !== splinterGeo && o.geometry !== toothGeo && o.geometry.dispose());
+  logs.traverse((o) => o.geometry && o.geometry !== fascioGeo && o.geometry.dispose());
   logs.clear();
   // la parte che cade si ridisegna finché è attaccata; caduta, resta com'è
-  if (!tree || !tree.felled) { fallLog.traverse((o) => o.geometry && o.geometry !== splinterGeo && o.geometry !== toothGeo && o.geometry.dispose()); fallLog.clear(); }
+  if (!tree || !tree.felled) { fallLog.traverse((o) => o.geometry && o.geometry !== fascioGeo && o.geometry.dispose()); fallLog.clear(); }
   for (const s of rig.cuts) s.floor = null;
   if (pz && !pz.footGone) pz.butt.removeFromParent();
   syncMasks();
@@ -2040,6 +1928,10 @@ function updateKerfs(dt) {
   kerfClock = 0;
   for (const s of rig.cuts) if (!s.sep) kerfFloor(s);
 }
+// colore dei trucioli rispetto a quelli d'abete della piastrella
+function chipTintOf(k) { if (!endIm[0]) return new THREE.Color(1, 1, 1); const a = dryWood(0), b = dryWood(k); return new THREE.Color(b.r / a.r, b.g / a.g, b.b / a.b); }
+// legno rotto o ridotto a trucioli: asciutto e senza cavità, più chiaro e meno carico della faccia segata (vedi scripts/sezioni.py)
+function dryWood(k) { const c = woodColor(k), f = (v) => (v / 0.93) ** (1 / 1.3); return new THREE.Color(f(c.r), f(c.g), f(c.b)); }
 function woodColor(k) {
   const c = document.createElement('canvas');
   c.width = c.height = 8;
@@ -2051,7 +1943,7 @@ function woodColor(k) {
   return new THREE.Color().setRGB(r / 64 / 255, gg / 64 / 255, b / 64 / 255, THREE.SRGBColorSpace);
 }
 function clearPieces() {
-  for (const p of pieces) { p.group.traverse((o) => o.geometry && o.geometry !== splinterGeo && o.geometry !== toothGeo && o.geometry.dispose()); scene.remove(p.group); }
+  for (const p of pieces) { p.group.traverse((o) => o.geometry && o.geometry !== fascioGeo && o.geometry.dispose()); scene.remove(p.group); }
   pieces = [];
 }
 // colori e nodi del legno per i materiali
@@ -2061,11 +1953,11 @@ function woodUniforms() {
   knotGrid();
   // legno dei nodi: quello della testata vecchia, più scuro e ingrigito
   // il legno dei rami è più denso e resinoso: bruno-rossiccio scuro
-  { const w = woodColor(kind); barkMat[kind].userData.knotCol.value.setRGB(w.r * 0.36, w.g * 0.27, w.b * 0.19); }
-  barkMat[kind].userData.inner.value.copy(photoGain(kind)).multiply(new THREE.Color().setRGB(...BARK[kind].inner.map((v) => v / 255), THREE.SRGBColorSpace));
+  { const w = woodColor(kind); barkMat[kind].userData.knotCol.value.setRGB(w.r * 0.355, w.g * 0.31, w.b * 0.24); }
+  { const w = woodColor(kind); kerfFloorMat.color.setRGB(w.r * 0.90, w.g * 0.79, w.b * 0.66); }
+  barkMat[kind].userData.inner.value.setRGB(...BARK[kind].inner.map((v) => v / 255), THREE.SRGBColorSpace);
   // la segatura delle altre specie ha il colore del loro legno in proporzione a quella d'abete
-  const w0 = woodColor(0), wk = woodColor(kind);
-  dust.reset(dust.wood = new THREE.Color(wk.r / w0.r, wk.g / w0.g, wk.b / w0.b));
+  dust.reset(dust.wood = chipTintOf(kind));
   // trucioli di corteccia: la corteccia è circa 2·spessore/raggio della sezione
   dust.barkFrac = clamp2(2 * BARK[kind].ring / rad, 0, 0.3);
   dust.barkCol.setRGB(...[[0.13, 0.085, 0.055], [0.11, 0.105, 0.095], [0.075, 0.058, 0.04], [0.14, 0.075, 0.045], [0.11, 0.085, 0.06], [0.17, 0.15, 0.11], [0.1, 0.07, 0.05], [0.24, 0.22, 0.18]][kind]);
@@ -2197,12 +2089,11 @@ function pzCap(z, dir, oz) {
 function pzSegment(s, parent, oz, moving) {
   const side = new THREE.Mesh(pzSide(s.z0, s.z1, oz), barkMat[kind]);
   parent.add(side);
-  const w = woodColor(kind), splMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(w.r * FRESH_CAL.r * 1.08, w.g * FRESH_CAL.g * 1.08, w.b * FRESH_CAL.b * 1.08), roughness: 0.85 });
   for (const [z, dir, slot] of [[s.z0, -1, s.slot0], [s.z1, 1, s.slot1]]) {
     if (!slot && dir > 0) { pz.butt.position.set(0, 0, logOff + oz); parent.add(pz.butt); continue; }
     if (slot) slot.rs = slot.rs || pzR(slot.z);
     parent.add(new THREE.Mesh(pzCap(z, dir, oz), slot ? freshMaterial(kind, rad, slot) : faceMaterial(kind, rad)));
-    if (slot && slot.torn > 0) splinters(slot, parent, 0, z + oz, dir, dir > 0 ? 1 : 0, splMat);
+    if (slot && slot.torn > 0) splinters(slot, parent, 0, z + oz, dir, dir > 0 ? 1 : 0);
   }
   for (const slot of rig.cuts) {
     if (slot.sep || slot.z <= s.z0 || slot.z >= s.z1) continue;
@@ -2334,6 +2225,8 @@ async function startPz() {
   moving = true; stop(); closePanels();
   $('#fade').classList.add('on');
   await new Promise((ok) => setTimeout(ok, 270));
+  // chi taglia si era allontanato: ora torna al fusto (se restava 'in ritirata' teneva il gas chiuso e il taglio automatico non partiva)
+  flee = null; camSpot = null;
   const T = tree, t = bosco.active, l = Math.hypot(T.d[0], T.d[1]) || 1, d = [T.d[0] / l, T.d[1] / l], H = TREE.H, MU = maskU, up = upU.value.clone();
   // il piede vero (faccia del taglio, fibre strappate, bordo della tacca) finisce poco sopra la tacca
   let top = T.slot && T.slot.tilted ? T.slot.z + rad * 1.05 * T.slant : T.hb;
@@ -3583,7 +3476,7 @@ function makeSlab() {
     pos.push(d[0] * q - d[1] * y, d[1] * q + d[0] * y, z); uv.push(y / 0.12, z / 0.9); lz.push(z);
     if (i < NX && j < NZ) { const a = j * (NX + 1) + i; ix.push(a, a + 1, a + NX + 1, a + 1, a + NX + 2, a + NX + 1); }
   }
-  const w = woodColor(kind), col = new THREE.Color(w.r * FRESH_CAL.r * 2.3, w.g * FRESH_CAL.g * 2.05, w.b * FRESH_CAL.b * 1.7);
+  const w = dryWood(kind), col = new THREE.Color(w.r * 2.3, w.g * 2.05, w.b * 1.7);
   for (const slab of [true, false]) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('lz', new THREE.Float32BufferAttribute(lz, 1));
@@ -3688,8 +3581,8 @@ function makeFibres(slot) {
   const cells = [];
   for (let k = 0; k < slot.inside.length; k++) if (slot.inside[k] && !slot.cut[k]) cells.push(k);
   fib = [];
-  const w = woodColor(kind);
-  fibres.material.color.setRGB(w.r * FRESH_CAL.r * 1.1, w.g * FRESH_CAL.g * 1.1, w.b * FRESH_CAL.b * 1.1);
+  const w = dryWood(kind);
+  fibres.material.color.setRGB(w.r * 1.1, w.g * 1.1, w.b * 1.1);
   for (let i = 0; i < FN && cells.length; i++) { const p = slot.at(cells[Math.floor(rand() * cells.length)]); fib.push({ x: p[0], y: p[1], a: rand() * 3.14, w: 0.003 + 0.004 * rand(), lim: 0.004 + 0.012 * rand() ** 2, on: true }); }
 }
 function updateFibres() {
@@ -4751,7 +4644,7 @@ function step(now) {
   // tronco; senza, i ramponi restavano appesi e la barra scendeva pianissimo
   if (!LOG.vertical && !auto && !arm.on && !F1 && rig.bodyT > 0 && jy < -0.1 && Math.abs(jx) < 0.12) u.jx = -0.5 * Math.abs(jy);
   // chi taglia se ne va e si porta via la motosega: anche quella della fisica esce dal taglio, dritta lungo la barra
-  if (flee && flee.t > RIT.react && !(flee.free && held2) && (rig.inLog() || rig.touch)) { Object.assign(u, { jx: -1, jy: 0, th: 0, live: 0, wT: 0 }); u.trk = null; }
+  if (LOG.vertical && flee && flee.t > RIT.react && !(flee.free && held2) && (rig.inLog() || rig.touch)) { Object.assign(u, { jx: -1, jy: 0, th: 0, live: 0, wT: 0 }); u.trk = null; }
   if (window.__u) Object.assign(u, window.__u); // solo per le prove automatiche
   if (auto && (kx || ky || ta || held2 || tilt)) stop();
   // taglio automatico: barra dritta e giù appena la catena è a pieni giri. Come fa chi taglia di mestiere, la spinta
@@ -5050,14 +4943,14 @@ window.__filo = { stato: () => [!!filo, filoOk, aspetta.size], prova: (d, t) => 
 window.__tags = () => [woodK, woodOn, [...$('#tags').children].map((b) => [b.textContent, b.hidden, b.style.transform])];
 window.__info = () => renderer.info.render; window.__ren = renderer; window.__sc = scene;
 window.__scene = (n) => { sceneName = n; reset(); };
-window.__rig = () => rig;
+window.__rig = () => rig; window.__saw = () => saw; window.__pesi = PESI.value;
 window.__slide = () => ({ stallT, held, logOff, slidePending: slidePending && slidePending.t, slide, start: LOG.start, end: LOG.end, cuts: rig.cuts.map((c) => +c.z.toFixed(3)) });
 window.__audio = () => ({ actx, master, engine, cutMix });
 window.__walk = (raw) => raw ? walk : { p: walk.p.map((v) => +v.toFixed(2)), yaw: +walk.yaw.toFixed(2), a: [bosco.active.x, bosco.active.z, bosco.active.d], near: walk.near && bosco.trees.indexOf(walk.near) };
 window.__arm = () => arm;
 window.__hand = hand;
 window.__pz = () => pz;
-window.__startPz = () => startPz();
+window.__startPz = () => startPz(); window.__stato = () => JSON.stringify({ auto, autoLift, throttle, flee: !!flee, camAuto, moving, woodOn, step3, ready, slide: !!slide, stall: stallT, x: rig.x, y: rig.y, th: rig.th, u: rig.uLast });
 window.__treeH = () => TREE.H;
 window.__aim = () => [rig.a - LOG.psi, rig.st || 0, aTarget];
 window.__pads = () => sticks;

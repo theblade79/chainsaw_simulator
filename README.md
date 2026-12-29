@@ -57,6 +57,12 @@ Simulatore in tempo reale del taglio di tronchi con una motosega Stihl 044, in t
   - *Nel taglio:* verso il legno la distanza del dito è la spinta (tutta la forza a 50 pixel) e quella del secondo dito è la leva; lungo la barra e verso l'uscita la motosega resta sotto il dito, tenuta con 150 N (220 col corpo dietro). Se il corpo tocca la corteccia mentre si preme, arretra a 6 cm/s seguendo la curva del tronco.
   - *Lasciata:* su un tronco coricato aspetta che la catena si fermi e si posa sul legno, girandogli attorno se era di fianco o sotto. Il cursore POSIZIONE la solleva, la sposta e la riappoggia; lungo il fusto abbattuto taglia i rami che incontra. Con la pianta in piedi resta dov'è.
   - *Vista:* sta ferma mentre si taglia e dopo aver lasciato; si sposta solo se la motosega sta per uscire dall'immagine.
+- **Interno del legno:** ogni punto della faccia tagliata ricorda in che direzione era la barra quando la catena è passata di lì, e quanto oscillava in mano a chi taglia. Da lì vengono i solchi dei denti, a ventaglio come sui ceppi veri, e le piccole onde del piano.
+  - *Rilievo fine:* da scansioni di teste segate (ambientCG, CC0) ricucite in una piastrella senza ripetizioni visibili, girata punto per punto nel verso della barra.
+  - *Anelli:* calcolati, diversi per specie (legno primaticcio e tardivo, durame, raggi); la corteccia in sezione viene dalle stesse scansioni. Le teste vecchie dei tronchi sono ingrigite, con le crepe dell'essiccazione, diverse da un capo all'altro.
+  - *Cerniera e strappi:* schegge a fasci, fibre lunghe piegate e peli; sulle facce rivolte in su restano trucioli e polvere; attorno al taglio la corteccia è sbeccata.
+  - *Confronto con fotogrammi di un ceppo vero:* contrasto della luminanza a passi da 0,6 a 9,6 mm. Vero 8,4 · 8,4 · 6,6 · 4,4 · 3,6; prima 2,0 · 2,2 · 2,0 · 2,2 · 3,1; adesso 4,4 · 6,8 · 8,3 · 8,1 · 6,3. Il dettaglio più fine resta circa a metà, quello più largo è un po' troppo forte.
+  - *Limiti:* anelli e colori sono ricostruiti, non fotografati su quelle specie; il contorno del taglio non segue ogni piega della corteccia.
 - **Trucioli a terra:** scaglie di 3-14 mm riconoscibili una per una, più rade allontanandosi dal taglio, con muschio e foglie visibili fra l'una e l'altra; sul telefono fino a 12.000 in rilievo. Piastrella generata da `tools/trucioli.c`, forma e colori sul riferimento della foto di una ceppaia vera; la distribuzione a terra è una stima.
 - **Giri del motore:** lasciato il gas scende da 12.000 al minimo in circa 1 s, come in undici registrazioni di motoseghe vere (0,6-1,0 s fino a 4.500 giri). Fuori dal taglio ALTEZZA, POSIZIONE e INCLINA si muovono a 1,3 m/s e 200°/s.
 - **Uscire dal taglio:** con la barra nel legno, il joystick sinistro verso il motore (entro ~40°) tira dritto lungo la barra, con risposta quasi proporzionale alla corsa. Esce anche a catena ferma, in ~1,2 s a fondo corsa.
@@ -85,6 +91,7 @@ La vibrazione e il giroscopio funzionano solo aprendo la pagina da sola, per ese
 - `index.html`: la pagina.
 - `js/physics.js`: motore, catena, taglio, contraccolpo, pizzicamento.
 - `js/sawdust.js`: trucioli, polvere e mucchio a terra.
+- `js/legno.js`: come si disegna il legno tagliato (solchi della catena, anelli, corteccia in sezione, schegge). Le immagini le fanno `tools/grana.py`, `tools/sezioni.py` e `tools/anello.py`.
 - `js/luce.js`: luce del cielo e rumori comuni ai materiali più disegnati (coefficienti da `tools/luce.py`).
 - `js/sensori.js`: vibrazione e giroscopio.
 - `js/mano.js`: posizione e orientamento del telefono usato come motosega.
@@ -118,7 +125,8 @@ La vibrazione e il giroscopio funzionano solo aprendo la pagina da sola, per ese
 - Legno delle specie nuove: valori tipici e di specie americane parenti (Wood Handbook), citati a memoria e non ricontrollati sulla tabella; durezza al taglio stimata dalla densità.
 - Contraccolpo: quanto cresce la trazione sul puntale quando il truciolo si ispessisce è una taratura sui casi tipici, uguale per tutti i legni.
 - Terreno del bosco: Poly Haven (CC0): brown_mud_leaves_01, forrest_ground_03, con i colori riportati a quelli della foto a 360°; felce: fern_02.
-- Cortecce delle specie nuove: Poly Haven (CC0): pine_bark, bark_brown_02 (per il castagno), tree_bark_03 (per il frassino), sakura_bark (ciliegio), japanese_sycamore (platano). Castagno e frassino sono cortecce somiglianti, non fotografate su quelle specie. Le teste dei tronchi sono foto di altri legni ricolorate.
+- Cortecce delle specie nuove: Poly Haven (CC0): pine_bark, bark_brown_02 (per il castagno), tree_bark_03 (per il frassino), sakura_bark (ciliegio), japanese_sycamore (platano). Castagno e frassino sono cortecce somiglianti, non fotografate su quelle specie. 
+- Legno tagliato e corteccia in sezione: ambientCG, TreeEnd001-005 (CC0, https://ambientcg.com).
 - Urti: resistenza delle radici da Lundström e altri 2007 (66 abeti rossi tirati con l'argano, https://core.ac.uk/download/20642025.pdf); oscillazione delle piante da Moore e Maguire 2004; regole per le piante impigliate da Husqvarna Chainsaw Academy. Grossezza dei rami, freno dei rametti intrecciati, attrito e latifoglie sono stime. Nessun confronto con un video di una pianta impigliata.
 - Prova DLG 4612 (STIHL 044 C): curva di coppia, rumore e vibrazioni alle impugnature.
 - Registrazioni del motore: Freesound 345992 e 345995 (ivolipa, CC0) e 431741 (Stefan021, CC0).

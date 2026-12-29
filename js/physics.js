@@ -308,12 +308,20 @@ export const inVoid = (v, x, y, z) => over(v.A, x, y, z) > 0 && over(v.B, x, y, 
 // Il piano di taglio (sezione del tronco in z) è diviso in celle di ~1,8 mm. inside: la cella è dentro il tronco
 // (stesso profilo della mesh: ovalità, lobi, corteccia); cut: 1 = tolta dalla catena, 2 = fibre strappate alla rottura.
 // Il legno sparisce solo dove passa l'inviluppo dei denti.
+// rumore liscio a una dimensione, fra -1 e 1
+const h1 = (i, s) => { const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return 2 * (v - Math.floor(v)) - 1; };
+const noise1 = (x, s) => { const i = Math.floor(x), f = x - i, k = f * f * (3 - 2 * f); return h1(i, s) * (1 - k) + h1(i + 1, s) * k; };
 export class Slot {
   constructor(rig, z) {
     const N = rig.N, G = rig.G, hc = rig.hc;
     Object.assign(this, { z, N, G, hc, phi: rig.phi, psi: LOG.psi || 0, E: rig.E, tilted: Math.abs(rig.phi) > 1e-6 });
     this.inside = new Uint8Array(N * N);
     this.cut = new Uint8Array(N * N);
+    // segno della catena, cella per cella: verso della barra quando è passata (1-255 = mezzo giro, 0 = mai) e pendenza lasciata
+    // dal suo oscillare (128 = piatto). adv: avanzamento medio del taglio (mm), at0: ultimo istante in cui ha tolto legno
+    this.dir = new Uint8Array(N * N);
+    this.wave = new Uint8Array(N * N).fill(128);
+    this.adv = 0; this.at0 = -1; this.lip = -9; this.sd = Math.abs(Math.floor(z * 7919)) % 97;
     this.row = new Float64Array(N);
     let a0 = 0;
     for (let i = 0; i < N; i++) {
@@ -370,10 +378,16 @@ export class Slot {
     const k = this.index(x, y);
     return k >= 0 && this.inside[k] === 1 && this.cut[k] === 0;
   }
-  // toglie le celle coperte dal poligono convesso (coordinate della sezione); restituisce le celle di legno tolte
-  fill(poly) {
+  // toglie le celle coperte dal poligono convesso (coordinate della sezione); restituisce le celle di legno tolte.
+  // a: angolo della barra, t: tempo (s). La barra tenuta a mano oscilla di qualche decimo di millimetro mentre avanza: ogni
+  // punto tiene la pendenza che c'era quando è passato il dente. Righe parallele alla barra, a ventaglio se la barra gira;
+  // dove il taglio si era fermato resta un gradino
+  fill(poly, a = 0, t = 0) {
     const { N, G, hc } = this;
     let y0 = 1e9, y1 = -1e9, n = 0, any = false;
+    const ad = 1 + Math.round(254 * ((a / Math.PI % 1 + 1) % 1)), ca = Math.cos(a), sa = Math.sin(a);
+    if (t - this.at0 > 0.3) this.lip = this.adv;
+    const q = this.adv, lip = q - this.lip < 1.4 ? 0.7 : 0, s1 = noise1(q / 6.5, this.sd), s2 = noise1(q / 3.4, this.sd + 40), s3 = noise1(q / 17, this.sd + 71);
     for (const p of poly) { y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
     const i0 = Math.max(0, Math.ceil((y0 + G) / hc - 0.5)), i1 = Math.min(N - 1, Math.floor((y1 + G) / hc - 0.5));
     for (let i = i0; i <= i1; i++) {
@@ -393,10 +407,12 @@ export class Slot {
         if (this.cut[k]) continue;
         this.cut[k] = 1;
         any = true;
+        const u = (-G + (j + 0.5) * hc) * ca + yc * sa, m = noise1(u / 0.055 + q * 0.03, this.sd + 13), sl = s1 * (0.55 + 0.45 * m) + 0.7 * s2 * m + 0.5 * s3 + lip;
+        this.dir[k] = ad; this.wave[k] = Math.max(1, Math.min(255, 128 + Math.round(127 * sl)));
         if (this.inside[k]) { this.row[i]--; n++; }
       }
     }
-    if (any) this.ver++;
+    if (any) { this.ver++; this.at0 = t; }
     this.cutIn += n;
     this.p = this.area0 ? this.cutIn / this.area0 : 0;
     return n;
@@ -1285,16 +1301,17 @@ export class Saw {
         this.cuts.push(this.slot);
         this.cuts.sort((a, b) => a.z - b.z);
       }
-      if (this.slot && !this.slot.sep) removed = this.slot.fill(this.poly(F));
+      if (this.slot && !this.slot.sep) removed = this.slot.fill(this.poly(F), this.a, this.clk = (this.clk || 0) + dt);
     }
     // forze di taglio sulla catena e trucioli (volume, spessore, punto in cui la catena esce dal legno)
-    let Fc = 0, vol = 0, dsum = 0;
+    let Fc = 0, vol = 0, dsum = 0, Lsum = 0;
     const sp = this.sp, K = 1e3 * SAW.s / veff, W = this.W;
     if (run) for (let i = 0; i < W.length; i++) {
       const w = W[i];
       if (!w.act || w.un <= 0) continue;
       const d = K * w.un, f = cutLaw(sp, d), L = SAMPLES[i].w;
       Fc += f.fc * L;
+      Lsum += L;
       const dv = w.un * L * SAW.kerf * dt;
       vol += dv;
       dsum += dv * d;
@@ -1307,6 +1324,7 @@ export class Saw {
       this.chips.set(e, o);
     }
     this.Fc = Fc;
+    if (this.slot && Lsum > 0) this.slot.adv += 1e3 * vol / (SAW.kerf * Lsum);
     this.d0 = vol > 0 ? dsum / vol : 0;
     this.contact = this.touch && run && Fc > 0;
     this.drive(dt, th, Fc);

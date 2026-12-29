@@ -134,7 +134,7 @@ void main() { gl_FragColor = vec4(vC, vA * smoothstep(1.0, 0.45, abs(vQ.y)) * sm
 // segatura vera della foto della ceppaia (vedi scripts/trucioli.c). Il rango dice in che ordine compaiono: ogni truciolo
 // sta intero, col suo bordo e la sua ombra
 let CT = null;
-function chipTex() {
+export function chipTex() {
   if (CT) return CT;
   const tl = new THREE.TextureLoader(), T = (u, srgb) => { const t = tl.load(u); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return { value: t }; };
   CT = { sCol: T('tex/trucioli_col.jpg', true), sNor: T('tex/trucioli_nor.jpg'), sRank: T('tex/trucioli_rango.png'), vnT: { value: noiseTile() } };
