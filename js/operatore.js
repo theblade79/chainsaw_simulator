@@ -282,7 +282,7 @@ export class Operatore {
       // La mano lascia la motosega: hands[s] = { a, b, k }, da a verso b (k da 0 a 1). Ognuna è null (la motosega), { T, h, ro } (un manico
       // tondo) o { W } (mano libera: segue l'avambraccio)
       const h = env.hands && env.hands[s]; if (h) {
-        const g = G[s], sega = { W: g.W, q: g.q }, at = (t) => !t ? sega : t.N ? this.palm(t.P, t.N, t.F) : t.T ? this.grip(s === 'R' ? 'R2' : 'L', t.T, t.h, t.ro, {}) : { W: t.W, q: null }, A = at(h.a), B = at(h.b), k = h.k, d = A.W.distanceTo(B.W);
+        const g = G[s], sega = { W: g.W, q: g.q }, at = (t) => !t ? sega : t.N ? this.palm(t.P, t.N, t.F) : t.T ? this.grip(s === 'R' ? 'R2' : 'L', t.T, t.h, t.ro, {}) : { W: t.W, q: t.q || null }, A = at(h.a), B = at(h.b), k = h.k, d = A.W.distanceTo(B.W);
         g.r = s === 'R' && (k < 0.5 ? h.a : h.b) ? this.rest.R2 : r; g.free = (A.q ? 0 : 1 - k) + (B.q ? 0 : k); g.out = true; if (s === 'L') open = (A.q ? A.open || 0 : 0.42) * (1 - k) + (B.q ? B.open || 0 : 0.42) * k; // mano libera: mezza aperta
         g.W = A.W.clone().lerp(B.W, k); if (A.q && B.q) g.W.addScaledVector(front, 0.12 * Math.min(d, 0.6) * Math.sin(Math.PI * k));
         g.q = A.q && B.q ? A.q.clone().slerp(B.q, k) : (A.q || B.q || sega.q).clone();
@@ -290,7 +290,7 @@ export class Operatore {
     }
     this.u.open.value += (open - this.u.open.value) * (this.dt ? Math.min(1, dt * 14) : 1);
     if (this.mesh.guantoR2) { const t = G.R.r === this.rest.R2; this.mesh.guantoR2.visible = t; this.mesh.guantoR.visible = !t; }
-    this.wrist = { L: G.L.W, R: G.R.W };
+    this.wrist = { L: G.L.W, R: G.R.W }; this.wq = { L: G.L.q, R: G.R.q };
     const Sh = {}, reach = (this.La + this.Lb) * 0.988; let mv = 0;
     for (let it = 0; it < 9; it++) {
       if (env.trunk && it < 6) this.clearTrunk(P, env.trunk, M);

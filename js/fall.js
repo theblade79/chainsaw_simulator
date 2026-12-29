@@ -14,6 +14,7 @@
 //    strappata fra 60° e 75°.
 // 3) Libera: il piede scivola sul ceppo, il fusto tocca terra. I rami sotto si piegano come molle e oltre metà della loro
 //    lunghezza si spezzano; il terreno del bosco cede e smorza. L'aria frena la chioma (per l'abete pesa molto).
+import { Cunei, alza } from './cunei.js';
 const G = 9.81;
 // Errori (tappa 4)
 // - Barra pizzicata: se la pianta pende indietro si siede sul taglio. La cerniera si piega di M/(k - W) e quando cede
@@ -61,6 +62,8 @@ export function section(slot, d, t0) {
   const yc = w ? Sy / w : 0, den = Syy - w * yc * yc;
   return { t: w ? A / w : 0, w, S2, S3, yc, slope: den > 1e-9 ? (Sty - A * yc) / den : 0, strapA: sA < 2e-4 ? 0 : sA, strapQ: sA ? sQ / sA : 0, open };
 }
+// momento del peso (e delle vicine) di traverso alla caduta
+const sideLoad = (T, U) => T.m * G * (T.Lc * Math.sin(T.sg) + T.yc * Math.cos(T.sg)) * Math.cos(T.th) + (U ? U.tSg : 0);
 export class TreeFall {
   // o: r raggio, H altezza, hb quota del taglio di abbattimento, sp specie (rho, mor, E), rAt(z) raggio del fusto,
   // crown(z) lunghezza dei rami alla quota z (0 sotto la chioma), lean e side pendenza (rad) verso la tacca e di traverso,
@@ -84,7 +87,7 @@ export class TreeFall {
     this.m = m; this.Lc = S / m; this.Ih = I2; this.I = I2 - m * this.Lc ** 2; this.D = D;
     this.gc = gc / m; this.qc = this.lean * this.gc; this.yc = this.side * this.gc;
     this.th = 0; this.om = 0; this.sg = 0; this.os = 0; this.wedge = 0; this.wedged = false; this.phase = 'su'; this.time = 0;
-    this.fib = 1; this.barN = 0; this.wedgeN = 0; this.c = 0;
+    this.fib = 1; this.barN = 0; this.wedgeN = 0; this.c = 0; this.cu = new Cunei();
     this.hinge(o.r, 2 * o.r);
     this.events = [];
     // rami: lunghezza rimasta davanti (verso terra), ogni mezzo metro
@@ -115,13 +118,13 @@ export class TreeFall {
   get Gi() { return 3 * this.sp.gp * this.r / 0.15; }
   // energia liberata per m² di fessura lungo le fibre (J/m²) col momento M
   split(M) { return 6 * M * M / (this.sp.E * Math.max(this.w * this.S3, 1e-9)); }
-  // Colpo di mazza sul cuneo: ~75 J, metà arriva al cuneo e l'attrito ne mangia il 60%: solleva di 16 J / carico, al
-  // massimo 3 mm. room: spazio libero dietro la barra (m), se è ancora nel taglio. Il cuneo sale 1,8 mm ogni cm
-  hit(room = 1) {
+  // Colpo d'accetta a v m/s su uno dei due cunei (energia e attrito in cunei.js). room: spazio libero dietro la barra (m), se è ancora nel
+  // taglio. Il cuneo sale 1,8 mm ogni cm
+  hit(room = 1, v = 5.6) {
     const lever = this.r + this.pivot, top = Math.min(0.045, room * 0.18 - this.kerf);
     if (!this.wedged) { this.wedged = true; this.wedge = Math.min(0, this.th * lever); }
     const was = this.wedge;
-    this.wedge = Math.max(was, Math.min(top, was + Math.min(0.003, 16 / Math.max(this.wedgeN, 1))));
+    this.wedge = Math.max(was, Math.min(top, was + alza(this.wedgeN, v)));
     this.events.push(['cuneo', this.wedge - was]);
     return this.wedge - was;
   }
@@ -147,16 +150,17 @@ export class TreeFall {
     let floor = -this.kerf / lever, on = 'solco';
     if (bar != null && this.pivot - bar > 0.03) { const f = -(this.kerf - BARTH) / (this.pivot - bar); if (f > floor) { floor = f; on = 'barra'; } }
     if (this.wedged && this.wedge / lever > floor) { floor = this.wedge / lever; on = 'cuneo'; }
+    const C = this.cu, F = C.list.length ? C.floor(this) : null; if (F && F.who && F.th > floor) { floor = F.th; on = 'cunei'; } // messi a mano (cunei.js)
     // qualcuno spinge il fusto e lo tiene su finché la barra non è uscita (help: secondi che restano dopo l'uscita)
     if (this.help > 0) { if (bar == null) this.help -= dt; floor = Math.max(floor, 0); on = 'spinta'; }
     // sta per sedersi: il peso piega indietro la cerniera con oltre un terzo del momento che regge
-    this.sits = L0 < 0 && !(this.help > 0) && !this.wedged && -L0 > 0.35 * Mp;
+    this.sits = L0 < 0 && !(this.help > 0) && !this.wedged && !C.list.length && -L0 > 0.35 * Mp;
     let e = k > 1.02 * W ? L0 / (k - W) : L0 > 0 ? 1 : -1;
     if (Math.abs(k * e) > Mp) e = L0 > 0 ? 1 : -1;
     e = Math.max(e, floor);
     this.th += (Math.min(e, 0.12) - this.th) * Math.min(1, dt * 6);
     const L = this.load(this.th), R = cl(k * this.th, -Mp, Mp), need = Math.max(0, R - L);
-    this.wedgeN = need / lever;
+    this.wedgeN = need / lever; C.share(this, on === 'cunei' ? need : 0, F && F.who);
     if (on === 'barra' && this.th < floor * 0.9) this.barN = need / (this.pivot - bar);
     if (tip(L)) return;
     if (L > 0 && (L > Mp || (k < W && L > k * this.th))) this.go();
@@ -196,7 +200,7 @@ export class TreeFall {
     const al = (a - M + (U ? U.tTh : 0) + this.lifting * (this.pushM || 0)) / I;
     this.om = Math.max(0, this.om + al * h);
     // di traverso: il peso fuori asse contro la larghezza della cerniera; col fusto che si abbassa il peso non spinge più
-    const Ls = this.m * G * (this.Lc * Math.sin(this.sg) + this.yc * Math.cos(this.sg)) * Math.cos(this.th) + (U ? U.tSg : 0), Rs = this.Ms * f;
+    const Ls = sideLoad(this, U), Rs = this.Ms * f + (this.cu.list.length ? this.cu.prop(this, Math.sign(Ls)) : 0);
     if (this.os === 0 && Math.abs(Ls) <= Rs) this.os = 0;
     else {
       const was = this.os;
@@ -244,8 +248,8 @@ export class TreeFall {
   get need() { return this.X == null ? Math.max(0, -this.load(this.th)) + this.Mp * this.fib : this.m * G * Math.max(0, this.r * 0.9 - this.Lc * Math.sin(this.th)); }
   get heavy() { return 1.25 * this.need > 1200; }
   // un colpo sui cunei dietro: la alza quanto hit(), e il cuneo la tiene dov'è arrivata
-  lift() {
-    const need = this.need, lever = 1.9 * this.r, dw = Math.min(0.003, 16 / Math.max(need / lever, 1)); if (this.liftTh == null) this.pushTo = this.th0 + Math.max(0, (this.pivot - this.qc) / this.Lc) + 0.02;
+  lift(v = 5.6) {
+    const need = this.need, lever = 1.9 * this.r, dw = alza(need / lever, v); if (this.liftTh == null) this.pushTo = this.th0 + Math.max(0, (this.pivot - this.qc) / this.Lc) + 0.02;
     this.liftTh = Math.max(this.liftTh == null ? this.th : this.liftTh, this.th) + dw / lever; this.pushM = Math.max(1200, 1.25 * need); this.calm = 0; this.poised = false; this.wedged = true; this.wedge = Math.min(0.045, Math.max(0, this.wedge) + dw); this.events.push(['cuneo', dw]);
   }
   // quanto spinge adesso (stanga o cunei): da 0 a 1
