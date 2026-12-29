@@ -186,6 +186,7 @@ export class Operatore {
 
   // dove dovrebbero stare i piedi (punta), in base al bacino
   footGoal(s, out, pose) {
+    const fx0 = this.env && this.env.piedi && this.env.piedi[s]; if (fx0) { out.x = fx0.x; out.z = fx0.z; out.d = fx0.d; return out; } // piede in un posto preciso (nell'impugnatura posteriore)
     const p = pose || this.p, y = p[YAW] * RD, lx = Math.cos(y), lz = -Math.sin(y), fx = Math.sin(y), fz = Math.cos(y), a = p[s === 'L' ? LA : RA]; let b = p[s === 'L' ? LF : RF];
     // molto in basso si mette in ginocchio sul destro: il piede arretra di quanto basta perché il ginocchio tocchi terra
     if (s === 'R' && p[PH] < 0.52) { const e = p[PH] - 0.07, k = ease(clamp((0.52 - p[PH]) / 0.07, 0, 1)), kn = Math.sqrt(Math.max(this.Lc ** 2 - e * e, 0)) - Math.sqrt(this.Ld ** 2 - 0.0081) - 0.085; b += (kn - b) * k; }
@@ -278,8 +279,8 @@ export class Operatore {
     this.gas += (env.gas - this.gas) * Math.min(1, dt * 22); this.u.gas.value = this.gas;
     { const y = clamp(oy, this.ky[0], this.ky[3]), w = [0, 0, 0, 0]; let j = 0; while (j < 2 && y > this.ky[j + 1]) j++; const f = (y - this.ky[j]) / (this.ky[j + 1] - this.ky[j]); w[j] = 1 - f; w[j + 1] = f; this.u.aoW.value.set(...w); }
     const qY = aa(UP, p[YAW] * RD), left = new V(1, 0, 0).applyQuaternion(qY), front = new V(0, 0, 1).applyQuaternion(qY);
-    let low = this.live && this.low ? this.low * Math.exp(-dt * 5) : 0; const bend = (q, tw = 0) => aa(UP, tw * RD).multiply(aa(left, Math.min(lean + low, 98) * q * RD)).multiply(aa(front, side * q * RD)).multiply(qY);
-    const torso = () => { R.Pelvis.copy(bend(0.46)); R.Spine.copy(bend(0.6)); R.Spine1.copy(bend(0.82, p[TWIST] * 0.45)); R.Spine2.copy(bend(1, p[TWIST])); };
+    let low = this.live && this.low ? this.low * Math.exp(-dt * 5) : 0; const bend = (q, tw = 0, ax = 0) => aa(UP, tw * RD).multiply(aa(left, Math.min(lean + low, 98) * q * RD)).multiply(aa(front, side * q * RD)).multiply(aa(UP, ax * (env.torci || 0) * RD)).multiply(qY); // torci: busto girato attorno alla schiena (gradi)
+    const torso = () => { R.Pelvis.copy(bend(0.46)); R.Spine.copy(bend(0.6, 0, 0.35)); R.Spine1.copy(bend(0.82, p[TWIST] * 0.45, 0.7)); R.Spine2.copy(bend(1, p[TWIST], 1)); };
     const P = H.Pelvis.set(p[PX] + 0.003 * sw * left.x, p[PH] - bob, p[PZ] + 0.003 * sw * left.z), next = (a, b, q) => H[b].copy(H0[b]).sub(H0[a]).applyQuaternion(q).add(H[a]);
     // polsi: sinistra girata attorno al tubo, destra fissa sul grilletto
     const G = {}; let open = 0; for (const s of 'LR') {
@@ -340,7 +341,7 @@ export class Operatore {
       R.Neck.multiplyQuaternions(aa(ax, this.gz * 0.4), R.Spine2); H.Head.copy(H0.Head).sub(H0.Neck).applyQuaternion(R.Neck).add(H.Neck); R.Head.multiplyQuaternions(aa(ax, this.gz * 0.88), R.Spine2); }
     // gambe
     for (const s of 'LR') {
-      const r = this.rest[s], f = this.feet[s], S = H[s + ' Thigh'].copy(H0[s + ' Thigh']).sub(H0.Pelvis).applyQuaternion(R.Pelvis).add(P), qd = aa(UP, f.d * RD), rt = new V(1, 0, 0).applyQuaternion(qd), toe = new V(f.x, r.toeY + f.up, f.z), max = (this.Lc + this.Ld) * 0.9985;
+      const r = this.rest[s], f = this.feet[s], S = H[s + ' Thigh'].copy(H0[s + ' Thigh']).sub(H0.Pelvis).applyQuaternion(R.Pelvis).add(P), qd = aa(UP, f.d * RD), rt = new V(1, 0, 0).applyQuaternion(qd), toe = new V(f.x, r.toeY + f.up + (env.piedi ? env.piedi[s].up * (f.s < 1 ? f.s : 1) : 0), f.z), max = (this.Lc + this.Ld) * 0.9985;
       let pitch = f.pitch || 0; const fd = new V(0, 0, 1).applyQuaternion(qd), K = H[s + ' Calf'], F = H[s + ' Foot'], u = new V(), pole = new V(), knee = new V(); let qf = null, rad = 0;
       for (let i = 0; i < 14; i++) {
         qf = aa(rt, pitch * RD).multiply(qd); const A = _d.copy(r.foot).applyQuaternion(qf).add(toe), D = u.subVectors(A, S), far = D.length() - max;

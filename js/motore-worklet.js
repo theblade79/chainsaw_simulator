@@ -51,7 +51,7 @@ class Motore extends AudioWorkletProcessor {
     return k;
   }
   spawn() {
-    const S = this.state, rpm = Math.max(1000, S.rpm), P = sampleRate * 60 / rpm;
+    const S = this.state, rpm = Math.max(350, S.rpm), P = sampleRate * 60 / rpm;
     let jit = 1, wmax = 0;
     for (let n = 0; n < this.banks.length; n++) {
       const wb = S.w[n];

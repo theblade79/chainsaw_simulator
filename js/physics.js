@@ -522,6 +522,8 @@ export class Saw {
   // Acceleratore parziale: la farfalla del carburatore fa passare circa th^1,5 della carica (stima); a farfalla chiusa
   // il motore frena (0,35 N m più l'attrito che cresce coi giri) e la vite del minimo lo tiene a 2.500 giri/min.
   drive(dt2, th, Fc) {
+    // motore spento: i giri li decide il cordino (avviamento.js), la catena si ferma e non riparte
+    if (this.off) { this.thEff = this.Te = 0; this.wc = Math.max(0, this.wc - 900 * dt2); this.v = this.wc * SAW.rs; return; }
     const wI = SAW.nIdle * Math.PI / 30, wE = SAW.nEngage * Math.PI / 30, wM = (SAW.nMax + 600) * Math.PI / 30;
     const J = SAW.Je, Jc = SAW.Jc, w0 = this.ne * Math.PI / 30, c0 = this.wc;
     let we = w0, wc = c0;

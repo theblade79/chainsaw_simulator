@@ -87,6 +87,8 @@ export class Haptics {
     for (let q = 0; q < 2 * n; q++) pat.push(on, off);
     navigator.vibrate(pat);
   }
+  // colpo di durata scelta: compressioni del cordino, scoppi
+  colpo(ms) { if (this.on && !document.hidden) { navigator.vibrate(ms); this.next = performance.now() + ms + 40; this.sent = 1; } }
   // tocco breve: una tacca dell'angolo
   tick() { if (this.on && !document.hidden) { navigator.vibrate(25); this.next = performance.now() + 90; this.sent = 1; } }
 }

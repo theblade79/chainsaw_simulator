@@ -88,7 +88,7 @@ export class Fumo {
         } else this.m *= Math.exp(-this.wait / 0.4);
         this.wait = 0;
       }
-    } else this.m = this.wait = this.thW = 0;
+    } else { this.m = this.wait = this.thW = 0; this.cold = 1 - (1 - this.cold) * Math.exp(-h / 900); } // spento si raffredda piano (un quarto d'ora, stima)
     if (!this.L.length) { this.mesh.geometry.instanceCount = 0; this.mesh.visible = false; return; }
     for (const o of this.L) this.vai(o, h, fuori);
     this.L = this.L.filter((o) => o.t < 3.8 && o.tau > 0.007);

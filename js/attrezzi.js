@@ -389,13 +389,14 @@ export class Attrezzi {
   spot(e) { const J = this.job; if (J.ph === 'tiro') return J.look.clone(); if (J.man) return J.ph === 'prende' || J.ph === 'batte' ? J.tgt.W() : J.o.rim(J.w).W; return (J.o.where ? J.o.where() : J.S.W.clone()).addScaledVector(J.P2, J.o.pair ? e : 0); }
 
   // si riprende subito la motosega (chi gioca ha toccato un comando)
-  cancel() { const J = this.job; if (J && J.ph === 'tiro') { if (Math.hypot(this.pose[PX], this.pose[PZ]) > 2.2) { this.tiro.away(); return; } this.tiro.end(); } if (J && J.ph !== 'svelto' && J.kind !== 'zeppa') { if (J.o.place && J.put < 2 && J.put > 0) J.o.place(); this.next('svelto'); } }
+  cancel() { const J = this.job; if (J && J.ph === 'tiro') { if (Math.hypot(this.pose[PX], this.pose[PZ]) > 2.2) { this.tiro.away(); return; } this.tiro.end(); } if (J && J.ph !== 'svelto' && J.kind !== 'zeppa' && J.kind !== 'avvia') { if (J.o.place && J.put < 2 && J.put > 0) J.o.place(); this.next('svelto'); } }
 
   // M: motosega della fisica adesso. Restituisce { pose, hands, saw, gaze } oppure null
   tick(dt, M) {
     const J = this.job, O = this.oper; if (!O.on || !O.live) { this.axe.visible = false; if (this.job) this.clear(); return this.out = null; }
     if (!J) return this.out = null;
     if (J.kind === 'zeppa') return this.logTick(dt, J, M);
+    if (J.kind === 'avvia') { this.belt(this.axeM); this.hands = this.avvio.H; return this.out = this.avvio.corpo(dt); }
     if (J.kind === 'stanga') { J.t += dt; this.belt(this.axeM); return this.pushTick(dt, J); }
     const C = O.colpo, P = this.pose, T = this.axeM, S = J.S, o = J.o, G = this.gaze; J.t += dt; J.M = M; J.sega = null;
     const sx = S ? S.sx : 1, lo = sx > 0 ? 'L' : 'R', up = sx > 0 ? 'R' : 'L', H = { L: null, R: null };
