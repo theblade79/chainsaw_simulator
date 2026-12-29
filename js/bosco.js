@@ -173,8 +173,8 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   // contrafforti larghi, più scuri e muschiosi verso terra
   // live: materiale della pianta che si taglia (la stessa corteccia, con muschio e licheni, senza salti di colore)
   // In cima coincide con il fusto (stessa foto, stesso rilievo); più giù la foto segue la superficie, così non si stira
-  flare(k, r, live, tone = 1) {
-    const N = live ? 128 : 96, M = live ? 30 : 22, T = 0.21, pos = [], uv = [], col = [], lz = [], ax = [], ix = [], R = this.rand, { rep, tileV, disp, relief } = this.o, n = 5 + Math.floor(R() * 4), ph = R() * 6.283;
+  flare(k, r, live, tone = 1, few) {
+    const N = live ? 128 : few ? 40 : 96, M = live ? 30 : few ? 9 : 22, T = 0.21, pos = [], uv = [], col = [], lz = [], ax = [], ix = [], R = this.rand, { rep, tileV, disp, relief } = this.o, n = 5 + Math.floor(R() * 4), ph = R() * 6.283;
     const lob = Array.from({ length: n }, (_, i) => [ph + 6.283 * i / n + (R() - 0.5) * 0.9, 0.25 + 0.5 * R(), 0.24 + 0.22 * R()]), rl = relief(k), rp = rep(k, r), tv = tileV(k), arc = new Float32Array(N + 1), old = new Float32Array(N + 1);
     for (let j = 0; j <= M; j++) for (let i = 0; i <= N; i++) {
       const h = T + 0.02 - (T + 0.04) * j / M, a = 6.283185 * (i % N) / N, f = Math.max(0, 1 - h / T);
@@ -199,14 +199,33 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   }
   // ---------------------------------------------------------------- una pianta in piedi (non quella che si taglia)
   // Vecchio ceppo di un altro taglio, a cui si lega il verricello: corteccia vera, faccia ingrigita con gli anelli
-  oldStump(k, r, h) {
+  oldStump(k, r, h, few) {
     const { rep, tileV, relief } = this.o, G = new THREE.Group(), inner = new THREE.Group(), N = 32, hs = [0, 0.2, 0.45, h - 0.02, h], pos = [], uv = [], col = [], ax = [], ix = [], R = rep(k, r), tone = 0.78; inner.rotation.x = -Math.PI / 2; G.add(inner);
     hs.forEach((z, j) => { const rr = r - 0.25 * relief(k) - (j === hs.length - 1 ? 0.006 : 0); for (let i = 0; i <= N; i++) { const a = 6.283185 * i / N, n = tone * (z < 0.5 ? 0.7 + 0.3 * z / 0.5 : 1); pos.push(rr * Math.cos(a), rr * Math.sin(a), z + (j > 2 ? 0.018 * Math.cos(a + 1) : 0)); uv.push(i / N * R, (z + 5) / tileV(k)); ax.push(rr * Math.cos(a), rr * Math.sin(a), z); col.push(n, n, n); if (j && i < N) { const b = j * (N + 1) + i, q = b - N - 1; ix.push(q, q + 1, b, b, q + 1, b + 1); } } });
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(ix); g.computeVertexNormals(); g.setAttribute('ax', new THREE.Float32BufferAttribute(ax, 3)); this.seam(g, N, hs.length);
-    const P = [0, 0, h], C = [0.10, 0.085, 0.065], I = [], M = 14; for (let j = 1; j <= M; j++) for (let i = 0; i < N; i++) { const a = 6.283185 * i / N, q = (r - 0.012) * j / M, w = 0.75 + 0.35 * Math.sin(j * 2.1 + 0.4 * Math.sin(3 * a)) + 0.1 * Math.cos(5 * a); P.push(q * Math.cos(a), q * Math.sin(a), h + 0.018 * q / r * Math.cos(a + 1)); C.push(0.21 * w, 0.18 * w, 0.135 * w); const c = 1 + (j - 1) * N + i, d = 1 + (j - 1) * N + (i + 1) % N; if (j === 1) I.push(0, c, d); else I.push(c - N, c, d - N, d - N, c, d); }
+    const P = [0, 0, h], C = [0.10, 0.085, 0.065], I = [], M = few ? 9 : 14; for (let j = 1; j <= M; j++) for (let i = 0; i < N; i++) { const a = 6.283185 * i / N, q = (r - 0.012) * j / M, w = 0.75 + 0.35 * Math.sin(j * 2.1 + 0.4 * Math.sin(3 * a)) + 0.1 * Math.cos(5 * a); P.push(q * Math.cos(a), q * Math.sin(a), h + 0.018 * q / r * Math.cos(a + 1)); C.push(0.21 * w, 0.18 * w, 0.135 * w); const c = 1 + (j - 1) * N + i, d = 1 + (j - 1) * N + (i + 1) % N; if (j === 1) I.push(0, c, d); else I.push(c - N, c, d - N, d - N, c, d); }
     const t = new THREE.BufferGeometry(); t.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); t.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); t.setIndex(I); t.computeVertexNormals();
-    const b = new THREE.Mesh(this.blobGeo, this.blobMat); b.scale.set(r * 7, 1, r * 7); b.position.y = 0.004; G.add(b); inner.add(new THREE.Mesh(g, this.bark(k)), this.flare(k, r, null, tone), new THREE.Mesh(t, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }))); return G;
+    const b = new THREE.Mesh(this.blobGeo, this.blobMat); b.scale.set(r * 7, 1, r * 7); b.position.y = 0.004; G.add(b); inner.add(new THREE.Mesh(g, this.bark(k)), this.flare(k, r, null, tone, few), new THREE.Mesh(t, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }))); return G;
   }
+  // Vecchi ceppi fra gli 11 e i 16 m dal centro del bosco: ci si lega il verricello. Tutti insieme sono tre oggetti soli da disegnare
+  // (corteccia, facce, ombre)
+  oldOnes(k) {
+    const R = this.rand, D = [14, 16, 18, 22, 25, 28, 32, 32, 36, 40, 44, 48], out = [], a0 = R() * 6.283; for (let i = D.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [D[i], D[j]] = [D[j], D[i]]; }
+    D.forEach((d, i) => { for (let n = 0; n < 40; n++) { const a = a0 + (i + 0.7 * (R() - 0.5)) * 6.283 / D.length, l = 11 + 5 * R(), x = Math.cos(a) * l, z = Math.sin(a) * l; if (this.trees.every((t) => Math.hypot(t.x - x, t.z - z) > 1.7 + t.d / 200)) { out.push({ x, z, d, kind: k, h: 0.3 + 0.16 * R(), old: true }); return; } } }); return out;
+  }
+  buildOld() {
+    const L = this.old, k = L[0].kind, bark = [], top = [], G = this.oldG = new THREE.Group(); G.rotation.x = -Math.PI / 2;
+    for (const c of L) { const o = this.oldStump(k, c.d / 200, c.h, 1), [a, b, t] = o.children[0].children; bark.push([a.geometry, c], [b.geometry, c]); top.push([t.geometry, c]); c.v = []; }
+    const join = (list) => { // stesse proprietà, spostate al loro posto
+      const names = Object.keys(list[0][0].attributes), g = new THREE.BufferGeometry(); for (const n of names) { const s = list[0][0].attributes[n].itemSize, A = new Float32Array(list.reduce((q, [e]) => q + e.attributes[n].count * s, 0)); let o = 0; for (const [e, c] of list) { const v = e.attributes[n].array; A.set(v, o); if (n === 'position') for (let i = 0; i < v.length; i += 3) { A[o + i] += c.x; A[o + i + 1] -= c.z; } if (n === 'position') c.v.push([list === bark ? 1 : 2, o / s, (o + v.length) / s]); o += v.length; } g.setAttribute(n, new THREE.BufferAttribute(A, s)); }
+      const I = []; let b = 0; for (const [e] of list) { for (const i of e.index.array) I.push(i + b); b += e.attributes.position.count; } g.setIndex(I); return g;
+    };
+    const o0 = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), s = new THREE.InstancedMesh(this.blobGeo, this.blobMat, L.length), m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+    L.forEach((c, i) => s.setMatrixAt(i, m.compose(new THREE.Vector3(c.x, -c.z, 0.004), q, new THREE.Vector3(c.d / 200 * 7, 1, c.d / 200 * 7)))); for (const [e] of [...bark, ...top]) e.dispose();
+    G.add(s, new THREE.Mesh(join(bark), this.bark(k)), new THREE.Mesh(join(top), o0)); for (const c of G.children) c.frustumCulled = false; this.g.add(G);
+  }
+  // un vecchio ceppo che cede al verricello: esce con la sua zolla. Restituisce il gruppo da piegare
+  pullOld(c) { const S = this.oldStump(c.kind, c.d / 200, c.h); S.position.set(c.x, 0, c.z); this.plate({ d: c.d, g: S }); this.g.add(S); (this.torn = this.torn || []).push(S); for (const [i, a, b] of c.v) { const P = this.oldG.children[i].geometry.attributes.position; for (let j = a; j < b; j++) P.setXYZ(j, c.x, -c.z, -3); P.needsUpdate = true; } c.rotto = true; return S; }
   build(t) {
     const { rep, tileV, relief, look } = this.o, k = t.kind, r = t.d / 200, H = heightOf(t.d), o = { kind: k, r, H, c0: SHAPE[k].c0 * H };
     const G = new THREE.Group(), inner = new THREE.Group(), shift = (h) => { const s = sweep(h); return [t.lean[0] * s, t.lean[1] * s]; };
@@ -291,7 +310,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   // first: specie, diametro e pendenza della pianta da cui si parte; kinds: specie presenti (3-4, per non scaricare troppo)
   create(first, kinds) {
     for (const t of this.trees) this.drop(t);
-    for (const b of this.bits) this.g.remove(b.o); this.bits = [];
+    for (const b of this.bits) this.g.remove(b.o); this.bits = []; for (const s of this.torn || []) this.g.remove(s); this.torn = [];
     const R = this.rand, D = [20, 25, 30, 30, 35, 35, 40, 45, 50], out = [{ x: 0, z: 0, ...first }];
     this.kinds = kinds;
     for (let i = 0; out.length < COUNT && i < 4000; i++) {
@@ -299,7 +318,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
       if (out.every((t) => Math.hypot(t.x - x, t.z - z) > GAP)) out.push({ x, z, ...this.pick(kinds, D) });
     }
     out.forEach((t) => { t.state = 'su'; t.seed = 1 + Math.floor(R() * 1e6); t.g = t.relic = null; });
-    this.trees = out;
+    this.trees = out; if (this.oldG) { this.g.remove(this.oldG); for (const c of this.oldG.children) if (c.geometry !== this.blobGeo) c.geometry.dispose(); this.oldG = null; } this.old = this.oldOnes(kinds[0]);
     this.scatter();
   }
   // pendenze: metà quasi dritte (fino a 1,5°), una su tre fra 2° e 6°, le altre fra 8° e 16°, in una direzione qualsiasi
@@ -308,7 +327,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     return { kind: kinds[Math.floor(R() * kinds.length)], d: D[Math.floor(R() * D.length)], lean: [Math.cos(a) * l, Math.sin(a) * l] };
   }
   // piante delle specie già scaricate
-  fill(ready) { for (const t of this.trees) if (t.state === 'su' && t !== this.active && !t.g && ready(t.kind)) this.build(t); }
+  fill(ready) { if (!this.oldG && this.old && this.old.length && ready(this.old[0].kind)) this.buildOld(); for (const t of this.trees) if (t.state === 'su' && t !== this.active && !t.g && ready(t.kind)) this.build(t); }
   go(t) {
     if (this.active && this.active !== t && this.active.relic) this.active.relic.visible = true;
     this.active = t;
@@ -330,7 +349,11 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     this.g.add(o);
     this.bits.push({ o, v: [(R() - 0.5) * 1.5, 0, (R() - 0.5) * 1.5], w: [(R() - 0.5) * 6, (R() - 0.5) * 4, (R() - 0.5) * 6], on: true, y0: 0.03 + 0.05 * R(), a: R() * 6.283 });
   }
-  flat(k) { this.flatMats = this.flatMats || []; return this.flatMats[k] || (this.flatMats[k] = new THREE.MeshPhysicalMaterial({ map: sprayTexture(k), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1, specularIntensity: 0, color: 0xb0b0a8 })); }
+  // le foglie lasciano passare la luce: la faccia di sotto di un ramo che cade non è mai nera
+  flat(k) {
+    this.flatMats = this.flatMats || []; if (this.flatMats[k]) return this.flatMats[k]; const m = this.flatMats[k] = new THREE.MeshPhysicalMaterial({ map: sprayTexture(k), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1, specularIntensity: 0, color: 0xb0b0a8 });
+    m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  { vec3 su = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz); normal = normalize(normal + su * max(0.0, 0.55 - dot(normal, su))); }'); }; return m;
+  }
   tick(dt) {
     for (const b of this.bits) {
       if (!b.on) continue;
@@ -412,6 +435,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
       if (w > 0.07 && y - w < 1.9) push(a[0] + ux * k, a[1] + uz * k, w + R);
       }
     }
+    for (const c of this.old || []) { const dx = p[0] - c.x, dz = p[1] - c.z, d = Math.hypot(dx, dz), m = c.d / 200 * 1.2 + R; if (d < m && d > 1e-6) { p[0] = c.x + dx * m / d; p[1] = c.z + dz * m / d; } }
     const l = Math.hypot(p[0], p[1]), M = RADIUS + 5; // oltre comincia la foto
     if (l > M) { p[0] *= M / l; p[1] *= M / l; }
     return p;
@@ -455,7 +479,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     for (const t of this.trees) {
       const [tx, tz] = this.at(t.x, t.z);
       if (t.relic) { const n = Math.hypot(tx - c.x, tz - c.z) < 12; for (const m of t.relic.userData.near) m.visible = n; }
-      if (!t.g) continue;
+      if (!t.g) continue; if (this.keep && this.keep.includes(t)) { t.g.visible = true; continue; }
       const x = tx - c.x, z = tz - c.z, k = Math.max(0, Math.min(1, (x * dx + z * dz) / L2));
       t.g.visible = Math.hypot(x - dx * k, z - dz * k) > t.d / 200 + 0.3;
     }

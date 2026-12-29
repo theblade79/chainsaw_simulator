@@ -12,7 +12,7 @@
 // da fermi non reggono niente: il vento le scuote e i rametti scivolano. Due piante
 // cresciute vicine non hanno le chiome intrecciate: si contano solo le sovrapposizioni nate con la caduta.
 import { sweep } from './fall.js';
-import { branchR, crownAt, trunkAt, isBroad } from './chioma.js';
+import { branchR, crownAt, trunkAt, isBroad } from './forma.js';
 
 const G = 9.81, MU = 0.4, cl = (x, a, b) => Math.max(a, Math.min(x, b));
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -245,7 +245,9 @@ export class Urti {
   }
   // la vicina che regge di più
   get holder() { return this.near.reduce((a, N) => N.phase !== 'giu' && (N.up || 0) > (a ? a.up : 0) ? N : a, null); }
-  get moving() { return this.near.some((N) => N.phase === 'sradica' || this.grip > 0.01 * this.T.m * G && Math.hypot(N.av[0], N.av[1]) > 0.01); }
+  // una sradicata che cede piano: sotto questa velocità l'attrito delle radici, che qui è una legge continua, in realtà la terrebbe ferma
+  get creep() { return this.near.some((N) => N.phase === 'sradica' && Math.abs(N.w) <= 0.012); }
+  get moving() { return this.near.some((N) => N.phase === 'sradica' && Math.abs(N.w) > 0.012 || this.grip > 0.01 * this.T.m * G && Math.hypot(N.av[0], N.av[1]) > 0.01); }
   // a pianta ferma le vicine finiscono di oscillare
   idle(dt) {
     let on = false;

@@ -62,8 +62,8 @@ export function section(slot, d, t0) {
   const yc = w ? Sy / w : 0, den = Syy - w * yc * yc;
   return { t: w ? A / w : 0, w, S2, S3, yc, slope: den > 1e-9 ? (Sty - A * yc) / den : 0, strapA: sA < 2e-4 ? 0 : sA, strapQ: sA ? sQ / sA : 0, open };
 }
-// momento del peso (e delle vicine) di traverso alla caduta
-const sideLoad = (T, U) => T.m * G * (T.Lc * Math.sin(T.sg) + T.yc * Math.cos(T.sg)) * Math.cos(T.th) + (U ? U.tSg : 0);
+// momento del peso (delle vicine e della fune) di traverso alla caduta
+const sideLoad = (T, U) => T.m * G * (T.Lc * Math.sin(T.sg) + T.yc * Math.cos(T.sg)) * Math.cos(T.th) + (U ? U.tSg : 0) + (T.fune ? T.tow()[1] : 0);
 export class TreeFall {
   // o: r raggio, H altezza, hb quota del taglio di abbattimento, sp specie (rho, mor, E), rAt(z) raggio del fusto,
   // crown(z) lunghezza dei rami alla quota z (0 sotto la chioma), lean e side pendenza (rad) verso la tacca e di traverso,
@@ -106,13 +106,29 @@ export class TreeFall {
   get k() { return this.sp.E * this.S3 / 12 / (1.5 * this.t + 0.02); }
   // momento che la cerniera intera regge di traverso
   get Ms() { return this.sp.sc * this.t * this.w ** 2 / 4; }
-  // momento del peso attorno alla cerniera con l'inclinazione th (il baricentro parte dietro il perno)
-  load(th) { return this.m * G * (this.Lc * Math.sin(th) + (this.qc - this.pivot) * Math.cos(th)); }
+  // momento del peso attorno alla cerniera con l'inclinazione th (il baricentro parte dietro il perno), più quello della fune del verricello
+  load(th) { return this.m * G * (this.Lc * Math.sin(th) + (this.qc - this.pivot) * Math.cos(th)) + (this.fune ? this.tow(th)[0] : 0); }
+  // punto del fusto a cui è legata la fune (fune.js): in avanti, di traverso, in alto
+  tieAt(th = this.th) {
+    const f = this.fune, l = f.h - this.hb, q = this.bend(l) + (f.back || 0); let s, z; if (this.X == null && !this.hung) { const c = Math.cos(th), n = Math.sin(th), x = q - this.pivot; s = this.pivot + x * c + l * n; z = this.hb - x * n + l * c; } else [s, z] = this.at(q, l);
+    return [s, l * Math.sin(this.sg) + this.side * sweep(f.h), z];
+  }
+  // dal piano della caduta alle coordinate del fusto
+  tieW(p = this.tieAt()) { const d = this.d, o = this.org; return [o[0] + d[0] * p[0] - d[1] * p[1], o[1] + d[1] * p[0] + d[0] * p[1], p[2]]; }
+  // forza della fune in avanti, di traverso, in alto; momento sulla cerniera in avanti e di traverso
+  towF(p) { const F = this.fune.force(this.tieW(p)), d = this.d; return [F[0] * d[0] + F[1] * d[1], F[1] * d[0] - F[0] * d[1], F[2]]; }
+  tow(th = this.th) { const p = this.tieAt(th), F = this.towF(p), z = p[2] - this.hb; return [F[0] * z - F[2] * (p[0] - this.pivot), F[1] * z - F[2] * p[1]]; }
+  // Con la fune tesa l'equilibrio si cerca a passi: la pianta che si inclina la allenta. Restituisce dove si ferma e se invece parte
+  balance(floor) {
+    const k = Math.max(this.k, 1), Mp = this.Mp, g = (t) => this.load(t) - cl(k * t, -Mp, Mp); let t = Math.max(this.th, floor), a = g(t); const s = a > 0 ? 1 : -1;
+    for (let i = 0; i < 150; i++) { const h = i < 40 ? 2.5e-4 : 1e-3, n = t + s * h; if (n <= floor) return [floor, false]; const b = g(n); if (b * s <= 0) return [t + s * h * a / (a - b || 1), false]; t = n; a = b; }
+    return [t, s > 0];
+  }
   // col taglio normale da dietro il fusto si spaccherebbe? (momento del peso oltre quello che una cerniera abbastanza
   // sottile da non spaccarsi riesce a frenare)
   get risky() {
     const t = this.Gi * this.sp.E / (0.375 * this.sp.sc ** 2);
-    return this.m * G * (this.qc - this.t0 + t / 2) > this.sp.sc * 1.9 * this.r * t * t / 4;
+    return this.m * G * (this.qc - this.t0 + t / 2) + (this.fune ? this.tow(0)[0] : 0) > this.sp.sc * 1.9 * this.r * t * t / 4;
   }
   // energia per innescare la fessura (J/m²); per farla correre basta la metà
   get Gi() { return 3 * this.sp.gp * this.r / 0.15; }
@@ -155,15 +171,19 @@ export class TreeFall {
     if (this.help > 0) { if (bar == null) this.help -= dt; floor = Math.max(floor, 0); on = 'spinta'; }
     // sta per sedersi: il peso piega indietro la cerniera con oltre un terzo del momento che regge
     this.sits = L0 < 0 && !(this.help > 0) && !this.wedged && !C.list.length && -L0 > 0.35 * Mp;
-    let e = k > 1.02 * W ? L0 / (k - W) : L0 > 0 ? 1 : -1;
+    let e = k > 1.02 * W ? L0 / (k - W) : L0 > 0 ? 1 : -1, run = null;
     if (Math.abs(k * e) > Mp) e = L0 > 0 ? 1 : -1;
+    if (this.fune && this.fune.T > 40) { // la fune tira: di traverso può strappare la cerniera da un lato
+      const Ls = sideLoad(this), Rs = this.Ms + (C.list.length ? C.prop(this, Math.sign(Ls)) : 0); if (Math.abs(Ls) > Rs) { this.events.push(['traverso', Math.sign(Ls)]); return; }
+      [e, run] = this.balance(floor);
+    }
     e = Math.max(e, floor);
     this.th += (Math.min(e, 0.12) - this.th) * Math.min(1, dt * 6);
     const L = this.load(this.th), R = cl(k * this.th, -Mp, Mp), need = Math.max(0, R - L);
     this.wedgeN = need / lever; C.share(this, on === 'cunei' ? need : 0, F && F.who);
     if (on === 'barra' && this.th < floor * 0.9) this.barN = need / (this.pivot - bar);
     if (tip(L)) return;
-    if (L > 0 && (L > Mp || (k < W && L > k * this.th))) this.go();
+    if (run != null ? run && this.th > 0.002 : L > 0 && (L > Mp || (k < W && L > k * this.th))) this.go();
   }
   go() {
     this.phase = 'cerniera'; this.th0 = this.th; this.om = Math.max(this.om, 0.004);
@@ -229,7 +249,7 @@ export class TreeFall {
     if (this.calm > 1.5 && U && U.grip > 0.01 * this.m * G) { this.phase = 'fermo'; this.lodged = true; return; }
     this.poised = this.calm > 1.5;
     // ferma contro una vicina con la cerniera ancora attaccata
-    this.rest = U && U.grip > 0.01 * this.m * G && this.om < 0.004 && this.th - this.th0 > 0.03 && !U.moving ? (this.rest || 0) + h : 0;
+    this.rest = U && U.grip > 0.01 * this.m * G && this.om < (U.creep ? 0.012 : 0.004) && this.th - this.th0 > 0.03 && !U.moving ? (this.rest || 0) + h : 0;
     if (this.rest > 1.2) { this.phase = 'fermo'; this.lodged = true; }
   }
   // la cerniera non c'è più: corpo libero
@@ -266,6 +286,16 @@ export class TreeFall {
     this.lodged = false; this.rest = 0;
     if (this.X == null) { this.phase = 'cerniera'; this.release(); } else this.phase = 'libera';
     this.pull = { x: null, off: 0, side: this.pull ? this.pull.side : 1 };
+  }
+  // lo stesso con la fune vera, legata al piede: tira quanto tira lei (fune.js), e si ferma se chi la tiene si ferma
+  hook(f) {
+    if (!this.lodged) return false; this.fune = f; this.lodged = false; this.rest = 0; if (this.X == null) { this.phase = 'cerniera'; this.release(); } else this.phase = 'libera';
+    const F = this.towF(this.tieAt()); this.pull = { fune: true, off: 0, side: F[1] < 0 ? -1 : 1, still: 0 }; return true;
+  }
+  // il piede si sposta di traverso di y, la cima resta appoggiata dov'è
+  foot2(y) {
+    const p = this.at(0, 0)[0], d = this.d, e = [-d[1], d[0]], X = Math.max(1.5, Math.sin(this.th) * (this.H - this.hb) * 0.6), F = [this.org[0] + d[0] * p + e[0] * y, this.org[1] + d[1] * p + e[1] * y]; this.org = [this.org[0] + e[0] * y, this.org[1] + e[1] * y]; const was = this.d.slice(); this.turnBy(-Math.atan2(y, X));
+    const q = this.at(0, 0)[0]; this.org = [F[0] - this.d[0] * q, F[1] - this.d[1] * q]; return was;
   }
   // punta della lamina rimasta sul ceppo, piegata ad arco di un angolo a: spostamento e altezza
   arc(a) { const c = this.c; return Math.abs(a) < 1e-4 ? [c * a / 2, c] : [c * (1 - Math.cos(a)) / a, c * Math.sin(a) / a]; }
@@ -402,13 +432,23 @@ export class TreeFall {
       if (this.uk <= 0) { this.uk = 8; U.step(8 * h); }
       Fx += U.fx; Fz += U.fz; T += U.tq; yaw = U.tYaw;
     }
-    if (this.pull) {
+    if (this.pull && this.pull.fune && !this.fune) this.pull = null; // smontata mentre tirava
+    if (this.pull && this.pull.fune) {
+      // piede fermo finché la fune non vince l'attrito, poi di fianco al ceppo e via, nella direzione in cui tira
+      const w = this.pull, p = this.tieAt(), F = this.towF(p), l = Math.hypot(...F) || 1, stop = 0.3 * this.m * G; w.F = l; w.need = stop;
+      if (!w.go) { if (l < stop) { if (Math.abs(this.om) < 0.02 && Math.hypot(this.vx, this.vz) < 0.05) { this.vx = this.vz = this.om = 0; return; } } else { w.go = true; if (!w.off) this.events.push(['scivola', 1]); } }
+      else if (l < 0.45 * stop && Math.abs(this.om) < 0.03 && Math.hypot(this.vx, this.vz) < 0.08) { w.go = false; }
+      add(p[0], p[2], F[0], F[2]);
+      if (w.go) { const v = 0.2 * Math.min(1, l / stop); if (w.off < 2 * this.r + 0.15) { w.off += v * h; this.foot2(w.side * v * h); } else { const vs = this.vx - this.om * (this.Z - p[2]); this.foot2(cl(Math.abs(vs) * F[1] / Math.max(Math.abs(F[0]), 0.3 * l), -0.3, 0.3) * h); } }
+    }
+    else if (this.pull) {
       const w = this.pull, b = this.at(0, 0.3);
       if (w.off < 2 * this.r + 0.15) { w.off += 0.25 * h; const e = [-this.d[1] * w.side, this.d[0] * w.side]; this.org = [this.org[0] + 0.25 * h * e[0], this.org[1] + 0.25 * h * e[1]]; }
       else { if (w.x == null) w.x = b[0]; w.x -= 0.45 * h; const F = Math.max(-30e3, Math.min(0, 6e4 * (w.x - b[0]))); add(b[0], b[1], F * 0.98, -F * 0.2); }
     }
     else if (this.cutK) { corner(this.r, this.hb + this.foot(this.r)); corner(-this.r, this.hb + this.foot(-this.r)); }
     else { corner(this.r, this.h); corner(this.t0, this.hb); }
+    if (this.fune && !this.pull && this.fune.T > 20) { const p = this.tieAt(), F = this.towF(p); add(p[0], p[2], F[0], F[2]); yaw += F[1] * (p[0] - this.at(0, 0)[0]); }
     { const q = this.lifting; if (q > 0) { const p = this.at(0, 4); add(p[0], p[1], q * this.pushM / 4, 0); } } if (this.push > 0) { this.push -= h; if (this.th > this.pushTo) this.push = 0; }
     if (!this.pull && this.cutK) for (const q of [-this.r, 0, this.r]) {
       const [px, pz] = this.at(q, this.foot(q)), k = this.cutK, kn = Math.hypot(1, k), dep = (this.hb + this.foot(px) - pz) / kn;
@@ -432,7 +472,7 @@ export class TreeFall {
       U.oz = Math.abs(w) <= f ? 0 : w - Math.sign(w) * f;
       this.turnBy(U.oz * h);
     }
-    const held = U && U.grip > 0.02 * this.m * G, still = Math.abs(this.om) < 0.01 && Math.hypot(this.vx, this.vz) < 0.04 && (this.th > 1 || held) && !(U && (U.moving || Math.abs(U.oz) > 0.01)) && !this.pull;
+    const held = U && U.grip > 0.02 * this.m * G, still = Math.abs(this.om) < 0.01 && Math.hypot(this.vx, this.vz) < 0.04 && (this.th > 1 || held) && !(U && (U.moving && this.com()[1] > 1.2 || Math.abs(U.oz) > 0.01)) && !this.pull; // col fusto già a terra le vicine possono dondolare ancora
     this.rest = still ? (this.rest || 0) + h : 0;
     // scivolata giù dal ceppo e rimasta in piedi, appoggiata lì: si può spingere
     this.calm = !this.pull && !held && this.th < 1 && Math.abs(this.om) < 0.004 && Math.hypot(this.vx, this.vz) < 0.02 && !(this.push > 0) && !(this.lifting > 0.99) ? (this.calm || 0) + h : 0;

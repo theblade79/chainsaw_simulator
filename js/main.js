@@ -17,6 +17,8 @@ import { Ritirata, RIT } from './ritirata.js';
 import { Attrezzi } from './attrezzi.js';
 import { forza } from './cunei.js';
 import { Lavoro } from './lavoro.js';
+import { Tiro } from './tiro.js';
+import { Prova } from './prova.js';
 
 const $ = (s) => document.querySelector(s);
 // numero di versione (?v=… nell'indirizzo di questo file, messo da tools/versione.py nella copia su GitHub): lo stesso
@@ -178,6 +180,7 @@ function workCaps() {
   const v = ([x, y, z], o) => o.set(x, y, z); saw.updateWorldMatrix(true, false);
   for (const [a, b, r] of SAW_CAPS) ombra.add(v(a, oA).applyMatrix4(saw.matrixWorld), v(b, oB).applyMatrix4(saw.matrixWorld), r);
   if (oper.on) oper.capsules((a, b, ra, rb) => ombra.add(a, b, ra, rb));
+  const W = tools.tiro.g && tools.tiro.g.win; if (W && W.visible) { ombra.add(v([-0.12, 0.02, -0.19], oA).applyMatrix4(W.matrix), v([0, 0.02, -0.19], oB).applyMatrix4(W.matrix), 0.085); ombra.add(v([-0.2, 0, -0.06], oA).applyMatrix4(W.matrix), v([0.02, 0.02, -0.03], oB).applyMatrix4(W.matrix), 0.06); }
 }
 // Pianta in piedi: fusto, motosega e chi taglia. Quando cade: ceppo e primi metri del fusto (il resto ha un'ombra sua, updateShade)
 function treeCaps() {
@@ -1282,7 +1285,7 @@ saw.traverse((o) => o.isMesh && (o.castShadow = true));
 // ---------------------------------------------------------------- l'operatore (operatore.js): chi tiene la motosega
 // Col telefono come motosega resta nascosto.
 // I suoi file (circa 1,5 MB) si scaricano dopo l'avvio
-const oper = new Operatore(scene), tools = new Attrezzi(scene, oper);
+const oper = new Operatore(scene), tools = new Attrezzi(scene, oper); tools.tiro = new Tiro(tools, scene);
 let operOn = true, operV = 0, bodyMesh = null;
 try { operOn = localStorage.getItem('taglio3d.operatore') !== 'no'; } catch { /* niente memoria */ }
 // altezza da terra dei ramponi fra cui chi taglia arriva con tutte e due le mani sulle impugnature (m)
@@ -1304,6 +1307,7 @@ function loadOper() {
 let flee = null, shoveTh = null; // shoveTh: inclinazione della pianta quando si comincia a spingerla
 const flL = new THREE.Matrix4(), flG = new THREE.Vector3();
 function startFlee(T) {
+  if (lav && lav.win.falls(T)) { camWant = true; return; } // è al verricello, lontano dal ceppo
   shoveTh = null; if (!oper.on || flee || !LOG.vertical) return;
   finger.id = finger.tip = finger.T = null; finger.gas = 0; // la visuale si allontana: il dito che premeva non deve trascinare la motosega
   barG.updateWorldMatrix(true, false);
@@ -1352,7 +1356,7 @@ function operTick(dt, look) {
   if (J && J.saw) { drawSaw(J.saw); barG.updateWorldMatrix(true, false); }
   if (LOG.vertical) oper.update(dt, barG, { vert: true, trunk: { x: 0, z: 0, r: rad }, flee: !!flee, pose: J ? J.pose : flee && flee.P, aim: J && J.aim, hands: J ? J.hands : flee ? flee.hands : A, rigid: !!(J && J.pose), gaze: J ? J.gaze : flee && flee.gaze, gas: rig.thEff || 0, cam: camera.position, look: flee || J ? camera.position : look });
   else oper.update(dt, barG, { pose: J && J.pose, hands: J && J.hands, gaze: J && J.gaze, r: pz ? rig.r : rad, wall: LOG.scene === 'cavalletto' ? -0.43 : -(pz ? rig.r : rad) - 0.06, gas: rig.thEff || 0, cam: camera.position, look });
-  tools.after(flee && flee.tool, dt); if (zeppe.length) zeppeTick(dt);
+  tools.after(flee && flee.tool, dt, camera.position); if (zeppe.length) zeppeTick(dt);
 }
 
 // ---------------------------------------------------------------- stato e tronco
@@ -1367,7 +1371,7 @@ let logOff = 0, slidePending = null, slide = null, stallT = 0, psiTarget = 0;
 // pianta: inclinazione voluta del piano della barra, fase del taglio automatico, distanza dall'asse del fondo della tacca
 let leanSel = 0;
 function setLean(x, y) { leanV = [x, y]; maskU.leanU.value.set(LOG.vertical ? x : 0, LOG.vertical ? y : 0); }
-let lav = null; // attrezzi usati col dito (lavoro.js)
+let lav = null; const flexV = [0, 0]; // attrezzi usati col dito (lavoro.js); quanto la fune piega la pianta intera
 let tree = null, leanV = [0, 0], camAuto = 0, camWant = false, camHigh = 0, camSide = 1, fallTime = 0;
 let incTarget = 0, step3 = null, pivotT = 0.09, pivotN = 0, wedgeClock = 0;
 const logs = new THREE.Group();
@@ -2109,7 +2113,7 @@ function reset() {
   zTarget = clamp2(zTarget, zMin(), zMax());
   rig = new Saw(diameter, kind, profile(kind, rad), zTarget);
   // pianta: chi taglia parte dal lato psi = 0, barra parallela al fusto e accanto a lui
-  tree = flee = shoveTh = camSpot = null; if (lav) lav.reset(); if (anc) anc.visible = false; tools.clear(); clearZeppe(); camAuto = camHigh = 0; camWant = false; fallTime = 0;
+  tree = flee = shoveTh = camSpot = null; if (lav) lav.reset(); tools.clear(); clearZeppe(); camAuto = camHigh = 0; camWant = false; fallTime = 0;
   // Pendenza della pianta, dal menu PENDE (0 dritta, con fino a 1° a caso; 1 in avanti, cioè verso il lato da cui parte
   // chi taglia; 2 indietro; 3 di lato). leanV: pendenza della parte alta del fusto nello spazio del fusto
   {
@@ -2361,7 +2365,7 @@ async function startPz() {
   parts.stubs.forEach(([h, ph, L, w], i) => { const [c, s] = toC(ph); pz.br.push({ i, z: pz.h0 - h, c, s, slope: 0, L, r: parts.rAt(h), stub: true, off: h < hE }); });
   // il fusto diventa il tronco della fisica
   sceneName = 'pezzi'; setScene(sceneName); solidPrev = null; solidWas = 0;
-  tree = camSpot = null; if (lav) lav.reset(); if (anc) anc.visible = false; tools.clear(); clearZeppe(); camAuto = camHigh = 0; camWant = false; logOff = 0; slidePending = slide = null; arch = null; phi = 0;
+  tree = camSpot = null; if (lav) lav.reset(); tools.clear(); clearZeppe(); camAuto = camHigh = 0; camWant = false; logOff = 0; slidePending = slide = null; arch = null; phi = 0;
   LOG.start = 0.35 - (H - 0.2 - hE); LOG.end = 0.35; LOG.rAt = pzR; LOG.lying = () => false; LOG.supports = [pz.zC, 0.29];
   frameG.rotation.x = 0; fallG.matrix.identity(); fallG.matrixWorldNeedsUpdate = true;
   zTarget = 0.35 + pz.foot - 1; rig = new Saw(2 * rad * 100, kind, pzProf(kind), zTarget);
@@ -2578,7 +2582,7 @@ async function startAudio() {
     return { m: Int32Array.from(b.m), p: Float32Array.from(b.p), r, j: Float32Array.from(b.j), s: Int16Array.from(b.s), ord, rs: Float32Array.from(ord, (i) => r[i]), g: b.g };
   });
   engine = new AudioWorkletNode(actx, 'motore', { numberOfInputs: 0, outputChannelCount: [1] });
-  engine.port.postMessage({ type: 'dati', audio, sr: meta.sr, banks });
+  audioData = { type: 'dati', audio, sr: meta.sr, banks }; engine.port.postMessage(audioData);
   if (noBuzz) {
     // altoparlante del telefono: sotto i ~200 Hz non si sente nulla, il corpo del suono sta fra 200 e 500 Hz
     bass = actx.createBiquadFilter(); bass.type = 'peaking'; bass.frequency.value = 300; bass.Q.value = 0.7; bass.gain.value = 0;
@@ -2601,8 +2605,12 @@ function updateAudio(dt) {
   const idle = 1 - ss(3800, 5500, n), wl = ss(0.25, 0.85, L), lug = (1 - ss(5600, 7200, n)) * woodMix, rest = f * wl * (1 - lug);
   const w = [(1 - f) * idle, (1 - f) * (1 - idle), f * (1 - wl), rest * cutMix, rest * (1 - cutMix), f * wl * lug];
   if (bass) bass.gain.setTargetAtTime(9 * L * woodMix, actx.currentTime, 0.08);
-  engine.port.postMessage({ type: 'stato', rpm: n, w, vol: 1 });
+  // andando al verricello la motosega resta a terra spenta; il motore del verricello è un piccolo quattro tempi
+  sawV += ((lav && lav.win.away() ? 0 : 1) - sawV) * Math.min(1, dt * 3); engine.port.postMessage({ type: 'stato', rpm: n, w, vol: sawV });
+  const q = winM; q.on += (q.to - q.on) * Math.min(1, dt * 6); if (!q.node && q.to > 0 && audioData) { q.node = new AudioWorkletNode(actx, 'motore', { numberOfInputs: 0, outputChannelCount: [1] }); q.node.port.postMessage(audioData); const f = actx.createBiquadFilter(), g = actx.createGain(); f.type = 'lowpass'; f.frequency.value = 2100; g.gain.value = 0.6; q.node.connect(f).connect(g).connect(master); }
+  if (q.node) { const r = Math.max(0, (q.on - 0.25) / 0.75); q.node.port.postMessage({ type: 'stato', rpm: 1750 + 1500 * r * (1 - 0.22 * q.load), w: [1 - 0.55 * r * q.load, 0, 0, 0, 0, 0.55 * r * q.load], vol: Math.min(1, q.on * 2.2) * (0.5 + 0.5 * r) }); }
 }
+const winM = { on: 0, to: 0, load: 0, node: null }; let sawV = 1, audioData = null;
 $('#audio').onclick = async () => {
   if (!actx) await startAudio();
   actx.resume();
@@ -3203,6 +3211,7 @@ function newTree(v, cutSlot, cutK = 0) {
   // piano inclinato: la quota è quella del taglio sotto il perno
   tree = makeTree(v, cutSlot.z + cutK * v.t0, cutK);
   Object.assign(tree, { d: v.d, d0: v.d, cut: cutSlot, slot: null, felled: false, org: [0, 0], roll: new THREE.Quaternion() });
+  const f = lav && lav.win.rope; if (f && f.L0 > 0 && !f.back) tree.fune = f; // la fune del verricello è già legata
 }
 // la pianta si divide dal ceppo (solo nel disegno, finché la cerniera tiene)
 function splitTree() {
@@ -3269,7 +3278,7 @@ function drawNear(T, dt) {
     if (N.phase === 'giu' && N.tree.state === 'su') fallen(N);
   }
   // cavo del verricello
-  cable.visible = !!(T.pull && T.pull.x != null) && !(tools.job && tools.job.kind === 'verricello'); // con l'operatore la corda è quella vera (attrezzi.js)
+  cable.visible = !!(T.pull && T.pull.x != null); // senza operatore: con lui la fune è quella vera (tiro.js)
   if (cable.visible) {
     const p = U.world([0, 0, 0.3]), q = cable.geometry.attributes.position;
     q.setXYZ(0, p[0], p[2], -p[1]); q.setXYZ(1, p[0] - T.d[0] * 16, 0.5, -(p[1] - T.d[1] * 16)); q.needsUpdate = true;
@@ -3291,53 +3300,79 @@ function logsOf(T) {
   return [{ r: rad, a: [me.x, me.z, T.hb - rad], b: [me.x, me.z, T.hb - rad] }, { r: rad, a: w(0), b: w((TREE.H - T.hb) * 0.9) }];
 }
 // Da che parte farla cadere: la pagina prova davvero la caduta, con la stessa fisica e la cerniera giusta (1/10), a passi
-// di 15°, cominciando dalle direzioni dove il fusto passa più lontano dalle vicine. Il conto si fa a pezzetti di 4 ms per
-// immagine. Buona: arriva a terra senza restare impigliata né sradicare nessuno e spezzando meno di 15 rami
+// di 15°, cominciando dalle direzioni dove il fusto passa più lontano dalle vicine. Buona: arriva a terra senza restare impigliata né sradicare nessuno e spezzando meno di 15 rami
 const dirOf = (deg) => [-Math.sin(deg * Math.PI / 180), Math.cos(deg * Math.PI / 180)];
 let scout = null;
-function clearance(d) {
+function clearance(d) { return corridor(d) + 8 * (d[0] * leanV[0] + d[1] * leanV[1]); }
+// quanto passa lontano dalle vicine il fusto che cade nel verso d (m)
+function corridor(d) {
   let c = 9;
   for (const t of bosco.trees) {
     if (t === bosco.active || t.state !== 'su') continue;
     const x = t.x - bosco.active.x, y = bosco.active.z - t.z, s = x * d[0] + y * d[1];
     if (s > 0.5 && s < 0.8 * TREE.H) c = Math.min(c, Math.abs(-x * d[1] + y * d[0]) - 0.05 * s);
   }
-  return c + 8 * (d[0] * leanV[0] + d[1] * leanV[1]);
+  return c;
 }
 function startScout() {
-  scout = { list: Array.from({ length: 24 }, (_, i) => 15 * i).map((a) => [a, clearance(dirOf(a))]).sort((a, b) => b[1] - a[1]).map((v) => v[0]), best: null, done: false, T: null, check: null };
+  scout = { list: Array.from({ length: 24 }, (_, i) => 15 * i).map((a) => [a, clearance(dirOf(a))]).sort((a, b) => b[1] - a[1]).map((v) => v[0]), best: null, done: false, T: null, check: null, win: null, seen: {} };
 }
-function tryFall(d) {
-  const own = cur(), T = makeTree({ d, h: 0.4, t0: rad * 0.6, close: Math.PI / 3 }, 0.42), [near, logs] = around(false);
-  Object.assign(T, { d, org: [0, 0], roll: { x: 0, y: 0, z: 0, w: 1, set(x, y, z, w) { this.x = x; this.y = y; this.z = z; this.w = w; } } });
-  T.hinge(2 * rad * HINGE, 1.9 * rad);
-  T.urti = new Urti(T, near, { P: own.P || { branches: treeParts(own, 11 + kind).branches }, o: own, lean: leanV }, logs);
-  T.th = 0.06; T.go(); T.om = 0.02;
-  return T;
+// Per il verricello: prova le direzioni date (gradi di LATO) una dopo l'altra, finché una è libera. Le prove già fatte si ricordano
+function seekFall(list) {
+  if (!scout) startScout();
+  return scout.win = { list: list.slice(), best: null, done: !list.length, seen: scout.seen };
+}
+// Le prove le fa un altro filo (prova-worker.js); se il browser non lo permette le fa la pagina, a pezzetti di 4 ms per immagine
+let filo = null, filoOk = false; const aspetta = new Map();
+function apriFilo() {
+  if (filo !== null) return; filo = false;
+  try {
+    const w = new Worker(new URL(ver('./prova-worker.js'), import.meta.url), { type: 'module' }), via = () => { filo = false; filoOk = false; w.terminate(); for (const P of aspetta.values()) P.solo = true; aspetta.clear(); };
+    w.onmessage = ({ data: q }) => { if (q.pronto) { filoOk = true; return; } const P = aspetta.get(q.id); if (!P) return; aspetta.delete(q.id); if (q.guasto) P.solo = true; else P.esito = q.esito; };
+    w.onerror = (e) => { e.preventDefault(); via(); }; w.onmessageerror = via; filo = w; setTimeout(() => { if (!filoOk && filo) via(); }, 8000);
+  } catch { filo = false; }
+}
+let provaN = 0;
+// prova di caduta nel verso d; esito quando è pronta
+class ProvaD {
+  constructor(d, tirata) {
+    const me = bosco.active, o = cur(), logs = [], near = [], chi = this.chi = []; const T = makeTree({ d, h: 0.4, t0: rad * 0.6, close: Math.PI / 3 }, 0.42);
+    for (const t of bosco.trees) {
+      if (t === me) continue; const x = t.x - me.x, y = me.z - t.z, l = Math.hypot(x, y), H = heightOf(t.d);
+      for (const q of t.logs || []) logs.push({ r: q.r, a: [q.a[0] - me.x, me.z - q.a[1], q.a[2]], b: [q.b[0] - me.x, me.z - q.b[1], q.b[2]] });
+      if (t.state !== 'su' || l > TREE.H + 3) continue; near.push({ x, y, o: { kind: t.kind, r: t.d / 200, H, c0: SHAPE[t.kind].c0 * H }, seme: t.seed, lean: [t.lean[0], t.lean[1]], sp: species[t.kind], persi: t.lost ? [...t.lost] : null }); chi.push([t, l]);
+    }
+    this.m = { o, seme: 11 + kind, d, lean: [leanV[0], leanV[1]], hb: 0.42, sp: species[kind], t: { h: 0.4, t0: rad * 0.6, close: T.close, kerf: T.kerf, stop: T.stop, spess: 2 * rad * HINGE, largo: 1.9 * rad }, near, logs, tirata: !!tirata };
+    this.esito = null; apriFilo(); if (filo) { this.id = ++provaN; aspetta.set(this.id, this); filo.postMessage({ id: this.id, m: this.m }); } else this.solo = true;
+  }
+  // va avanti, se la fa la pagina. Vero quando è finita
+  finita(ms) {
+    if (this.esito || !this.solo) return !!this.esito; const t0 = performance.now(); if (!this.P) { this.P = new Prova(this.m); return false; }
+    while (performance.now() - t0 < ms) if (this.P.step()) { this.esito = this.P.esito; break; } return !!this.esito;
+  }
 }
 function scoutTick() {
-  const S = scout;
-  if (!S || (S.done && !S.check) || rig.contact || (tree && tree.phase !== 'su')) return;
-  const t0 = performance.now();
-  if (!S.T) { S.d = S.check || dirOf(S.list[0]); S.T = tryFall(S.d); return; }
-  const T = S.T;
-  while (performance.now() - t0 < 4) {
-    T.step(1 / 60); T.events.length = T.urti.events.length = 0;
-    const down = T.th > 1.2, stuck = T.phase === 'fermo' || T.time > 14 || (T.om <= 0 && T.time > 3 && !(T.urti.grip > 0));
-    if (!down && !stuck) continue;
-    const broke = T.urti.broke || 0, up = T.urti.near.some((N) => N.phase !== 'su'), hd = T.urti.holder;
-    S.T = null;
-    if (S.check) {
-      S.check = null;
-      if (!down && hd) { doneMsg = 'Attento: di l\u00E0 resterebbe impigliata in ' + SPECIE[hd.tree.kind].toLowerCase() + ' ' + hd.tree.d + ' a ' + Math.round(hd.dist) + ' m' + (S.best ? ' \u00B7 Ricomincia e prova LATO ' + S.best.a + '\u00B0' : ''); status(doneMsg); hintHold = 7; }
-      else if (up) { doneMsg = 'Attento: di l\u00E0 butterebbe gi\u00F9 anche una pianta vicina'; status(doneMsg); hintHold = 7; }
-      return;
+  const S = scout, W = S && S.win && !S.win.done ? S.win : null;
+  if (!S || (S.done && !S.check && !W) || (tree && tree.phase !== 'su') || (rig.contact && !filo)) return;
+  if (!S.T) {
+    if (W && !S.check) { // già provata?
+      const a = W.list[0], q = S.seen[a]; if (q) { if (q.ok) W.best = a; else W.list.shift(); W.done = q.ok || !W.list.length; return; }
     }
-    const a = S.list.shift();
-    if (down && !up && (!S.best || broke < S.best.broke)) S.best = { a, broke };
-    if (!S.list.length || (S.best && S.best.broke < 15)) S.done = true;
+    S.job = S.check ? 'nota' : W ? 'fune' : 'giro'; S.d = S.check || dirOf(W ? W.list[0] : S.list[0]); S.a = W ? W.list[0] : S.list[0]; S.T = new ProvaD(S.d, S.job === 'fune' || S.job === 'nota' && !!lav && !!lav.win.rope && lav.win.rope.L0 > 0 && !lav.win.rope.back); return;
+  }
+  const P = S.T; if (!P.finita(4)) return;
+  S.T = null; const { down, up, broke, hd } = P.esito, chi = hd >= 0 ? P.chi[hd] : null, quale = chi ? SPECIE[chi[0].kind].toLowerCase() + ' ' + chi[0].d + ' a ' + Math.round(chi[1]) + ' m' : '';
+  if (S.job === 'nota') {
+    S.check = null;
+    if (!down && chi) { doneMsg = 'Attento: di l\u00E0 resterebbe impigliata in ' + quale + (S.best ? ' \u00B7 Ricomincia e prova LATO ' + S.best.a + '\u00B0' : ''); status(doneMsg); hintHold = 7; }
+    else if (up) { doneMsg = 'Attento: di l\u00E0 butterebbe gi\u00F9 anche una pianta vicina'; status(doneMsg); hintHold = 7; }
     return;
   }
+  const ok = down && !up && broke < 15;
+  if (S.job === 'fune') { S.seen[S.a] = { ok, why: ok ? '' : up ? 'butterebbe gi\u00F9 anche una pianta vicina' : !down && chi ? 'resterebbe impigliata in ' + quale : down ? 'spezzerebbe molti rami alle vicine' : 'non cadrebbe' }; return; }
+  S.list.shift(); if (ok) S.seen[S.a] = { ok: true, why: '' };
+  if (down && !up && (!S.best || broke < S.best.broke)) S.best = { a: S.a, broke };
+  if (!S.list.length || (S.best && S.best.broke < 15)) S.done = true;
 }
 function pathText() {
   if (!scout) return '';
@@ -3372,6 +3407,7 @@ function dropTree(sl, why) {
   alarmT = soilT = 0;
   let x = leanV[0], y = leanV[1];
   if (tree) { const k = tree.th * tree.Lc / tree.gc; x += k * tree.d0[0]; y += k * tree.d0[1]; }
+  if (tree && tree.fune && tree.fune.T > 100) { const F = tree.towF(tree.tieAt()), k = (tree.fune.h - tree.hb) / (tree.m * 9.81 * tree.gc), d = tree.d; x += k * (F[0] * d[0] - F[1] * d[1]); y += k * (F[0] * d[1] + F[1] * d[0]); } // la fune tira dalla sua parte
   const l = Math.hypot(x, y) || 1e-9, d0 = tree ? tree.d0 : null, wedge = tree ? tree.wedge : 0, slot = tree ? tree.slot : null;
   // taglio inclinato: pendenza del piano (verso monte). Se è ripido il fusto scivola giù lungo il taglio e la cima resta
   // indietro, quindi di solito cade verso monte; quando pende molto a valle va di là. Lo dice una prova veloce
@@ -3412,6 +3448,7 @@ function moveTree(dt) {
   rig.treeN = T.phase === 'su' ? T.barN : 0;
   if (T.phase === 'su' && T.held && !held) { doneMsg = 'Il lembo dietro tiene ferma la pianta: con calma porta la cerniera a misura, poi taglia il lembo da dietro'; status(doneMsg); hintHold = 3; }
   if (!T.slot && (Math.abs(T.th) > 0.002 || T.phase !== 'su')) splitTree();
+  if (T.events.some((e) => e[0] === 'traverso')) { crack(1.2, 700); return dropTree(T.cut, 'fune'); }
   for (const [e, k] of T.events) {
     if (e === 'cuneo') knock();
     else if (e === 'scivola') { crack(0.6, 500); thud(0.8); doneMsg = 'Il piede scivola gi\u00F9 dal ceppo'; status(doneMsg); hintHold = 3; }
@@ -3419,10 +3456,10 @@ function moveTree(dt) {
     else if (e === 'parte' || e === 'spacco') {
       camWant = true; camSide = Math.sin(LOG.psi) * T.d[0] * -1 + Math.cos(LOG.psi) * T.d[1] >= 0 ? 1 : -1;
       startFlee(T);
-      if (e === 'parte') { crack(0.5, 500); T.d = turned(T.d, T.turn || 0); doneMsg = T.blind === 'cerniera' ? 'Cerniera tagliata tutta: la pianta cade dove vuole lei' : T.slides() ? 'Tagliata tutta in pendenza: il fusto scivola gi\u00F9 dal ceppo, stai lontano' : 'La pianta parte: togli la barra e allontan\u00E0ti di lato'; }
+      if (e === 'parte') { crack(0.5, 500); T.d = turned(T.d, T.turn || 0); doneMsg = T.blind === 'fune' ? 'La fune tira di traverso: la cerniera si strappa da un lato e la pianta va dove la tira' : T.blind === 'cerniera' ? 'Cerniera tagliata tutta: la pianta cade dove vuole lei' : lav && lav.win.w && T.fune ? 'La pianta parte: molla la fune e guardala' : T.slides() ? 'Tagliata tutta in pendenza: il fusto scivola gi\u00F9 dal ceppo, stai lontano' : 'La pianta parte: togli la barra e allontan\u00E0ti di lato'; }
       else {
         crack(1.3, 600); crack(1.2, 1500); haptics.aBody = 40;
-        doneMsg = 'Il fusto si spacca! La pianta tira in avanti e il legno rimasto (' + decimal(k * 100) + ' cm) \u00E8 troppo spesso per piegarsi';
+        doneMsg = T.fune && T.fune.T > 300 ? 'Il fusto si spacca! ' + (T.qc > T.t0 ? 'La pianta pende gi\u00E0 in avanti e la' : 'La') + ' fune tirava ' + Math.round(T.fune.T / 98.1) * 10 + ' kg col legno rimasto ancora spesso ' + decimal(k * 100) + ' cm: ' + (T.qc > T.t0 ? 'da questa parte la fune va lasciata lenta' : 'prima poco tiro, il resto dopo la cerniera') : 'Il fusto si spacca! La pianta tira in avanti e il legno rimasto (' + decimal(k * 100) + ' cm) \u00E8 troppo spesso per piegarsi';
         makeSlab();
         T.felled = true;
         rig.gone.push([T.hb + KH, LOG.end]);
@@ -3460,6 +3497,8 @@ function moveTree(dt) {
     else if (T.blind === 'tacca') doneMsg = 'Senza tacca la pianta \u00E8 caduta dove pendeva: serve la tacca per decidere la direzione \u00B7 Ricomincia';
     else if (T.blind === 'cerniera') doneMsg = 'Senza cerniera niente guida la pianta: \u00E8 caduta a ' + Math.round(deg) + '\u00B0 dalla tacca, dove pendeva \u00B7 Lascia sempre 1/10 del diametro \u00B7 Ricomincia';
     if (T.chair) doneMsg = 'Fusto spaccato per ' + decimal(T.c) + ' m (\u00ABbarber chair\u00BB): il piede \u00E8 scattato indietro a ' + decimal(T.kick || 0) + ' m/s, ora \u00E8 a ' + decimal(T.at(-rad, 0)[1]) + ' m da terra \u00B7 Se pende in avanti entra di punta e lascia un lembo dietro \u00B7 Ricomincia';
+    if (T.blind === 'fune' && !T.lodged) doneMsg = 'La fune tirava di traverso e la cerniera si \u00E8 strappata: la pianta \u00E8 caduta a ' + Math.round(deg) + '\u00B0 dalla tacca \u00B7 Ancorati nel verso della tacca, o usa la carrucola';
+    if (lav) doneMsg += lav.win.after();
     status(doneMsg); hintHold = 9;
   }
   if (!T.slot) return;
@@ -3789,7 +3828,9 @@ function treeAuto(dt, u) {
     if (Math.abs(e) < 0.01) {
       setDepth(v.h + 0.02);
       // se pende tanto in avanti si entra di punta dietro la cerniera e si lascia un lembo, altrimenti si taglia da dietro
-      step3 = makeTree(v, v.h + 0.02).risky && !window.__rozzo ? 'arretra' : longTree() ? 'angolo' : 'dietro';
+      // (la fune del verricello tesa conta come una pendenza in più)
+      const Q = makeTree(v, v.h + 0.02), f = lav.win.rope; if (f && f.L0 > 0 && !f.back) Object.assign(Q, { d: v.d, org: [0, 0], fune: f });
+      step3 = Q.risky && !window.__rozzo ? 'arretra' : longTree() ? 'angolo' : 'dietro';
       return;
     }
     psiTarget = LOG.psi + clamp2(e, -1.3 * dt, 1.3 * dt);
@@ -3877,6 +3918,7 @@ function treeAuto(dt, u) {
   } else if (out()) {
     // cerniera giusta: se la pianta non parte da sola, un colpo di cuneo ogni 0,7 s
     autoWedge += dt;
+    if (tree && tree.fune && tree.phase === 'su' && canWedge()) { stop(); return; } // c'è la fune: la tira giù il verricello
     if (canWedge() && autoWedge > 0.7) { autoWedge = 0; hitWedge(() => !canWedge() || tree.wedge >= 0.045); status('Cerniera di ' + decimal(tree.t * 100) + ' cm: batto i cunei finch\u00E9 la pianta parte'); hintHold = 1; }
     if (tree && tree.phase === 'su' && tree.wedge >= 0.045) { doneMsg = 'I cunei sono tutti dentro e la pianta non parte: assottiglia un po\u2019 la cerniera e ribatti'; status(doneMsg); hintHold = 6; stop(); }
     else if (!canWedge()) stop();
@@ -3893,7 +3935,7 @@ function stop() {
   cut.classList.remove('active');
   cut.textContent = label();
 }
-const label = () => canPz() ? 'Fai a pezzi' : tree && tree.poised ? 'Spingi la pianta' : tree && tree.lodged ? 'Usa il verricello' : rig.brake ? 'Sblocca freno' : rig.stuck ? (!LOG.vertical ? 'Metti un cuneo' : canWedge() ? 'Batti il cuneo' : 'Spingi la pianta') : auto ? 'Ferma' : canWedge() ? 'Batti il cuneo' : canKnock() ? 'Togli il cuneo' : 'Taglio auto';
+const label = () => canPz() ? 'Fai a pezzi' : !auto && lav && lav.win.due ? 'Vai al verricello' : tree && tree.poised ? 'Spingi la pianta' : tree && tree.lodged ? 'Usa il verricello' : rig.brake ? 'Sblocca freno' : rig.stuck ? (!LOG.vertical ? 'Metti un cuneo' : canWedge() ? 'Batti il cuneo' : 'Spingi la pianta') : auto ? 'Ferma' : canWedge() ? 'Batti il cuneo' : canKnock() ? 'Togli il cuneo' : 'Taglio auto';
 $('#lean').onchange = (e) => { leanSel = e.target.selectedIndex; reset(); };
 $('#species').onchange = async (e) => {
   const k = e.target.selectedIndex;
@@ -3927,28 +3969,15 @@ function zeppeTick(dt) {
   for (const z of zeppe) if (z.slot.sep && !(arch && arch.slot === z.slot) && z.y > 0.03) { z.v += 9.81 * dt; z.y = Math.max(0.026, z.y - z.v * dt); z.a = Math.min(Math.PI / 2, z.a + 5 * dt); if (z.y <= 0.026) z.a = Math.PI / 2; setZeppa(z); }
 }
 function clearZeppe() { for (const z of zeppe) scene.remove(z.o); zeppe.length = 0; }
+// Ceppo di ancoraggio strappato dal verricello: esce con la zolla e si piega verso il tiro, d nel mondo [x, z]
+const stumps = [];
+function pullUp(A, d) { if (A.su || !A.ref || !A.ref.v || !bosco.oldG) return; stumps.push({ S: bosco.pullOld(A.ref), ax: new THREE.Vector3(d[1], 0, -d[0]), t: 0, d, p: null }); }
+function stumpTick(dt) { for (const s of stumps) { if (s.t >= 1) continue; if (!s.p) s.p = s.S.position.clone(); s.t = Math.min(1, s.t + dt / 0.55); const k = 1 - (1 - s.t) ** 3, i = s.S.children[0]; i.quaternion.setFromAxisAngle(s.ax, 0.62 * k).multiply(quU); s.S.position.set(s.p.x + s.d[0] * 0.28 * k, 0.05 * k, s.p.z + s.d[1] * 0.28 * k); } if (stumps.length > 6) stumps.shift(); }
 // stacco come in un video montato: l'immagine si scurisce un attimo e chi taglia è già al suo posto con l'attrezzo
 function toolCut(fn) { const f = $('#fade'); f.classList.add('on'); setTimeout(() => { try { fn(); } finally { f.classList.remove('on'); } }, 280); }
 // punto del fusto anche mentre è inclinato: q in avanti (verso la caduta), l lungo il fusto dal taglio
 const treePt = (q, l) => { const T = tree, p = T.at(q, l), d = T.d, o = T.org; return fromLog(o[0] + d[0] * p[0], o[1] + d[1] * p[0], p[1]); };
-// Verricello: legato a un vecchio ceppo dietro la pianta, lontano quanto basta perché il piede tirato indietro non ci arrivi addosso
-// (con una pianta quasi dritta fa una decina di metri). Si sceglie la linea che passa più lontana dalle altre piante
-let anc = null, camSpot = null;
-function anchor() {
-  if (!bosco || !tree) return null;
-  const A = bosco.active, d = tree.d, b0 = Math.atan2(d[1], -d[0]), P = treePt(0, 0.3), L = 14.2; let best = null, bc = -1e9;
-  for (let k = -5; k <= 5; k++) {
-    const a = b0 + k * 5 * Math.PI / 180, x = Math.cos(a) * L, z = Math.sin(a) * L, ux = x - P.x, uz = z - P.z, l2 = ux * ux + uz * uz; let free = 9;
-    for (const t of bosco.trees) if (t !== A) { const tx = t.x - A.x, tz = t.z - A.z, u = clamp2(((tx - P.x) * ux + (tz - P.z) * uz) / l2, 0, 1); free = Math.min(free, Math.hypot(P.x + ux * u - tx, P.z + uz * u - tz) - t.d / 200 - (u > 0.9 ? 1.2 : 0)); }
-    const c = Math.min(free, 1.2) * 3 - Math.abs(k) * 0.25; if (c > bc) { bc = c; best = { x, z, r: 0.17 }; }
-  }
-  if (!anc) { anc = bosco.oldStump(bosco.active.kind, best.r, 0.78); scene.add(anc); }
-  anc.position.set(best.x, 0, best.z); anc.visible = true;
-  // la telecamera sta dietro il verricello, con chi tira in primo piano e la pianta in fondo
-  const fx = P.x - best.x, fz = P.z - best.z, l = Math.hypot(fx, fz); best.side = 1; const sx = fz / l, sz = -fx / l;
-  camSpot = { cp: new THREE.Vector3(best.x - fx / l * 4.6 + sx * 0.35, 1.85, best.z - fz / l * 4.6 + sz * 0.35), look: new THREE.Vector3(P.x, 4.6, P.z) };
-  return best;
-}
+let camSpot = null; // dove sta la telecamera mentre la pianta cade, se c'è chi tira col verricello
 let brakeT = 0;
 function freeBrake() {
   rig.brake = false; rig.kmax = 0; rig.kicked = false; brakeT = 0; finger.gas = 0;
@@ -3963,10 +3992,10 @@ cut.onclick = () => {
   if (canPz()) return startPz();
   if (rig.stuck && LOG.vertical) { if (canWedge()) hitWedge(); else { tree.help = 0.7; knock(); } return stop(); }
   if (rig.stuck) { wedgeLog(rig.slot); return stop(); }
+  if (!auto && lav.win.due) { stop(); lav.show(); lav.pick('verricello'); return; }
   if (tree && tree.lodged) {
-    const go = () => { tree.winch(); camWant = true; doneMsg = 'Il verricello sposta il piede di lato e lo tira indietro: stai lontano, fuori dalla linea del cavo'; status(doneMsg); hintHold = 4; }, A = oper.on && anchor(); stop(); shoveTh = null;
-    if (A) return toolCut(() => { if (!tree || !tree.lodged) return; go(); flee = null; barG.updateWorldMatrix(true, false); tools.winch({ A, cam: camera.position, side: A.side, M: barG.matrixWorld.clone(), load: () => treePt(-rad * 0.9, 0.3), busy: () => !!(tree && tree.pull), over: () => !tree || !camWant }); });
-    go(); startFlee(tree); return;
+    stop(); shoveTh = null; if (oper.on && bosco && lav.win.auto()) return; // chi taglia sceglie l'ancoraggio, monta il verricello e tira
+    tree.winch(); camWant = true; doneMsg = 'Il verricello sposta il piede di lato e lo tira indietro: stai lontano, fuori dalla linea del cavo'; status(doneMsg); hintHold = 4; startFlee(tree); return;
   }
   if (tree && tree.poised) {
     stop(); shoveTh = tree.th; const T = tree;
@@ -3999,6 +4028,24 @@ lav = new Lavoro({
   chain: () => rig.v || 0, bar: () => tree && rig.slot === tree.cut && rig.inLog() ? rig.W : null, barKey: () => tree && rig.slot === tree.cut && rig.inLog() ? [rig.x, rig.y, rig.a].map((v) => v.toFixed(3)).join() : '',
   // chi taglia lascia la motosega (a terra, o nel taglio se è lì): dove sta e cosa deve evitare camminando
   place: () => { barG.updateWorldMatrix(true, false); const A = bosco && bosco.active, avoid = [[0, 0, rad * 1.4]]; if (bosco) for (const t of bosco.trees) if (t !== A && Math.hypot(t.x - A.x, t.z - A.z) < 4) avoid.push([t.x - A.x, t.z - A.z, 0.25]); return { M: barG.matrixWorld.clone(), inWood: rig.inLog(), avoid, r: rad }; },
+  // verricello (verricello.js)
+  rad: () => rad, trunkR: (h) => trunkR(h), lean: () => leanV, sweep, E: () => species[kind].E, crown: () => { let m = 0; for (let h = 2; h < TREE.H; h += 1) m = Math.max(m, crownL(h)); return m; }, cam: () => camera.position, said: () => doneMsg,
+  wish: () => { const v = notchOf(); return v ? v.d : scout && scout.done && scout.best && !(leanSel > 0 && leanSel < 4) && !rig.cuts.some((c) => c.p > 0.02) && Math.abs(psiTarget) < 0.01 ? dirOf(scout.best.a) : sideDir(); },
+  seek: (L) => seekFall(L), seeking: (q) => !!scout && scout.win === q, gap: (d) => corridor(d),
+  keep: (L) => { if (bosco) bosco.keep = L; }, // questi fusti restano sempre visibili: ci sono legati verricello e carrucola
+  tell: (m) => { doneMsg = m; status(m); hintHold = 3.5; },
+  cutCam: () => { farC.jump = true; },
+  calm: () => { camWant = false; camSpot = null; if (flee) { flee = null; oper.snap(); oper.u.fade.value = oper.u.near.value = 0; } },
+  fresh: () => !rig.cuts.some((c) => c.p > 0.02) && !rig.voids.length,
+  // porta LATO nel verso d, se non è già stato tagliato niente. Vero se è cambiato
+  side: (d) => { if (rig.cuts.some((c) => c.p > 0.02) || rig.voids.length) return false; const a = Math.atan2(-d[0], d[1]), e = Math.atan2(Math.sin(a - psiTarget), Math.cos(a - psiTarget)), v = Math.round(((a * 180 / Math.PI) % 360 + 360) % 360) % 360; if (Math.abs(e) < 0.05) return false; $('#psi').value = v; psiTarget += e; $('#sideLbl').textContent = v + '\u00B0'; return true; },
+  model: (d) => { const T = makeTree({ d, h: 0.4, t0: rad * 0.6, close: Math.PI / 3 }, 0.42); Object.assign(T, { d, d0: d, org: [0, 0] }); T.hinge(2 * rad * HINGE, 1.9 * rad); return T; },
+  anchors: () => { const A = bosco.active, L = [], add = (t, d, h, su) => L.push({ x: t.x - A.x, y: A.z - t.z, d: d / 100, r: d / 200, h, su, u: ((t.x * 37.7 + t.z * 91.3) % 1 + 1) % 1, ref: t }); for (const t of bosco.trees) if (t !== A) { if (t.state === 'su' && !t.down) add(t, t.d, 9, true); else if (t.state === 'giu') add(t, t.d, 0.36, false); } for (const c of bosco.old || []) if (!c.rotto) add(c, c.d, c.h, false); return L; },
+  // sistema del fusto (x, y, z in alto) nel mondo: fermo finché è intero, poi si inclina e cade con lui
+  frame: () => { frameG.updateWorldMatrix(true, false); return tree && tree.slot ? fallT.multiplyMatrices(frameG.matrixWorld, fallG.matrix) : frameG.matrixWorld; },
+  top: () => { if (!tree || tree.phase === 'su') return fromLog(0, 0, 6.5); const p = tree.at(0, (TREE.H - tree.hb) * 0.55), d = tree.d, o = tree.org; return fromLog(o[0] + d[0] * p[0], o[1] + d[1] * p[0], Math.max(0.4, p[1])); },
+  flexed: () => flexV, flexTo: (v, k = 1) => { flexV[0] += (v[0] - flexV[0]) * k; flexV[1] += (v[1] - flexV[1]) * k; if (LOG.vertical && !pz) maskU.leanU.value.set(leanV[0] + flexV[0], leanV[1] + flexV[1]); },
+  fade: (f) => toolCut(() => { f(); farC.jump = true; }), motor: (on, load) => { winM.to = on; winM.load = load; }, crack: () => crack(1.2, 380), pullUp: (A, d) => pullUp(A, [d.x, d.z]),
   tap: () => { noise(0.05, 'bandpass', 900, 3, 0.35, 0.03); haptics.tick(); }, tick: () => haptics.tick(), buzz: (n) => { haptics.aBody = n; }, thud: (k) => thud(k),
   // il suono sale man mano che il cuneo stringe
   hit: (v, q) => { const k = clamp2(v * q / 5.6, 0.25, 1.4), n = tree ? tree.cu.N : 0; noise(0.2, 'bandpass', 1150 + 500 * Math.min(1, n / 12000), 4, 0.9 * k, 0.07); thud(0.4 * k); haptics.aBody = 12 + 16 * k; },
@@ -4203,6 +4250,7 @@ function nextHint() {
   if (tools.busy) return toolHint();
   if (rig.inLog()) return null;
   if (tree && tree.phase !== 'su') return doneMsg;
+  { const f = lav.win.sawHint(); if (f) return f; }
   if (canWedge()) return tree.cu.list.length ? 'Cunei dentro: la pianta \u00E8 ' + leanNow() + ' \u00B7 Batti ancora, col tasto o con l\u2019accetta' : tree.wedge ? 'Cuneo dentro: la pianta \u00E8 ' + leanNow() + (tree.wedge >= 0.045 ? ' \u00B7 Non parte: assottiglia un po\u2019 la cerniera' : ' \u00B7 Batti ancora') : 'Cerniera di ' + decimal(tree.t * 100) + ' cm: batti il cuneo, o mettilo tu col dito da ATTREZZI';
   const v = notchOf(), b = baseCut();
   if (!rig.cuts.length && LOG.vertical && bosco) return (leanSel === 4 || !leanSel ? leanText() : '') + pathText();
@@ -4557,6 +4605,12 @@ function nearCam(dt, y, p, d, center) {
   if (t) { const o = n.v || (n.v = { ...t }), e = 1 - Math.exp(-dt * 4); o.c.lerp(t.c, e); o.yaw += wr(t.yaw - o.yaw) * e; o.pitch = t.pitch; o.dist += (t.dist - o.dist) * e; } if (!n.v) return [y, p, d];
   const o = n.v, k = n.k * n.k * (3 - 2 * n.k); center.lerp(o.c, k); return [y + wr(o.yaw + yaw - n.y0 - y) * k, p + (clamp2(o.pitch + pitch - n.p0, 0.05, 1.3) - p) * k, d + (o.dist * zoom / n.z0 - d) * k];
 }
+// col verricello: la telecamera segue chi cammina e poi sta alle sue spalle, con la pianta in fondo
+const farC = { k: 0, vk: 0, p: new THREE.Vector3(), l: new THREE.Vector3(), jump: false };
+function farCam(dt, center) {
+  const n = farC, t = LOG.vertical ? lav.win.cam() : null, h = Math.min(dt, 0.05); if (t) { if (n.k < 0.02 || n.jump) { n.p.copy(t.p); n.l.copy(t.l); } else { const e = 1 - Math.exp(-dt * 3.4); n.p.lerp(t.p, e); n.l.lerp(t.l, e); } if (n.jump) { n.k = 1; n.vk = 0; } if (camWant) camSpot = { cp: n.p, look: n.l }; } else if (n.jump) n.k = n.vk = 0; n.jump = false;
+  n.vk += (((t ? 1 : 0) - n.k) * 9 - n.vk * 6) * h; n.k = clamp2(n.k + n.vk * h, 0, 1); if (!t && n.k < 0.003) { n.k = n.vk = 0; return; } const k = n.k * n.k * (3 - 2 * n.k); camera.position.lerp(n.p, k); camera.lookAt(center.lerp(n.l, k));
+}
 let last = performance.now(), ready = false, camFix = null, hudT = 9, slipT = 0, bodyStopT = 0;
 let winT = 0;
 function frame(now) { requestAnimationFrame(frame); winT = performance.now(); step(now); }
@@ -4586,7 +4640,7 @@ function step(now) {
   if (tools.busy) {
     const J = tools.job, use = sticks.stickL.id != null || sticks.stickR.id != null || kx || ky || ta || tz || arm.on, set = [zTarget, psiTarget, incTarget].join();
     if (!use) J.free = true; if (J.set == null) J.set = set;
-    if (J.kind !== 'zeppa' && (J.kind !== 'mano' || J.mode === 'sega') && (use && J.free || set !== J.set && !auto)) { if (J.kind === 'stanga' || J.kind === 'verricello') camWant = false; else tools.cancel(); }
+    if (J.kind !== 'zeppa' && (J.kind !== 'mano' || J.mode === 'sega') && (use && J.free || set !== J.set && !auto)) { if (J.kind === 'stanga') camWant = false; else tools.cancel(); }
   }
   // chi taglia si è allontanato dalla pianta che cade: torna al ceppo quando si riprende un comando (non se lo si teneva già da prima)
   if (flee) {
@@ -4770,7 +4824,7 @@ function step(now) {
     showDepth();
   } else if (count !== rig.cuts.length) buildLog();
   updateKerfs(dt);
-  if (LOG.vertical) { notchTick(dt); treeTick(dt); } lav.tick(dt); if (LOG.vertical) { if (bosco) { bosco.tick(Math.min(dt, 0.05)); scoutTick(); } }
+  if (LOG.vertical) { notchTick(dt); treeTick(dt); if (stumps.length) stumpTick(dt); } lav.tick(dt); for (let i = lav.win.rush(); i > 1; i--) { treeTick(dt); lav.win.tick(dt); } if (LOG.vertical) { if (bosco) { bosco.tick(Math.min(dt, 0.05)); scoutTick(); } }
   if (pz) { pzTick(dt); bosco.tick(Math.min(dt, 0.05)); }
   stepSlide(dt);
   // taglio automatico: se di punta parte lo stesso un contraccolpo, si sblocca il freno, si esce e si rientra
@@ -4933,6 +4987,7 @@ function step(now) {
   camera.lookAt(center);
   fingerView(dt);
   if (arm.on) armCam(dt, center);
+  farCam(dt, center);
   // mentre la pianta cade la telecamera si allontana da sola, dietro e di lato, per vederla tutta; toccando il pad della
   // visuale si torna ai comandi a mano
   camAuto += ((camWant ? 1 : 0) - camAuto) * Math.min(1, dt * 1.6);
@@ -4991,6 +5046,7 @@ window.__dust = dust; window.__zT = () => LOG.vertical ? axisHeight() : zTarget;
 window.__wood = () => bosco; window.__om = () => [rtShadow, ombra]; window.__oper = oper; window.__tools = tools; window.__work = workC; window.__line = () => cutLine.st; window.__sawM = () => { barG.updateWorldMatrix(true, false); return barG.matrixWorld.clone(); }; window.__flee = () => flee; window.__psi = () => LOG.psi || 0; window.__opt = (dt) => operTick(dt, sawPt(barPt(0.16), fV[0]));
 window.__go = (i) => goTree(bosco.trees[i]);
 window.__side = () => scout;
+window.__filo = { stato: () => [!!filo, filoOk, aspetta.size], prova: (d, t) => new ProvaD(d, t), chiudi: () => { if (filo) filo.onerror({ preventDefault() {} }); } };
 window.__tags = () => [woodK, woodOn, [...$('#tags').children].map((b) => [b.textContent, b.hidden, b.style.transform])];
 window.__info = () => renderer.info.render; window.__ren = renderer; window.__sc = scene;
 window.__scene = (n) => { sceneName = n; reset(); };

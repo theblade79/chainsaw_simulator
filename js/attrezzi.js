@@ -1,21 +1,23 @@
-// Gli attrezzi di chi abbatte, usati da chi tiene la motosega: accetta (cunei e cuneo della tacca), stanga, verricello, leva.
+// Gli attrezzi di chi abbatte, usati da chi tiene la motosega: accetta (cunei e cuneo della tacca), stanga, leva. Qui ci sono anche le forme
+// di verricello, carrucola e funi; chi li usa è in tiro.js.
 // Il colpo d'accetta è misurato in tre dimensioni sul video dell'abete (241,0-242,1 s a 30 immagini al secondo): un colpo ogni 1,07 s,
 // accetta che resta sempre alla sua destra, sale dietro il fianco fino all'altezza della spalla e torna di fianco sul cuneo a 5 m/s,
 // busto chinato di 20-32 gradi. Con il taglio più basso o più alto cambia solo quanto si china.
 // L'effetto del colpo sulla pianta arriva quando il dorso dell'accetta tocca il cuneo, non quando si tocca il tasto
 import * as THREE from 'three';
 
-const V = THREE.Vector3, Q = THREE.Quaternion, M4 = THREE.Matrix4, RD = Math.PI / 180, UP = new V(0, 1, 0), one = new V(1, 1, 1);
-const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }, mix = (a, b, t) => a + (b - a) * t;
+const V = THREE.Vector3, Q = THREE.Quaternion, M4 = THREE.Matrix4, one = new V(1, 1, 1);
+export const RD = Math.PI / 180, UP = new V(0, 1, 0);
+export const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }, mix = (a, b, t) => a + (b - a) * t;
 // cammino: parte e si ferma nel primo e nell'ultimo quarto, in mezzo va a passo costante
 const walkK = (u) => { u = clamp(u, 0, 1); const a = 0.25, v = 1 / (1 - a); return u < a ? v * u * u / (2 * a) : u > 1 - a ? 1 - v * (1 - u) ** 2 / (2 * a) : v * (u - a / 2); };
-const wrapD = (d) => Math.atan2(Math.sin(d * RD), Math.cos(d * RD)) / RD;
+export const wrapD = (d) => Math.atan2(Math.sin(d * RD), Math.cos(d * RD)) / RD;
 const [PX, PZ, PH, YAW, LEAN, SIDE, TWIST, ROLL, EL, ER, CL, CR, LA, LF, RA, RF] = [...Array(16).keys()];
 const _p = new V(), _q = new Q(), _s = new V(), _p2 = new V(), _q2 = new Q(), _m = new M4();
-const setPos = (m, v) => { m.elements[12] = v.x; m.elements[13] = v.y; m.elements[14] = v.z; return m; };
+export const setPos = (m, v) => { m.elements[12] = v.x; m.elements[13] = v.y; m.elements[14] = v.z; return m; };
 // matrice con x lungo u e y dalla parte di w
-function alongM(o, u, w, out) { const x = u.clone().normalize(), y = w.clone().addScaledVector(x, -w.dot(x)).normalize(); return setPos(out.makeBasis(x, y, new V().crossVectors(x, y)), o); }
-function lerpM(a, b, k, out, arc = 0) { a.decompose(_p, _q, _s); b.decompose(_p2, _q2, _s); _p.lerp(_p2, k); if (arc) _p.y += arc * Math.sin(Math.PI * k); return out.compose(_p, _q.slerp(_q2, k), one); }
+export function alongM(o, u, w, out) { const x = u.clone().normalize(), y = w.clone().addScaledVector(x, -w.dot(x)).normalize(); return setPos(out.makeBasis(x, y, new V().crossVectors(x, y)), o); }
+export function lerpM(a, b, k, out, arc = 0) { a.decompose(_p, _q, _s); b.decompose(_p2, _q2, _s); _p.lerp(_p2, k); if (arc) _p.y += arc * Math.sin(Math.PI * k); return out.compose(_p, _q.slerp(_q2, k), one); }
 
 // ---------------------------------------------------------------- forme
 const AXE = { L: 0.76, head: 0.7 }; // lunga come quella del video: 0,69 m dalla mano sinistra alla testa
@@ -41,19 +43,45 @@ const rod = (r0, r1, L, col, n = 10) => { const m = new THREE.Mesh(new THREE.Cyl
 export const CUNEO = { L: 0.14, h: 0.025, w: 0.025 };
 
 // Stanga da spinta: 4,2 m, pertica scortecciata con la punta di ferro
-const PALO = { L: 4.2 };
+export const PALO = { L: 4.2 };
 function poleMesh() { const G = new THREE.Group(), a = rod(0.026, 0.018, PALO.L - 0.06, 0xb99a6a, 12), b = rod(0.013, 0.003, 0.09, 0x50565a, 8); b.position.x = PALO.L - 0.08; b.material.metalness = 0.7; b.material.roughness = 0.45; G.add(a, b); G.matrixAutoUpdate = false; G.visible = false; return G; }
-// Verricello portatile a tamburo col motore a benzina, legato a un albero con una fascia. x: verso il carico, y: su; origine sul tamburo
-function winchMesh() {
-  const G = new THREE.Group(), std = (c, m, r) => new THREE.MeshStandardMaterial({ color: c, metalness: m, roughness: r }), dark = std(0x24272a, 0.2, 0.6), org = std(0xc9571a, 0.05, 0.5), alu = std(0xb8bcc0, 0.85, 0.38), blk = std(0x121314, 0.05, 0.75);
-  const add = (g, m, x, y, z) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; G.add(o); return o; };
-  const cy = (r, h, m, x, y, z, ax) => { const g = new THREE.CylinderGeometry(r, r, h, 20); if (ax === 'x') g.rotateZ(Math.PI / 2); if (ax === 'z') g.rotateX(Math.PI / 2); return add(g, m, x, y, z); };
-  cy(0.034, 0.10, alu, 0, 0, 0, 'z'); cy(0.052, 0.012, alu, 0, 0, 0.055, 'z'); cy(0.052, 0.012, alu, 0, 0, -0.055, 'z'); // tamburo
-  add(new THREE.BoxGeometry(0.17, 0.13, 0.07), org, -0.03, 0.01, -0.105); // riduttore
-  add(new THREE.BoxGeometry(0.16, 0.17, 0.12), dark, -0.05, 0.03, -0.20); cy(0.07, 0.04, blk, -0.05, 0.02, -0.28, 'z'); // motore e avviamento
-  add(new THREE.BoxGeometry(0.15, 0.06, 0.11), org, -0.05, 0.145, -0.19); cy(0.018, 0.02, blk, -0.02, 0.185, -0.19, 'y'); cy(0.028, 0.09, alu, 0.05, 0.05, -0.20, 'y'); // serbatoio, tappo, marmitta
-  for (const z of [-0.06, 0.02]) add(new THREE.BoxGeometry(0.20, 0.012, 0.03), dark, -0.13, -0.055, z);
+// Un attrezzo fatto di tanti pezzi: quelli dello stesso materiale diventano una maglia sola, così si disegna con poche chiamate
+function fondi(G) {
+  const M = new Map(); for (const o of G.children) { o.updateMatrix(); const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrix); if (!M.has(o.material)) M.set(o.material, []); M.get(o.material).push(g); o.geometry.dispose(); } G.clear();
+  for (const [m, L] of M) { const g = new THREE.BufferGeometry(); for (const k of ['position', 'normal']) { const A = new Float32Array(L.reduce((n, e) => n + e.attributes[k].array.length, 0)); let i = 0; for (const e of L) { A.set(e.attributes[k].array, i); i += e.attributes[k].array.length; } g.setAttribute(k, new THREE.BufferAttribute(A, 3)); } for (const e of L) e.dispose(); const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; G.add(o); }
   G.matrixAutoUpdate = false; G.visible = false; return G;
+}
+// Verricello portatile a tamburo col motore a benzina, forma e misure prese dai fotogrammi di uno vero (video di Portable Winch): una
+// piastra di alluminio fuso in piedi, il tamburo che sporge da una parte, il motore dall'altra con la maniglia sopra, due ganci dietro per
+// la fascia, due anelli che guidano la fune: entra da sotto il tamburo, davanti, ed esce dall'alto verso chi la tiene.
+// x: verso il carico, y: su, z: dalla parte del tamburo; origine al centro del tamburo, che sta a 13 cm da terra
+export const VERR = { y: 0.13, guida: [-0.05, 0.185, 0.012], gancio: [-0.275, -0.02], maniglia: [-0.055, 0.262, -0.15] };
+export function winchMesh() {
+  const G = new THREE.Group(), std = (c, m, r) => new THREE.MeshStandardMaterial({ color: c, metalness: m, roughness: r }), dark = std(0x202326, 0.15, 0.62), alu = std(0xaeb2b4, 0.55, 0.5), lucido = std(0xc9cdd0, 0.9, 0.28), steel = std(0x8d9296, 0.9, 0.35), red = std(0xb52a17, 0.1, 0.45), grey = std(0x5d6266, 0.3, 0.55), corda = std(0xd8d4c2, 0, 0.85);
+  const add = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; G.add(o); return o; };
+  const cy = (r0, r1, h, m, x, y, z, n = 24) => add(new THREE.CylinderGeometry(r1, r0, h, n).rotateX(Math.PI / 2), m, x, y, z), tubo = (P, r, m, n = 20) => add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(P.map((q) => new V(...q))), n, r, 8), m);
+  // piastra: la sagoma arrotondata che si vede nelle foto
+  const q = [[0.052, -0.066], [0.082, -0.01], [0.062, 0.052], [0.022, 0.115], [-0.03, 0.166], [-0.085, 0.172], [-0.128, 0.14], [-0.158, 0.082], [-0.2, 0.03], [-0.272, 0.002], [-0.288, -0.024], [-0.268, -0.046], [-0.2, -0.05], [-0.16, -0.085], [-0.06, -0.09]], sh = new THREE.Shape(new THREE.SplineCurve(q.map((e) => new THREE.Vector2(...e)).concat([new THREE.Vector2(...q[0])])).getPoints(56));
+  add(new THREE.ExtrudeGeometry(sh, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 2, curveSegments: 4 }), alu, 0, 0, -0.092);
+  add(new THREE.BoxGeometry(0.15, 0.045, 0.075), alu, -0.075, -0.105, -0.066); // piede
+  // tamburo col bordo svasato, e quattro giri di fune
+  cy(0.044, 0.029, 0.016, lucido, 0, 0, -0.026); cy(0.029, 0.029, 0.07, lucido, 0, 0, 0.01); cy(0.03, 0.056, 0.02, lucido, 0, 0, 0.048); cy(0.056, 0.056, 0.004, lucido, 0, 0, 0.06); cy(0.02, 0.02, 0.012, steel, 0, 0, 0.064, 14);
+  for (const z of [-0.011, 0.002, 0.015, 0.028]) add(new THREE.TorusGeometry(0.0355, 0.0062, 7, 26), corda, 0, 0, z);
+  add(new THREE.BoxGeometry(0.05, 0.034, 0.05), steel, -0.002, 0.072, -0.014); cy(0.008, 0.008, 0.06, steel, -0.268, -0.022, -0.066, 12);
+  // motore, serbatoio, marmitta, avviamento a strappo, maniglia
+  add(new THREE.BoxGeometry(0.2, 0.15, 0.13), dark, -0.06, 0.02, -0.165); add(new THREE.BoxGeometry(0.17, 0.05, 0.12), grey, -0.055, 0.12, -0.17); cy(0.066, 0.062, 0.03, dark, -0.06, 0.025, -0.245); for (let i = 0; i < 6; i++) add(new THREE.BoxGeometry(0.006, 0.07, 0.004), grey, -0.095 + 0.014 * i, 0.025, -0.262);
+  add(new THREE.CylinderGeometry(0.016, 0.018, 0.018, 14), steel, 0.005, 0.153, -0.18); add(new THREE.BoxGeometry(0.055, 0.075, 0.09), steel, 0.062, 0.035, -0.17);
+  tubo([[-0.155, 0.1, -0.15], [-0.158, 0.2, -0.15], [-0.128, 0.258, -0.15], [-0.055, 0.262, -0.15], [0.018, 0.258, -0.15], [0.046, 0.2, -0.15], [0.043, 0.1, -0.15]], 0.0125, dark, 30);
+  // anelli guida e ganci
+  tubo([[-0.055, 0.165, -0.035], [-0.052, 0.198, -0.03], [-0.05, 0.205, 0.005], [-0.05, 0.196, 0.03], [-0.05, 0.178, 0.028]], 0.0042, steel, 16); tubo([[0.07, -0.02, -0.04], [0.095, -0.045, -0.03], [0.1, -0.056, 0.004], [0.088, -0.05, 0.026], [0.082, -0.03, 0.022]], 0.0042, steel, 16);
+  for (const z of [-0.105, -0.027]) tubo([[-0.268, -0.022, z], [-0.292, -0.03, z], [-0.318, -0.052, z], [-0.33, -0.03, z], [-0.316, -0.008, z], [-0.3, -0.004, z]], 0.0075, red, 16);
+  return fondi(G);
+}
+// carrucola apribile: due guance di acciaio e la puleggia. Origine sull'asse, y verso l'ancoraggio
+export function pulleyMesh() {
+  const G = new THREE.Group(), std = (c, m, r) => new THREE.MeshStandardMaterial({ color: c, metalness: m, roughness: r }), a = std(0x9aa0a4, 0.85, 0.38), b = std(0xc9cdd0, 0.9, 0.3), add = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; G.add(o); return o; };
+  const sh = new THREE.Shape(new THREE.SplineCurve([[0.05, 0], [0.036, -0.036], [0, -0.05], [-0.036, -0.036], [-0.05, 0], [-0.034, 0.06], [-0.018, 0.105], [0.018, 0.105], [0.034, 0.06], [0.05, 0]].map((e) => new THREE.Vector2(...e))).getPoints(40)); for (const z of [-0.018, 0.014]) add(new THREE.ExtrudeGeometry(sh, { depth: 0.004, bevelEnabled: false }), a, 0, 0, z);
+  add(new THREE.TorusGeometry(0.037, 0.0085, 8, 26), b); add(new THREE.CylinderGeometry(0.034, 0.034, 0.022, 20).rotateX(Math.PI / 2), b); add(new THREE.CylinderGeometry(0.01, 0.01, 0.046, 12).rotateX(Math.PI / 2), a); return fondi(G);
 }
 
 export class Attrezzi {
@@ -151,7 +179,7 @@ export class Attrezzi {
   hand(mode, a, o) {
     if (this.job) return false; const Mr = o.inWood ? null : this.rest(o.M);
     this.job = { kind: 'mano', man: true, mode, o, S: null, Mr, M0: o.M.clone(), q0: Float64Array.from(this.oper.p), P2: new V(), sh: new V(), off: 0, t: 0, ph: '', put: 2, hits: 0, f: 0.35, to: a, w: a, a, u: 0, uf: 0, rh: null, tgt: null, hand: null };
-    this.next(Mr ? 'posa' : mode === 'cunei' ? 'va' : 'prende'); return true;
+    this.next(Mr ? 'posa' : mode === 'cunei' ? 'va' : mode === 'verricello' ? 'tiro' : 'prende'); return true;
   }
   // tiene un cuneo davanti al taglio (m 'cunei'), batte quello in tgt { W() dorso adesso, D } ('accetta') o torna alla motosega ('sega')
   mode(m, tgt) {
@@ -160,7 +188,7 @@ export class Attrezzi {
   // passa a quello che gli è stato chiesto, appena finisce quello che sta facendo. Falso se sta già facendo quello
   obey() {
     const J = this.job; if (!J.again) return false; J.again = false;
-    if (J.mode === 'sega') { this.nextOut('torna'); return true; }
+    if (J.mode === 'sega') { this.nextOut('torna'); return true; } if (J.mode === 'verricello') { this.nextOut('tiro'); return true; }
     if (J.mode === 'cunei') { if (J.ph === 'tiene' || !J.o.more()) return false; this.nextOut('va'); return true; }
     if (J.ph === 'batte' && J.S && Math.hypot(J.S.D.x - J.tgt.D.x, J.S.D.z - J.tgt.D.z) < 0.02) return false;
     this.nextOut('prende'); return true;
@@ -251,7 +279,7 @@ export class Attrezzi {
   // colpo lanciato: v velocità della testa (m/s), b.miss di quanto passa di fianco al cuneo (m)
   launch(v, b) { const J = this.job; if (!J || J.ph !== 'batte' || J.sw || J.uf < 0.12) return false; J.sw = { v, b, f0: J.f, s: 0, D: 0.25 * this.oper.colpo.T * (5.4 / v) * (0.35 + 0.65 * J.uf) }; J.u = J.tm = J.thru = 0; return true; }
 
-  // ---------------------------------------------------------------- stanga e verricello
+  // ---------------------------------------------------------------- stanga
   // Spinta con la stanga. o: { D verso della spinta; where(h) punto del fusto a quell'altezza dalla parte di chi spinge; start() comincia a
   // spingere; over() finito; M motosega }. Si comincia già in posizione (stacco come in un video)
   push(o) {
@@ -276,25 +304,6 @@ export class Attrezzi {
     f.w -= 1.5 * 9.81 / PALO.L * Math.cos(f.a) * dt; f.a = Math.max(0, f.a + f.w * dt); f.v -= 9.81 * dt; f.h = Math.max(0.026, f.h + f.v * dt); this.pole.matrix.makeRotationZ(f.a).premultiply(_m.makeRotationY(f.y)).setPosition(f.x, f.h, f.z); this.pole.matrixWorldNeedsUpdate = true;
   }
 
-  // Verricello. o: { A posto dell'albero di ancoraggio (x, z, raggio); load() punto del fusto legato; busy() sta tirando; M motosega }
-  winch(o) {
-    const O = this.oper, a = O.pose.corda0, b = O.pose.corda1; if (!a || this.job) return false;
-    if (!this.win) { this.win = { g: winchMesh(), rope: ropeMesh(), tail: ropeMesh(), strap: strapMesh() }; for (const m of Object.values(this.win)) this.scene.add(m); }
-    const L = o.load(), f = new V(L.x - o.A.x, 0, L.z - o.A.z).normalize(), s = new V(f.z, 0, -f.x).multiplyScalar(o.side || 1), c = new V(o.A.x, 0.55, o.A.z).addScaledVector(f, o.A.r + 0.24);
-    this.job = { kind: 'verricello', o, a, b, S: { W: c, D: f, sx: 1 }, f, s, c, Mr: this.rest(o.M), t: 0, ph: 'tira', P2: new V(), run: 0 }; const w = this.win; for (const m of Object.values(w)) m.visible = true;
-    alongM(c, f, UP, w.g.matrix); if (s.dot(new V().setFromMatrixColumn(w.g.matrix, 2)) < 0) { /* il motore dalla parte opposta a lui */ } w.g.matrixWorldNeedsUpdate = true; strapSet(w.strap, o.A, 0.55, f); return true;
-  }
-  winchTick(dt, J) {
-    const o = J.o, P = this.pose, w = this.win, pull = o.busy(), y = Math.atan2(-J.s.x, -J.s.z), F = new M4().makeRotationY(y); if (pull) J.run += dt; const u = J.run / 0.62, k = 0.5 - 0.5 * Math.cos(Math.PI * u);
-    // sta di fianco al verricello, fuori dalla linea della corda, e tiene tesa la coda a mani alternate
-    const E = J.c.clone().addScaledVector(J.s, 1.18).addScaledVector(J.f, -0.12), A = J.a, B = J.b; for (let i = 0; i < 16; i++) P[i] = mix(A.p[i], B.p[i], k); P[PX] = E.x; P[PZ] = E.z; P[YAW] = y / RD;
-    const T = this.ropeM || (this.ropeM = new M4()), Ta = A.M, Tb = B.M; lerpM(Ta, Tb, k, T); T.premultiply(F); T.elements[12] += E.x; T.elements[14] += E.z;
-    const g = (h, ro) => ({ a: { T, h, ro }, b: null, k: 0 }), rL = A.ro[0] + wrapD(B.ro[0] - A.ro[0]) * k, rR = A.ro[1] + wrapD(B.ro[1] - A.ro[1]) * k, hL = mix(A.hl, B.hl, k), hR = mix(A.hr, B.hr, k); this.hands = { L: g(hL, rL), R: g(hR, rR) };
-    const L = o.load(), pt = (h) => new V(h, 0, 0).applyMatrix4(T), d = J.c.clone().add(new V(0, 0.034, 0)); ropeSet(w.rope, [d, L], 0, o.cam); const lo = pt(Math.min(hL, hR)); ropeSet(w.tail, [d.clone().addScaledVector(J.s, 0.03), pt(0.62), pt(Math.max(hL, hR)), lo, lo.clone().addScaledVector(J.s, 0.10).setY(0.5), lo.clone().addScaledVector(J.s, 0.16).setY(0.012), lo.clone().addScaledVector(J.s, 0.42).addScaledVector(J.f, 0.12).setY(0.012)], 1, o.cam);
-    const G = this.gaze; G.ahead.copy(L); G.ahead.y += 3; G.top.copy(G.ahead); G.on = 1; if (o.over()) return this.back();
-    if (!J.put) { J.put = 1; this.oper.place(P); }
-    return this.out = { pose: P, hands: this.hands, saw: J.Mr, gaze: G };
-  }
   // ---------------------------------------------------------------- cuneo nel taglio di un tronco a terra o sul cavalletto
   // La barra resta nel taglio. Lui, dov'è, infila un cuneo dall'alto con la sinistra e lo batte due volte col dorso dell'accetta tenuta corta.
   // o: { W dove entra (in alto sul tronco), depth quanto entra a mano; place() cuneo nel taglio; hit(i) colpo dato }
@@ -329,7 +338,7 @@ export class Attrezzi {
   }
 
   // a pianta giù, o cambiando pianta: via stanga, verricello e corda
-  clear() { this.drop(); if (this.cuneo) this.cuneo.visible = false; this.pole.visible = false; this.fallen = null; if (this.win) for (const m of Object.values(this.win)) m.visible = false; }
+  clear() { this.drop(); if (this.tiro) this.tiro.clear(); if (this.cuneo) this.cuneo.visible = false; this.pole.visible = false; this.fallen = null; }
 
   // motosega posata a terra lì vicino: dritta sul fondo, un po' più lontana dal fusto
   rest(M) {
@@ -359,7 +368,7 @@ export class Attrezzi {
 
   // comincia una fase: la postura e l'accetta di adesso sono il punto di partenza
   next(ph) {
-    const J = this.job, O = this.oper; J.ph = ph; J.t = 0; J.L = J.L || 0; if (this.out) J.q0.set(this.out.pose ? this.pose : O.p);
+    const J = this.job, O = this.oper; J.ph = ph; J.t = 0; J.L = J.L || 0; if (ph === 'tiro') { if (!(this.out && this.out.pose)) this.pose.set(O.p); this.tiro.start(J.o.win); return; } if (this.out) J.q0.set(this.out.pose ? this.pose : O.p);
     // al passo svelto: 1,55 m/s in media, attorno al fusto
     const dur = (b) => { const a = J.q0, ra = Math.hypot(a[PX], a[PZ]), rb = Math.hypot(b[PX], b[PZ]), df = wrapD((Math.atan2(b[PZ], b[PX]) - Math.atan2(a[PZ], a[PX])) / RD) * RD, L = J.L = Math.hypot(rb - ra, (ra + rb) / 2 * df); return 0.2 + Math.max(L / 1.55, Math.abs(wrapD(b[YAW] - a[YAW])) / 200, Math.abs(b[PH] - a[PH])); };
     J.T0 = this.axeM.clone(); J.roB = this.roll('R', this.belt(), AXE.head - 0.08); if (ph !== 'mette' && !(J.man && ['tiene', 'infila', 'tasca', 'attende', 'batte'].includes(ph))) J.q1 = new Float64Array(16);
@@ -376,17 +385,17 @@ export class Attrezzi {
     if (ph === 'svelto') { J.L = 0; J.M1 = (J.sega || J.M).clone(); J.h0 = this.hands; }
   }
   // punto da colpire adesso: col cuneo che entra si sposta. e: quale dei due cunei (1, -1, 0 in mezzo)
-  spot(e) { const J = this.job; if (J.man) return J.ph === 'prende' || J.ph === 'batte' ? J.tgt.W() : J.o.rim(J.w).W; return (J.o.where ? J.o.where() : J.S.W.clone()).addScaledVector(J.P2, J.o.pair ? e : 0); }
+  spot(e) { const J = this.job; if (J.ph === 'tiro') return J.look.clone(); if (J.man) return J.ph === 'prende' || J.ph === 'batte' ? J.tgt.W() : J.o.rim(J.w).W; return (J.o.where ? J.o.where() : J.S.W.clone()).addScaledVector(J.P2, J.o.pair ? e : 0); }
 
   // si riprende subito la motosega (chi gioca ha toccato un comando)
-  cancel() { const J = this.job; if (J && J.ph !== 'svelto' && J.kind !== 'zeppa') { if (J.o.place && J.put < 2 && J.put > 0) J.o.place(); this.next('svelto'); } }
+  cancel() { const J = this.job; if (J && J.ph === 'tiro') { if (Math.hypot(this.pose[PX], this.pose[PZ]) > 2.2) { this.tiro.away(); return; } this.tiro.end(); } if (J && J.ph !== 'svelto' && J.kind !== 'zeppa') { if (J.o.place && J.put < 2 && J.put > 0) J.o.place(); this.next('svelto'); } }
 
   // M: motosega della fisica adesso. Restituisce { pose, hands, saw, gaze } oppure null
   tick(dt, M) {
     const J = this.job, O = this.oper; if (!O.on || !O.live) { this.axe.visible = false; if (this.job) this.clear(); return this.out = null; }
     if (!J) return this.out = null;
     if (J.kind === 'zeppa') return this.logTick(dt, J, M);
-    if (J.kind === 'stanga' || J.kind === 'verricello') { J.t += dt; this.belt(this.axeM); return J.kind === 'stanga' ? this.pushTick(dt, J) : this.winchTick(dt, J); }
+    if (J.kind === 'stanga') { J.t += dt; this.belt(this.axeM); return this.pushTick(dt, J); }
     const C = O.colpo, P = this.pose, T = this.axeM, S = J.S, o = J.o, G = this.gaze; J.t += dt; J.M = M; J.sega = null;
     const sx = S ? S.sx : 1, lo = sx > 0 ? 'L' : 'R', up = sx > 0 ? 'R' : 'L', H = { L: null, R: null };
     const tube = (h, ro) => ({ T, h, ro }), low = tube(C.hl, sx * C.ro[0]), high = tube(C.hr, sx * C.ro[1]), near = { h: AXE.head - 0.08 };
@@ -405,7 +414,9 @@ export class Attrezzi {
     let free = false; J.aim = null;
     if (J.ph === 'posa') {
       const D = J.Td || (J.Td = Math.max(0.55, 0.4 + 0.9 * (J.M0.elements[13] - J.Mr.elements[13]))), k = ease(J.t / D); J.sega = lerpM(J.M0, J.Mr, k, this.sawM); on = 0; free = true; P.set(O.p);
-      this.belt(T); if (J.t >= D + 0.08) { if (J.man) { J.again = false; this.nextOut(J.mode === 'sega' ? 'riprende' : J.mode === 'cunei' ? 'va' : 'prende'); } else this.nextOut(o.place ? 'va' : 'prende'); }
+      this.belt(T); if (J.t >= D + 0.08) { if (J.man) { J.again = false; this.nextOut(J.mode === 'sega' ? 'riprende' : J.mode === 'cunei' ? 'va' : J.mode === 'verricello' ? 'tiro' : 'prende'); } else this.nextOut(o.place ? 'va' : 'prende'); }
+    } else if (J.ph === 'tiro') {
+      on = this.tiro.tick(dt, J, M, H); if (this.job !== J) return this.out; if (J.ph !== 'tiro') return this.tick(0, M);
     } else if (J.man && J.ph !== 'riprende' && J.ph !== 'svelto') {
       on = this.handTick(dt, J, M, go, blow, H); if (this.job !== J) return this.out;
     } else if (J.ph === 'va') {
@@ -462,7 +473,7 @@ export class Attrezzi {
   // il cuneo che ha in mano si vede finché non è nel taglio
   held(J) { const c = this.cuneo; if (!c) return; const h = J.hand; c.visible = !!(h && h.on && (J.man || (J.ph === 'va' ? J.t > 0.3 * J.Tp : J.ph === 'mette'))); if (c.visible) c.matrix.copy(h.T).multiply(_m.makeRotationX(-Math.PI / 2)).multiply(new M4().makeTranslation(0.11, 0, -0.0125)); }
   // dopo che il corpo è al suo posto: l'accetta sulla cintura lo segue
-  after(run, dt = 0) { const O = this.oper; this.poleTick(dt); if (!run) this.off = null; this.axe.visible = O.on && O.live && O.u.near.value > 0.01; if (this.axe.visible && !this.job && !this.off) this.belt(this.axeM); this.axe.matrixWorldNeedsUpdate = true; if (!this.job && this.cuneo) this.cuneo.visible = false; }
+  after(run, dt = 0, cam) { const O = this.oper; this.poleTick(dt); if (this.job && this.job.ph === 'tiro') this.tiro.after(cam); if (!run) this.off = null; this.axe.visible = O.on && O.live && O.u.near.value > 0.01; if (this.axe.visible && !this.job && !this.off) this.belt(this.axeM); this.axe.matrixWorldNeedsUpdate = true; if (!this.job && this.cuneo) this.cuneo.visible = false; }
   end() { this.job = this.out = null; return null; }
   // era lontano dalla motosega: ricompare lì, sfumando
   back() { const O = this.oper; O.snap(); O.u.fade.value = O.u.near.value = 0; return this.end(); }
@@ -490,18 +501,16 @@ export class Attrezzi {
 }
 function mirrorPose(p) { p[YAW] *= -1; p[SIDE] *= -1; p[TWIST] *= -1; [p[EL], p[ER]] = [p[ER], p[EL]]; [p[CL], p[CR]] = [p[CR], p[CL]]; const a = p[LA], b = p[LF]; p[LA] = -p[RA]; p[LF] = p[RF]; p[RA] = -a; p[RF] = b; }
 // corda: un tubo sottile lungo una spezzata; smooth = 1 passa morbida per i punti
-function ropeMesh() { const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0xd8d4c2, roughness: 0.8 })); m.frustumCulled = false; m.castShadow = true; m.visible = false; return m; }
+export function ropeMesh() { const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0xd8d4c2, roughness: 0.8 })); m.frustumCulled = false; m.castShadow = true; m.visible = false; return m; }
 const RN = 28, RS = 6;
 // cam: da lontano resta larga almeno un pixel, altrimenti sparisce
-function ropeSet(m, pts, smooth, cam) {
-  const g = m.geometry; if (!g.attributes.position) { const I = []; for (let i = 0; i < RN; i++) for (let j = 0; j < RS; j++) { const a = i * RS + j, b = i * RS + (j + 1) % RS; I.push(a, a + RS, b, b, a + RS, b + RS); } g.setAttribute('position', new THREE.BufferAttribute(new Float32Array((RN + 1) * RS * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array((RN + 1) * RS * 3), 3)); g.setIndex(I); }
-  const c = smooth ? new THREE.CatmullRomCurve3(pts, false, 'centripetal') : new THREE.LineCurve3(pts[0], pts[1]), P = g.attributes.position, N = g.attributes.normal, p = new V(), t = new V(), a = new V(), b = new V();
-  for (let i = 0; i <= RN; i++) { c.getPoint(i / RN, p); c.getTangent(i / RN, t); a.set(0.3, 1, 0.2).cross(t).normalize(); b.crossVectors(t, a); const w = Math.max(0.0065, cam ? 0.0011 * p.distanceTo(cam) : 0); for (let j = 0; j < RS; j++) { const f = 2 * Math.PI * j / RS, x = Math.cos(f), y = Math.sin(f), k = i * RS + j; N.setXYZ(k, a.x * x + b.x * y, a.y * x + b.y * y, a.z * x + b.z * y); P.setXYZ(k, p.x + w * N.getX(k), p.y + w * N.getY(k), p.z + w * N.getZ(k)); } }
+export function ropeSet(m, pts, smooth, cam) { const c = smooth ? new THREE.CatmullRomCurve3(pts, false, 'centripetal') : new THREE.LineCurve3(pts[0], pts[1]); ropeCurve(m, (u, p) => c.getPoint(u, p), cam); }
+// at(u, p): punto della corda per u da 0 a 1
+export function ropeCurve(m, at, cam) {
+  const g = m.geometry; if (!g.attributes.position) { const I = []; for (let i = 0; i < RN; i++) for (let j = 0; j < RS; j++) { const a = i * RS + j, b = i * RS + (j + 1) % RS; I.push(a, b, a + RS, b, b + RS, a + RS); } g.setAttribute('position', new THREE.BufferAttribute(new Float32Array((RN + 1) * RS * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array((RN + 1) * RS * 3), 3)); g.setIndex(I); }
+  const P = g.attributes.position, N = g.attributes.normal, p = new V(), t = new V(), a = new V(), b = new V(), L = m.userData.p || (m.userData.p = Array.from({ length: RN + 1 }, () => new V())); for (let i = 0; i <= RN; i++) at(i / RN, L[i]);
+  for (let i = 0; i <= RN; i++) { p.copy(L[i]); t.subVectors(L[Math.min(RN, i + 1)], L[Math.max(0, i - 1)]).normalize(); a.set(0.3, 1, 0.2).cross(t).normalize(); b.crossVectors(t, a); const w = Math.max(0.0065, cam ? 0.0011 * p.distanceTo(cam) : 0); for (let j = 0; j < RS; j++) { const f = 2 * Math.PI * j / RS, x = Math.cos(f), y = Math.sin(f), k = i * RS + j; N.setXYZ(k, a.x * x + b.x * y, a.y * x + b.y * y, a.z * x + b.z * y); P.setXYZ(k, p.x + w * N.getX(k), p.y + w * N.getY(k), p.z + w * N.getZ(k)); } }
   P.needsUpdate = N.needsUpdate = true;
 }
-// fascia attorno all'albero, fino al verricello
-function strapMesh() { const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0x2f6f3e, roughness: 0.85, side: THREE.DoubleSide })); m.frustumCulled = false; m.castShadow = true; m.visible = false; return m; }
-function strapSet(m, A, y, f) {
-  const P = [], I = [], r = A.r + 0.006, a0 = Math.atan2(f.z, f.x), ring = []; for (let i = 0; i <= 24; i++) { const a = a0 + 0.55 + (2 * Math.PI - 1.1) * i / 24; ring.push([A.x + r * Math.cos(a), A.z + r * Math.sin(a)]); } const h = [A.x + f.x * (A.r + 0.14), A.z + f.z * (A.r + 0.14)]; ring.unshift(h); ring.push(h);
-  ring.forEach(([x, z], i) => { P.push(x, y - 0.03, z, x, y + 0.03, z); if (i) { const k = 2 * i; I.push(k - 2, k - 1, k, k, k - 1, k + 1); } }); m.geometry.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); m.geometry.setIndex(I); m.geometry.computeVertexNormals();
-}
+// fascia da legare attorno a un fusto (la forma la fa chi la usa, tiro.js)
+export function strapMesh() { const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0x2f6f3e, roughness: 0.85, side: THREE.DoubleSide })); m.frustumCulled = false; m.castShadow = true; m.visible = false; return m; }
