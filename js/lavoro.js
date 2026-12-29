@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { CU } from './cunei.js';
 import { Verricello } from './verricello.js';
+import { Stanga } from './stanga.js';
 const V = THREE.Vector3, cl = (v, a, b) => Math.min(b, Math.max(a, v)), wr = (a) => Math.atan2(Math.sin(a), Math.cos(a)), RD = Math.PI / 180;
 const $ = (s) => document.querySelector(s), it = (n, k = 1) => n.toFixed(k).replace('.', ',');
 const NOMI = { sega: 'Motosega', cunei: 'Cunei', accetta: 'Accetta', stanga: 'Stanga', verricello: 'Verricello' }, OK = [0.49, 1, 0.49], SO = [1, 0.82, 0.3], NO = [1, 0.38, 0.26], NB = 120;
@@ -23,15 +24,15 @@ export class Lavoro {
     this.band = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, toneMapped: false, side: THREE.DoubleSide, depthWrite: false })); this.band.frustumCulled = false; this.band.renderOrder = 3; this.band.visible = false; x.group.add(this.band);
     $('#toolsC button').onclick = () => this.show(); document.querySelectorAll('#tray button').forEach((b) => b.onclick = () => this.pick(b.dataset.t));
     $('#guideB').onclick = () => { this.guide = !this.guide; try { localStorage.setItem('taglio3d.guida', this.guide ? 'si' : 'no'); } catch { /* niente memoria */ } this.ui(); this.say(this.guide ? 'Guidata: ti mostro il punto giusto e il colpo si raddrizza un po’ da solo' : 'Libera: decidi tutto tu, errori compresi', 2.6); };
-    this.win = new Verricello(x, this); this.ui();
+    this.win = new Verricello(x, this); this.pole = new Stanga(x, this); this.ui();
   }
   get T() { return this.x.tree(); }
   get job() { const J = this.x.tools.job; return J && J.man ? J : null; }
   // si possono usare i cunei adesso? null se sì, altrimenti il perché
   why(t) {
     const T = this.T, x = this.x;
-    if (t === 'sega') return null;
-    if (t === 'stanga') return T && T.poised ? null : 'La stanga serve quando la pianta è tagliata ma resta in bilico: la spingi da dietro';
+    if (t === 'sega') return null; { const f = x.forbid(t); if (f) return f; }
+    if (t === 'stanga') return this.pole.why();
     if (t === 'verricello') return this.win.why();
     if (!T || T.phase !== 'su' || T.blind || !T.cut) return T && T.phase !== 'su' ? 'La pianta è già partita: i cunei non servono più' : 'Prima la tacca e il taglio di abbattimento: i cunei si infilano lì, da dietro';
     if (T.cut.tilted) return 'Il taglio di abbattimento è inclinato: il cuneo scivolerebbe. Serve un taglio in piano';
@@ -103,12 +104,13 @@ export class Lavoro {
   show() {
     if (this.open) return this.shut(); if (!this.x.on()) { this.say('Gli attrezzi li usa l’operatore: accendilo dal menu in alto a destra', 3.5, 1); return; } this.open = true; this.adopt(); this.x.panels(); this.x.stop(); this.ui(); this.say('Tocca l’attrezzo da usare · Motosega per tornare a tagliare', 3.5);
   }
-  shut() { const w = this.tool === 'verricello'; this.open = false; this.tool = 'sega'; this.g = null; this.msgT = 0; $('#toolMsg').hidden = true; this.pts.clear(); this.sel = null; const J = this.job; if (J && (J.ph === 'tiro' || !this.T || this.T.phase === 'su')) this.x.tools.mode('sega'); if (w) this.win.leave(); this.ui(); }
+  shut() { const w = this.tool === 'verricello', q = this.tool === 'stanga'; this.open = false; this.tool = 'sega'; this.g = null; this.msgT = 0; $('#toolMsg').hidden = true; this.pts.clear(); this.sel = null; const J = this.job; if (J && (J.ph === 'tiro' || !this.T || this.T.phase === 'su')) this.x.tools.mode('sega'); if (w) this.win.leave(); if (q) this.pole.leave(); this.ui(); }
   pick(t) {
     if (t === 'sega') return this.shut(); const no = this.why(t); if (no) { this.say(no, 4); return; }
-    if (t === 'stanga') { this.shut(); this.x.press(); return; }
+    if (this.tool === 'stanga' && t !== 'stanga') { this.pole.leave(); this.waitT = 1.5; } // posa la stanga e torna alla pianta: un attimo
+    if (t === 'stanga') { if (this.tool === t && this.pole.st) return; if (!this.x.ready()) { this.say('L’operatore si sta preparando: riprova fra un attimo', 2); return; } if (this.tool === 'verricello') this.win.leave(); this.adopt(); this.tool = t; this.idle = this.msgT = 0; $('#toolMsg').hidden = true; this.g = null; this.sel = null; if (this.job) this.x.tools.drop(); this.pole.enter(); this.ui(); return; }
     if (t === 'verricello') { if (this.tool === t && this.win.st) return; this.adopt(); this.tool = t; this.idle = this.msgT = 0; $('#toolMsg').hidden = true; this.g = null; this.sel = null; if (this.job && this.job.ph !== 'tiro') this.x.tools.mode('sega'); this.win.enter(); this.ui(); return; } if (this.tool === 'verricello') this.win.leave();
-    if (!this.x.ready()) { this.say('L’operatore si sta preparando: riprova fra un attimo', 2); return; }
+    if (!this.waitT && !this.x.ready()) { this.say('L’operatore si sta preparando: riprova fra un attimo', 2); return; }
     this.x.stop(); this.adopt(); this.tool = t; this.idle = 0; this.msgT = 0; $('#toolMsg').hidden = true; this.g = null; if (t === 'cunei') this.aim(); else this.sel = this.next(); this.order(); this.ui();
   }
   // dove tiene il prossimo cuneo: nel punto giusto se è guidata, altrimenti dietro, nel primo punto libero
@@ -119,7 +121,7 @@ export class Lavoro {
   free0(a, e) { for (let i = 0; i < 40; i++) for (const s of [1, -1]) { const q = wr(a + s * (e + i * 3 * RD)); if (this.roomNear(q) >= ROOM[0]) return q; } return a; }
   order() {
     const J = this.job, x = this.x, m = this.tool; if (J) { J.to = J.ph === 'tiene' ? J.to : this.a; x.tools.mode(m, m === 'accetta' && this.sel ? this.target(this.sel) : null); return; }
-    if (x.tools.job) { if (x.tools.job.ph !== 'svelto') x.tools.cancel(); return; } // lascia quello che stava facendo da solo
+    if (x.tools.job) { if (x.tools.job.kind !== 'stanga' && x.tools.job.ph !== 'svelto') x.tools.cancel(); return; } // lascia quello che stava facendo da solo
     if (x.tools.hand(m, this.a, this.env())) x.tools.job.tgt = this.sel ? this.target(this.sel) : null;
   }
   env(more) { return { vert: true, ...this.x.place(), rim: (a) => this.hold(a), depth: (a) => this.depth(a), place: (a) => this.insert(a), hit: (b, v) => this.blow(b, v), more: () => !!this.T && this.T.cu.list.length < CU.n, ...more }; }
@@ -182,6 +184,7 @@ export class Lavoro {
   // ---------------------------------------------------------------- dito sull'immagine. Vero: se ne occupa questo modulo
   down(e) {
     if (!this.open || this.tool === 'sega') return false; const p = { x: e.clientX, y: e.clientY }; this.pts.set(e.pointerId, p); this.x.panels(); if (this.tool === 'verricello') { this.two = this.pts.size > 1 ? this.pair() : null; this.win.down(e, this.pts); return true; }
+    if (this.tool === 'stanga') { this.two = this.pts.size > 1 ? this.pair() : null; this.g = { k: 'vista', id: e.pointerId, ...p }; return true; }
     if (this.pts.size > 1) { const J = this.job; if (this.g && J) { J.u = 0; } this.g = null; this.two = this.pair(); return true; }
     const J = this.job; this.idle = 0; if (!J) return true; const now = ora(e);
     if (this.tool === 'cunei') {
@@ -243,12 +246,12 @@ export class Lavoro {
 
   // ---------------------------------------------------------------- a ogni immagine
   tick(dt) {
-    const T = this.T, x = this.x, W = this.tool === 'verricello'; this.t += dt; this.win.tick(dt); this.biteT = Math.max(0, (this.biteT || 0) - dt); this.meshes(); this.chain(dt); this.flakeTick(dt); if (this.msgT > 0 && (this.msgT -= dt) <= 0) $('#toolMsg').hidden = true;
-    const vis = x.tree0(), C = $('#toolsC'); if (C.hidden === vis) C.hidden = !vis; if ((this.tipT = (this.tipT || 0) - dt) <= 0) { this.tipT = 0.5; this.chip(); C.firstElementChild.classList.toggle('puls', vis && !this.open && !(this.done.cunei > 1) && x.wedgeTime()); } if (!this.open) { if (this.band.visible || this.ghost.visible) this.band.visible = this.ghost.visible = false; this.over2(null); return; } if (!vis && !(W && this.win.st)) { this.shut(); return; } if (W) { if (this.band.visible || this.ghost.visible) this.band.visible = this.ghost.visible = false; this.over2(null); return; }
+    const T = this.T, x = this.x, W = this.tool === 'verricello' || this.tool === 'stanga'; this.t += dt; this.win.tick(dt); this.pole.tick(dt); this.biteT = Math.max(0, (this.biteT || 0) - dt); this.meshes(); this.chain(dt); this.flakeTick(dt); if (this.msgT > 0 && (this.msgT -= dt) <= 0) $('#toolMsg').hidden = true;
+    const vis = x.tree0(), C = $('#toolsC'); if (C.hidden === vis) C.hidden = !vis; if ((this.tipT = (this.tipT || 0) - dt) <= 0) { this.tipT = 0.5; this.chip(); C.firstElementChild.classList.toggle('puls', vis && !this.open && !(this.done.cunei > 1) && x.wedgeTime()); } if (!this.open) { if (this.band.visible || this.ghost.visible) this.band.visible = this.ghost.visible = false; this.over2(null); return; } if (!vis && !(W && (this.tool === 'stanga' ? this.pole.st : this.win.st)) || this.tool === 'stanga' && !this.pole.st) { this.shut(); return; } if (W) { if (this.band.visible || this.ghost.visible) this.band.visible = this.ghost.visible = false; this.over2(null); return; }
     // la pianta è partita: attrezzi a posto, chi taglia scappa
     if (this.tool !== 'sega' && (!T || T.phase !== 'su')) { this.open = false; this.tool = 'sega'; this.g = null; this.pts.clear(); this.sel = null; this.msgT = Math.min(this.msgT, 1.2); this.band.visible = this.ghost.visible = false; this.ui(); this.over2(null); return; }
     const J = this.job, on = this.tool !== 'sega' && !!T; this.band.visible = on && this.tool === 'cunei'; if (on) this.scan();
-    if (J && this.tool === 'cunei' && J.ph === 'tiene' && !J.go) J.to = this.a; if (on && !x.tools.job) { if (x.ready()) this.order(); else this.shut(); }
+    if (J && this.tool === 'cunei' && J.ph === 'tiene' && !J.go) J.to = this.a; this.waitT = Math.max(0, (this.waitT || 0) - dt); if (on && !x.tools.job) { if (x.ready()) this.order(); else if (!this.waitT) this.shut(); }
     if (on && this.sel && !T.cu.list.includes(this.sel)) this.sel = this.next();
     this.spot = on && this.tool === 'cunei' ? this.best() : null; this.shadow(on ? J : null); this.idle += dt; this.over2(J); if ((this.planT -= dt) <= 0) { this.planT = 0.12; if (on) this.plan(); }
   }
@@ -277,7 +280,7 @@ export class Lavoro {
   }
   // sezione dall'alto, girata come la si sta guardando: in alto quello che è più lontano
   plan() {
-    const T = this.T, x = this.x, cv = $('#plan'); if (!T || !T.cut || !cv.clientWidth) return; const g = cv.getContext('2d'), w = cv.width, h = cv.height, sl = T.cut, s = 0.44 * h / (T.r * 1.06), cx = w / 2, cy = h / 2, y = x.yaw(), co = Math.cos(y), si = Math.sin(y), P = (p) => [cx + s * (p[0] * co + p[1] * si), cy + s * (p[0] * si - p[1] * co)];
+    const T = this.T, x = this.x, cv = $('#plan'); if (!T || !T.cut || !cv.clientWidth) return; const g = cv.getContext('2d'), w = cv.width, h = cv.height, sl = T.cut, s = (this.tool === 'stanga' ? 0.29 : 0.44) * h / (T.r * 1.06), cx = w / 2, cy = h / 2, y = x.yaw(), co = Math.cos(y), si = Math.sin(y), P = (p) => [cx + s * (p[0] * co + p[1] * si), cy + s * (p[0] * si - p[1] * co)];
     if (this.secK !== sl.ver + ':' + sl.N + ':' + T.t.toFixed(4)) { this.secK = sl.ver + ':' + sl.N + ':' + T.t.toFixed(4); const c = this.sec || (this.sec = document.createElement('canvas')), n = c.width = c.height = sl.N, q = c.getContext('2d'), im = q.createImageData(n, n), d = im.data, r2 = (T.r * 0.985) ** 2; for (let k = 0; k < n * n; k++) { const i = Math.floor(k / n), j = k % n, X = -sl.G + (j + 0.5) * sl.hc, Y = -sl.G + (i + 0.5) * sl.hc, o = 4 * k, C = sl.inside[k] ? sl.cut[k] ? [214, 176, 122] : [122, 79, 34] : X * X + Y * Y < r2 ? [30, 44, 38] : null; if (C) { d[o] = C[0]; d[o + 1] = C[1]; d[o + 2] = C[2]; d[o + 3] = 255; } } q.putImageData(im, 0, 0); }
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h); const k = s * sl.hc, G = -sl.G; g.setTransform(k * co, k * si, k * si, -k * co, cx + s * (G * co + G * si), cy + s * (G * si - G * co)); g.imageSmoothingEnabled = true; g.drawImage(this.sec, 0, 0); g.setTransform(1, 0, 0, 1, 0, 0);
     g.beginPath(); for (let i = 0; i <= 48; i++) { const a = 2 * Math.PI * i / 48, r = x.rimR(a, T.hb), q = P([r * Math.cos(a), r * Math.sin(a)]); if (i) g.lineTo(...q); else g.moveTo(...q); } g.lineWidth = 7; g.strokeStyle = '#4f3a22'; g.stroke();
@@ -286,6 +289,8 @@ export class Lavoro {
     for (const q of T.cu.list) quad(q.p, q.n, q.d, T.cu.who === q ? '#ff5a1f' : '#ff9a52', q === this.sel && this.tool === 'accetta'); const J = this.job; if (this.tool === 'cunei' && J && ['tiene', 'tasca', 'infila', 'va'].includes(J.ph)) { const q = this.rim(J.w); quad(q.p, q.n, 0.012, '#ffd9b8', true); }
     const ar = (a, b, c, lw) => { const p = P(a), q = P(b), t = Math.atan2(q[1] - p[1], q[0] - p[0]); g.strokeStyle = g.fillStyle = c; g.lineWidth = lw; g.lineCap = 'round'; g.beginPath(); g.moveTo(...p); g.lineTo(q[0] - 9 * Math.cos(t), q[1] - 9 * Math.sin(t)); g.stroke(); g.beginPath(); g.moveTo(...q); for (const e of [2.6, -2.6]) g.lineTo(q[0] + 17 * Math.cos(t + e), q[1] + 17 * Math.sin(t + e)); g.closePath(); g.fill(); };
     const d = T.d0, R = T.r; ar([-d[0] * R * 0.25, -d[1] * R * 0.25], [d[0] * R * 0.82, d[1] * R * 0.82], '#8bf08b', 6); const lx = T.qc * d[0] - T.yc * d[1], ly = T.qc * d[1] + T.yc * d[0], ll = Math.hypot(lx, ly); if (ll > 0.12) ar([0, 0], [lx / ll * R * 0.62, ly / ll * R * 0.62], '#ff6a4a', 5);
+    // stanga: da dove e verso dove spinge
+    if (this.tool === 'stanga') { const q = this.pole, e = q.d, lat = Math.round(Math.abs(q.a) / RD); ar([-e[0] * R * 1.62, -e[1] * R * 1.62], [-e[0] * R * 1.02, -e[1] * R * 1.02], '#ffb453', 11); $('#planT').textContent = lat ? lat + '°' : 'dietro'; const gT = q.goTop || 1, lo = Math.min(q.backTop || -0.1, -0.05); $('#planB').style.width = Math.round(cl((q.top() - lo) / (gT - lo), 0, 1) * 100) + '%'; $('#planN').textContent = this.guide && q.info ? q.info.k === 'no' ? 'troppo per la stanga' : q.info.k === 'so' ? 'al limite: a tempo' : 'ci riesci' : ''; return; }
     const L0 = T.load(-0.01), k1 = cl((T.load(T.th) - L0) / Math.max(1, T.Mp - L0), 0, 1); $('#planB').style.width = Math.round(k1 * 100) + '%'; $('#planT').textContent = T.cu.list.length + '/' + CU.n; $('#planN').textContent = T.cu.N > 60 ? 'reggono ' + it(T.cu.N / 9.81 / 10, 0) + '0 kg' : ll > 0.12 ? 'rosso: dove pende' : 'non reggono ancora';
   }
   say(t, s = 3, bad = 0) { const e = $('#toolMsg'); e.innerHTML = t; e.className = bad ? 'ko' : ''; e.hidden = false; this.msgT = s; }
@@ -297,7 +302,7 @@ export class Lavoro {
   // guidata: quale attrezzo prendere adesso
   advice() { const T = this.T; if (T && T.lodged) return 'verricello'; if (!T || T.phase !== 'su' || this.why('cunei') && this.why('accetta')) return null; const n = T.cu.list.length; if (this.tool === 'accetta' && T.cu.N > 60 && T.t > 0.17 * 2 * T.r && this.blows > 0) return 'sega'; if (this.tool === 'cunei' && n >= 2 && !this.why('accetta')) return 'accetta'; if (this.tool === 'accetta' && n && n < CU.n && T.cu.tops().every((w) => T.cu.full(w))) return 'cunei'; return this.tool === 'sega' ? n >= 2 ? 'accetta' : 'cunei' : null; }
   hint() {
-    const J = this.job, T = this.T; if (this.tool === 'verricello' || J && J.ph === 'tiro') return this.win.hint(); if (J && ['torna', 'riprende', 'svelto'].includes(J.ph)) return 'Riprende la motosega'; if (!T || this.tool === 'sega') return 'Tocca l’attrezzo da usare · Motosega per tornare a tagliare'; if (!J) return 'Prende gli attrezzi';
+    const J = this.job, T = this.T; if (this.tool === 'stanga') return this.pole.hint(); if (this.tool === 'verricello' || J && J.ph === 'tiro') return this.win.hint(); if (J && ['torna', 'riprende', 'svelto'].includes(J.ph)) return 'Riprende la motosega'; if (!T || this.tool === 'sega') return 'Tocca l’attrezzo da usare · Motosega per tornare a tagliare'; if (!J) return 'Prende gli attrezzi';
     if (J.ph === 'posa') return 'Posa la motosega';
     const thick = this.guide && T.cu.N > 60 && T.t > 0.17 * 2 * T.r; // i cunei tengono ma la cerniera è troppo spessa per partire
     if (thick && (this.tool === 'accetta' ? J.ph === 'batte' && this.blows > 0 : !this.spot)) return 'I cunei reggono, ma la cerniera è di ' + it(T.t * 100) + ' cm: torna alla motosega e assottigliala';
@@ -306,10 +311,10 @@ export class Lavoro {
   }
   // inquadratura da vicino mentre si mettono i cunei: centro, giro, altezza, distanza
   view() {
-    if (this.open && this.tool === 'verricello') return this.win.view(); const J = this.job; if (!this.open || this.tool !== 'cunei' || !J || !this.T || !['va', 'tiene', 'infila', 'tasca', 'attende'].includes(J.ph)) return null; const { W, D } = this.hold(J.w), q = [-D.z, D.x], r = this.T.r;
+    if (this.open && this.tool === 'verricello') return this.win.view(); if (this.open && this.tool === 'stanga') return this.pole.view(); const J = this.job; if (!this.open || this.tool !== 'cunei' || !J || !this.T || !['va', 'tiene', 'infila', 'tasca', 'attende'].includes(J.ph)) return null; const { W, D } = this.hold(J.w), q = [-D.z, D.x], r = this.T.r;
     return { c: W.clone().addScaledVector(D, 0.10).add(new V(0, 0.02, 0)), yaw: Math.atan2(-D.x * 0.72 + q[0] * 0.42, -D.z * 0.72 + q[1] * 0.42), pitch: 0.54, dist: 0.97 * (0.82 + 1.2 * r) };
   }
-  reset() { this.win.reset(); this.open = false; this.tool = 'sega'; this.g = null; this.pts.clear(); this.sel = null; this.blows = 0; this.roomsK = null; this.secK = null; this.band.visible = this.ghost.visible = false; $('#toolMsg').hidden = true; for (const m of this.mesh) m.visible = false; this.ui(); }
+  reset() { this.win.reset(); this.pole.reset(); this.open = false; this.tool = 'sega'; this.g = null; this.pts.clear(); this.sel = null; this.blows = 0; this.roomsK = null; this.secK = null; this.band.visible = this.ghost.visible = false; $('#toolMsg').hidden = true; for (const m of this.mesh) m.visible = false; this.ui(); }
 }
 // percorso del dito: col dito fermo non arrivano eventi, quindi dopo una pausa il movimento comincia adesso, non quando si era fermato
 function track(tr, t, x, y) { const l = tr[tr.length - 1]; if (t - l[0] > 50) l[0] = t - 16; if (t > l[0]) tr.push([t, x, y]); else { l[1] = x; l[2] = y; } }

@@ -15,6 +15,7 @@
 // 3) Libera: il piede scivola sul ceppo, il fusto tocca terra. I rami sotto si piegano come molle e oltre metà della loro
 //    lunghezza si spezzano; il terreno del bosco cede e smorza. L'aria frena la chioma (per l'abete pesa molto).
 import { Cunei, alza } from './cunei.js';
+import { Dondolo } from './dondolo.js';
 const G = 9.81;
 // Errori (tappa 4)
 // - Barra pizzicata: se la pianta pende indietro si siede sul taglio. La cerniera si piega di M/(k - W) e quando cede
@@ -144,6 +145,43 @@ export class TreeFall {
     this.events.push(['cuneo', this.wedge - was]);
     return this.wedge - was;
   }
+  // appoggi quando la pianta si siede indietro: solco chiuso, barra o cuneo
+  prop(dt, bar) {
+    const lever = this.r + this.pivot, C = this.cu; let floor = -this.kerf / lever, on = 'solco';
+    if (bar != null && this.pivot - bar > 0.03) { const f = -(this.kerf - BARTH) / (this.pivot - bar); if (f > floor) { floor = f; on = 'barra'; } }
+    if (this.wedged && this.wedge / lever > floor) { floor = this.wedge / lever; on = 'cuneo'; }
+    const F = C.list.length ? C.floor(this) : null; if (F && F.who && F.th > floor) { floor = F.th; on = 'cunei'; } // messi a mano (cunei.js)
+    // qualcuno spinge il fusto e lo tiene su finché la barra non è uscita (help: secondi che restano dopo l'uscita)
+    if (this.help > 0) { if (bar == null) this.help -= dt; floor = Math.max(floor, 0); on = 'spinta'; }
+    return { floor, on, F };
+  }
+  // Spinta con la stanga (stanga.js): F forza in orizzontale (N), h quota della punta (m), c e s coseno e seno dell'angolo fra la spinta e la
+  // direzione di caduta. Momento sulla cerniera in avanti e di traverso
+  get poleM() { const p = this.pole; return p ? [p.F * p.c * (p.h - this.hb), p.F * p.s * (p.h - this.hb)] : [0, 0]; }
+  // In piedi con qualcuno che la spinge: la pianta dondola. Cerniera elastica fino a Mp, poi si schiaccia e resta piegata (tp); fusto che si
+  // flette; dietro si siede sugli appoggi e perde quasi tutta la velocità. Se passa il punto in cui il suo peso vince la cerniera, parte
+  sway(dt, bar) {
+    const S = this.sw || (this.sw = new Dondolo(this)); if (this.t < 1.5e-3 && !this.strapA) return this.go(); if (this.strapA || this.fune && this.fune.T > 40) { S.free(dt); return this.static(dt, bar); }
+    if (!S.on) { S.on = true; S.tp = cl(this.th, -1, 1) - cl(this.load(this.th) / Math.max(this.k, 1), -this.Mp / this.k, this.Mp / this.k); this.om = 0; S.u = S.ue(this.th); }
+    this.barN = 0; this.sits = false; this.held = false; const { floor, on, F } = this.prop(dt, bar), lever = this.r + this.pivot, k = Math.max(this.k, 1), Mp = this.Mp, P = this.poleM, p = this.pole, f = p ? S.phi(p.h - this.hb) * p.F : 0, W = this.m * G * this.Lc;
+    const I = this.Ih + this.m * this.pivot ** 2, det = I * S.mqq - S.mqt ** 2, ct = 2 * 0.04 * Math.sqrt(k * I), n = Math.ceil(dt / 1e-3), h = dt / n; let N = 0, M = 0;
+    for (let i = 0; i < n; i++) {
+      M = k * (this.th - S.tp); if (Math.abs(M) > Mp) { M = Mp * Math.sign(M); S.tp = this.th - M / k; }
+      const L = this.load(this.th), a = L + S.kgt * (S.u - S.ue(this.th)) - M + P[0] - ct * this.om - this.D * this.om * Math.abs(this.om), b = S.kgt * this.th - S.kq * S.u - S.cq * S.v + (p ? f * p.c : 0);
+      const down = this.th <= floor + 1e-7 && this.om <= 0, vb = b / S.mqq;
+      if (down && a - S.mqt * vb < 0) { // seduta sull'appoggio
+        if (this.om < -0.002) { const d = -1.12 * this.om; if (this.om < -0.006) this.events.push(['siede', -this.om * this.L0top]); this.om += d; S.v -= S.mqt / S.mqq * d; } else this.om = 0; this.th = Math.max(this.th, floor); S.v += vb * h; N += (S.mqt * vb - a) / lever / n;
+      } else { this.om += (a * S.mqq - S.mqt * b) / det * h; S.v += (I * b - S.mqt * a) / det * h; }
+      this.th = Math.max(floor, this.th + this.om * h); S.u += S.v * h; S.vs += (-S.kq * S.us - S.cq * S.vs + (p ? f * p.s : 0)) / S.mqq * h; S.us += S.vs * h;
+      if (this.split(Math.min(Math.max(M, 0), Mp)) > this.Gi) return this.crackOpen();
+      if (this.om > 0 && this.th > 0.002 && L > 0 && (L > Mp || k < W && L > M && this.th - S.tp > 0)) return this.go();
+    }
+    this.wedgeN = N; this.cu.share(this, on === 'cunei' ? N * lever : 0, F && F.who); if (on === 'barra') this.barN = N * lever / Math.max(0.03, this.pivot - bar);
+    // di traverso la cerniera è larga: non si piega, al massimo si strappa da un lato
+    const Ls = sideLoad(this) + P[1], Rs = this.Ms + (this.cu.list.length ? this.cu.prop(this, Math.sign(Ls)) : 0); if (Math.abs(Ls) > Rs) this.events.push(['traverso', Math.sign(Ls)]);
+    const l = this.H - this.hb; S.top = this.th * l + S.u; S.vtop = this.om * l + S.v; if (!p && Math.abs(this.om) < 2e-4 && S.still) { this.sw = null; this.om = 0; }
+  }
+  get L0top() { return this.H - this.hb; }
   // bar: posizione del bordo posteriore della barra lungo la direzione della tacca, se è nel taglio
   static(dt, bar) {
     const lever = this.r + this.pivot, k = Math.max(this.k, 1), W = this.m * G * this.Lc, Mp = this.Mp;
@@ -162,13 +200,7 @@ export class TreeFall {
       return false;
     };
     if (tip(L0)) return;
-    // appoggi quando la pianta si siede indietro: solco chiuso, barra o cuneo
-    let floor = -this.kerf / lever, on = 'solco';
-    if (bar != null && this.pivot - bar > 0.03) { const f = -(this.kerf - BARTH) / (this.pivot - bar); if (f > floor) { floor = f; on = 'barra'; } }
-    if (this.wedged && this.wedge / lever > floor) { floor = this.wedge / lever; on = 'cuneo'; }
-    const C = this.cu, F = C.list.length ? C.floor(this) : null; if (F && F.who && F.th > floor) { floor = F.th; on = 'cunei'; } // messi a mano (cunei.js)
-    // qualcuno spinge il fusto e lo tiene su finché la barra non è uscita (help: secondi che restano dopo l'uscita)
-    if (this.help > 0) { if (bar == null) this.help -= dt; floor = Math.max(floor, 0); on = 'spinta'; }
+    const C = this.cu, { floor, on, F } = this.prop(dt, bar);
     // sta per sedersi: il peso piega indietro la cerniera con oltre un terzo del momento che regge
     this.sits = L0 < 0 && !(this.help > 0) && !this.wedged && !C.list.length && -L0 > 0.35 * Mp;
     let e = k > 1.02 * W ? L0 / (k - W) : L0 > 0 ? 1 : -1, run = null;
@@ -198,8 +230,8 @@ export class TreeFall {
   }
   step(dt, bar) {
     if (this.phase === 'fermo') return;
-    if (this.phase === 'su') return this.static(dt, bar);
-    this.time += dt;
+    if (this.phase === 'su') return this.pole || this.sw ? this.sway(dt, bar) : this.static(dt, bar);
+    this.time += dt; if (this.sw) this.sw.free(dt);
     const f = { cerniera: this.onHinge, spacco: this.onSplit, sedia: this.onChair, libera: this.free }[this.phase];
     const n = Math.ceil(dt / (this.phase === 'libera' || this.phase === 'sedia' ? 2e-4 : 1e-3)), h = dt / n, ph = this.phase;
     for (let i = 0; i < n && this.phase === ph; i++) f.call(this, h);
@@ -217,8 +249,9 @@ export class TreeFall {
     const I = this.Ih + this.m * this.pivot ** 2, U = this.urti;
     if (U) U.step(h);
     if (this.push > 0) { this.push -= h; if (this.th > this.pushTo) this.push = 0; }
-    const al = (a - M + (U ? U.tTh : 0) + this.lifting * (this.pushM || 0)) / I;
-    this.om = Math.max(0, this.om + al * h);
+    const al = (a - M + (U ? U.tTh : 0) + this.lifting * (this.pushM || 0) + this.poleM[0]) / I;
+    // tagliata e in bilico sul ceppo: chi smette di spingere troppo presto la vede tornare a sedersi
+    this.om = Math.max(this.rock && this.th > this.th0 + 1e-6 ? -9 : 0, this.om + al * h);
     // di traverso: il peso fuori asse contro la larghezza della cerniera; col fusto che si abbassa il peso non spinge più
     const Ls = sideLoad(this, U), Rs = this.Ms * f + (this.cu.list.length ? this.cu.prop(this, Math.sign(Ls)) : 0);
     if (this.os === 0 && Math.abs(Ls) <= Rs) this.os = 0;
@@ -231,7 +264,7 @@ export class TreeFall {
     this.sg += this.os * h;
     // tacca chiusa: le facce si toccano e il perno passa al bordo davanti del ceppo; l'urto toglie un po' di velocità
     if (this.th > c && !this.shut) { this.shut = true; this.om *= 0.93; this.events.push(['chiusa', this.om]); }
-    this.th += this.om * h;
+    this.th += this.om * h; if (this.rock && this.th < this.th0) { if (this.om < -0.006) this.events.push(['siede', -this.om * this.L0top]); this.th = this.th0; this.om = 0; }
     // senza cerniera il piede resta appoggiato al ceppo per attrito finché il fusto è abbastanza inclinato (~35°)
     const loose = this.t < 1.5e-3 ? this.th > 0.6 : f <= 0;
     // la cima tocca terra prima che la cerniera ceda (pendii, tacche molto aperte): comunque si passa al corpo libero
@@ -245,7 +278,7 @@ export class TreeFall {
       if (this.slipT > 0.03) { this.events.push(['scivola', 1]); return this.release(); }
     }
     // in bilico sul ceppo: il peso cade ancora dentro la base e niente la muove più. Si può spingere (shove)
-    this.calm = this.om === 0 && !(this.push > 0) ? (this.calm || 0) + h : 0;
+    this.calm = this.om === 0 && !(this.push > 0) && !(this.pole && this.pole.F > 20) ? (this.calm || 0) + h : 0;
     if (this.calm > 1.5 && U && U.grip > 0.01 * this.m * G) { this.phase = 'fermo'; this.lodged = true; return; }
     this.poised = this.calm > 1.5;
     // ferma contro una vicina con la cerniera ancora attaccata

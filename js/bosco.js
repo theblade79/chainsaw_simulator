@@ -308,14 +308,15 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   }
   // ---------------------------------------------------------------- un bosco nuovo
   // first: specie, diametro e pendenza della pianta da cui si parte; kinds: specie presenti (3-4, per non scaricare troppo)
-  create(first, kinds) {
+  // ok(x, z), facoltativo: lì si può mettere una pianta (metri dalla prima)
+  create(first, kinds, ok = null) {
     for (const t of this.trees) this.drop(t);
     for (const b of this.bits) this.g.remove(b.o); this.bits = []; for (const s of this.torn || []) this.g.remove(s); this.torn = [];
     const R = this.rand, D = [20, 25, 30, 30, 35, 35, 40, 45, 50], out = [{ x: 0, z: 0, ...first }];
     this.kinds = kinds;
     for (let i = 0; out.length < COUNT && i < 4000; i++) {
       const a = R() * 6.283, l = RADIUS * Math.sqrt(R()), x = Math.cos(a) * l, z = Math.sin(a) * l;
-      if (out.every((t) => Math.hypot(t.x - x, t.z - z) > GAP)) out.push({ x, z, ...this.pick(kinds, D) });
+      if ((!ok || ok(x, z)) && out.every((t) => Math.hypot(t.x - x, t.z - z) > GAP)) out.push({ x, z, ...this.pick(kinds, D) });
     }
     out.forEach((t) => { t.state = 'su'; t.seed = 1 + Math.floor(R() * 1e6); t.g = t.relic = null; });
     this.trees = out; if (this.oldG) { this.g.remove(this.oldG); for (const c of this.oldG.children) if (c.geometry !== this.blobGeo) c.geometry.dispose(); this.oldG = null; } this.old = this.oldOnes(kinds[0]);

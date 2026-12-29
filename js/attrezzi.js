@@ -281,19 +281,20 @@ export class Attrezzi {
 
   // ---------------------------------------------------------------- stanga
   // Spinta con la stanga. o: { D verso della spinta; where(h) punto del fusto a quell'altezza dalla parte di chi spinge; start() comincia a
-  // spingere; over() finito; M motosega }. Si comincia già in posizione (stacco come in un video)
+  // spingere; over() finito; M motosega; force() quanto sta spingendo (0-1) quando comanda il dito }. Si comincia già in posizione (stacco come
+  // in un video)
   push(o) {
     const O = this.oper, q = O.pose.stanga; if (!q || this.job) return false; const u = q.M.elements, h = u[13] + u[1] * PALO.L, D = o.D.clone().setY(0).normalize(), W = o.where(h);
-    this.job = { kind: 'stanga', o, q, h, D, S: { W, D, sx: 1 }, Mr: this.rest(o.M), t: 0, ph: 'spinge', at: W.clone(), P2: new V() }; this.fallen = null; return true;
+    this.job = { kind: 'stanga', o, q, h, D, S: { W, D, sx: 1 }, Mr: o.inWood ? null : this.rest(o.M), t: 0, ph: 'spinge', fr: 0, at: W.clone(), P2: new V() }; this.fallen = null; return true;
   }
   pushTick(dt, J) {
     const O = this.oper, o = J.o, q = J.q, P = this.pose, D = J.D, y = Math.atan2(D.x, D.z), W = o.where(J.h), M = this.pole.matrix, F = new M4().makeRotationY(y), t = J.t; J.at.lerp(W, 1 - Math.exp(-dt * 10));
     // la punta è contro il fusto; il corpo spinge a ritmo (circa un'oscillazione al secondo), sempre più piegato in avanti
-    const tip = new V(PALO.L, 0, 0).applyMatrix4(q.M).applyMatrix4(F), e = ease((t - 0.5) / 1.2), w = Math.sin(t * 5.6), x = J.at.x - tip.x, z = J.at.z - tip.z; M.copy(q.M).premultiply(F); M.elements[12] += x; M.elements[13] += J.at.y - J.h; M.elements[14] += z;
-    for (let i = 0; i < 16; i++) P[i] = q.p[i]; const a = -0.05 + 0.07 * e + 0.022 * e * w; P[PX] = x + D.x * a; P[PZ] = z + D.z * a; P[YAW] = y / RD; P[LEAN] += 5 * e + 2.2 * e * w; P[PH] -= 0.03 * e;
+    const tip = new V(PALO.L, 0, 0).applyMatrix4(q.M).applyMatrix4(F), dito = !!o.force, e = dito ? ease((t - 0.1) / 0.5) : ease((t - 0.5) / 1.2), w = dito ? 0 : Math.sin(t * 5.6), fr = J.fr = dito ? J.fr + (o.force() - J.fr) * (1 - Math.exp(-dt * 11)) : 0, x = J.at.x - tip.x, z = J.at.z - tip.z; M.copy(q.M).premultiply(F); M.elements[12] += x; M.elements[13] += J.at.y - J.h; M.elements[14] += z;
+    for (let i = 0; i < 16; i++) P[i] = q.p[i]; const a = dito ? -0.05 + 0.02 * e + 0.075 * fr : -0.05 + 0.07 * e + 0.022 * e * w; P[PX] = x + D.x * a; P[PZ] = z + D.z * a; P[YAW] = y / RD; P[LEAN] += dito ? 1.5 * e + 7.5 * fr : 5 * e + 2.2 * e * w; P[PH] -= dito ? 0.012 * e + 0.035 * fr : 0.03 * e;
     if (!J.on && t > 0.6) { J.on = true; o.start(); } this.pole.visible = true;
     const g = (h, ro) => ({ a: { T: M, h, ro }, b: null, k: 0 }); this.hands = { L: g(q.hl, q.ro[0]), R: g(q.hr, q.ro[1]) }; const G = this.gaze; G.ahead.copy(J.at); G.ahead.y += 1; G.top.copy(G.ahead); G.on = 1;
-    if (J.on && t > 1.5 && o.over()) { this.dropPole(); return this.back(); }
+    if (J.on && t > (dito ? 0.7 : 1.5) && o.over()) { this.dropPole(); return this.back(); }
     if (!J.put) { J.put = 1; O.place(P); }
     return this.out = { pose: P, hands: this.hands, saw: J.Mr, gaze: G };
   }
