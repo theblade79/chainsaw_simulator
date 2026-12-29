@@ -28,7 +28,7 @@ const aa = (ax, ang, out = new Q()) => out.setFromAxisAngle(ax, ang);
 export class Operatore {
   constructor(scene) {
     this.scene = scene; this.ready = false; this.on = false; this.group = new THREE.Group(); this.group.visible = false; scene.add(this.group);
-    this.u = { aoW: { value: new THREE.Vector4(0, 0, 1, 0) }, fade: { value: 1 }, near: { value: 1 }, gas: { value: 0 }, open: { value: 0 }, clip: { value: 0 }, capo: { value: 1 }, arti: { value: 0 } };
+    this.u = { aoW: { value: new THREE.Vector4(0, 0, 1, 0) }, fade: { value: 1 }, near: { value: 1 }, gas: { value: 0 }, open: { value: 0 } };
     this.p = new Float64Array(NP); this.v = new Float64Array(NP); this.t = new Float64Array(NP); this.time = 0; this.live = false; this.gas = 0; this.still = 0;
     this.feet = { L: { x: 0, z: 0, d: 0, s: 1, fx: 0, fz: 0, fd: 0, T: 0.3, up: 0 }, R: { x: 0, z: 0, d: 0, s: 1, fx: 0, fz: 0, fd: 0, T: 0.3, up: 0 } };
     this.dirs = {}; this.dt = 0; this.R = {}; this.H = {}; for (const k of B) { this.R[k] = new Q(); this.H[k] = new V(); }
@@ -66,8 +66,8 @@ export class Operatore {
     this.skel = new THREE.Skeleton(this.bones, B.map(() => new THREE.Matrix4()));
     const T = await Promise.all([tex('tex/op_giacca_col.jpg', true), tex('tex/op_giacca_nor.jpg'), tex('tex/op_testa_col.jpg', true), tex('tex/op_testa_nor.jpg'), tex('tex/op_casco_col.jpg', true), tex('tex/op_casco_nor.jpg'), tex('tex/op_rete.png', true), tex('tex/op_guanto_col.jpg', true), tex('tex/op_guanto_nor.jpg')]);
     const mat = (o, ny = -1, k) => this.material(o, ny, k), M = {
-      corpo: mat({ map: T[0], normalMap: T[1], roughness: 1 }), testa: mat({ map: T[2], normalMap: T[3], roughness: 0.62 }, -1, 3), casco: mat({ map: T[4], normalMap: T[5], roughness: 0.5 }, -1, 3),
-      rete: mat({ map: T[6], transparent: true, side: THREE.DoubleSide, roughness: 0.8, depthWrite: false }, -1, 3), guantoL: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, 2), guantoR2: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, true), guantoR: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, true) };
+      corpo: mat({ map: T[0], normalMap: T[1], roughness: 1 }), testa: mat({ map: T[2], normalMap: T[3], roughness: 0.62 }), casco: mat({ map: T[4], normalMap: T[5], roughness: 0.5 }),
+      rete: mat({ map: T[6], transparent: true, side: THREE.DoubleSide, roughness: 0.8, depthWrite: false }), guantoL: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, 2), guantoR2: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, true), guantoR: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, true) };
     for (const e of H.maglie) {
       const g = new THREE.BufferGeometry(), at = (d2, T2, k, nrm = false) => new THREE.BufferAttribute(A(d2, T2), k, nrm);
       g.setAttribute('position', at(e.pos, Float32Array, 3)); g.setAttribute('normal', at(e.nor, Int8Array, 4, true)); g.setAttribute('uv', at(e.uv, Uint16Array, 2, true));
@@ -90,18 +90,18 @@ export class Operatore {
     this.ready = true;
   }
 
-  // mani: 1 e 2 le mani, che restano intere anche quando il corpo svanisce; 3 testa e casco, che in prima persona non si vedono
+  // mani: le mani restano intere anche quando il corpo svanisce
   material(o, ny, mani) {
     const m = new THREE.MeshStandardMaterial(Object.assign({ metalness: 0 }, o)), u = this.u;
     if (o.normalMap) m.normalScale.set(1, ny);
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { aoW: u.aoW, fadeU: mani === 3 ? u.capo : mani ? u.near : u.fade, clipU: u.clip, artiU: u.arti, gasU: u.gas, openU: u.open });
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 ao4; attribute vec3 dl; uniform vec4 aoW; uniform float gasU; varying float vAo4, vArto;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vAo4 = dot(ao4, aoW); vArto = ' + (mani ? '1.0' : 'smoothstep(0.25, 0.4, abs(position.x))') + '; transformed += dl * (1.0 - gasU);' + (mani === 2 ? ' transformed += ap.xyz * 0.25 * openU;' : ''));
+      Object.assign(sh.uniforms, { aoW: u.aoW, fadeU: mani ? u.near : u.fade, gasU: u.gas, openU: u.open });
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 ao4; attribute vec3 dl; uniform vec4 aoW; uniform float gasU; varying float vAo4;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vAo4 = dot(ao4, aoW); transformed += dl * (1.0 - gasU);' + (mani === 2 ? ' transformed += ap.xyz * 0.25 * openU;' : ''));
       if (mani === 2) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 ap; attribute vec4 an; uniform float openU;').replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  objectNormal = normalize(objectNormal + an.xyz * 2.0 * openU);');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float fadeU, clipU, artiU; varying float vAo4, vArto;')
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float fadeU; varying float vAo4;')
         // quando la telecamera gli finisce addosso o dietro sparisce a puntini, senza ordinare le trasparenze
-        .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n  // in prima persona sparisce solo quello che sta addosso alla vista: restano avambracci e mani\n  float vicino = clipU * mix(1.0, 0.55, vArto), fk = clipU > 0.0 ? min(fadeU, smoothstep(0.88 * vicino, vicino, length(vViewPosition))) : fadeU;\n  fk *= mix(1.0, vArto, artiU); // con la pianta in piedi si vedono solo le braccia\n  if (fk < 0.995 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > fk) discard;')
+        .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n  if (fadeU < 0.995 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > fadeU) discard;')
         .replace('#include <opaque_fragment>', 'outgoingLight *= vAo4;\n#include <opaque_fragment>');
     };
     m.customProgramCacheKey = () => 'operatore' + (+mani);
@@ -390,11 +390,10 @@ export class Operatore {
   // Non deve coprire il taglio: se sta in mezzo fra chi guarda e la barra il corpo diventa quasi trasparente (le mani no); se la
   // telecamera gli arriva addosso sparisce
   fade(dt, env) {
-    const u = this.u, k = Math.min(1, dt * 9); if (!env.cam) { u.fade.value = u.near.value = u.capo.value = 1; return; }
+    const u = this.u, k = Math.min(1, dt * 9); if (!env.cam) { u.fade.value = u.near.value = 1; return; }
     const H = this.H, a = H.Pelvis, b = _d.copy(H.Head), mid = _a.copy(env.cam).lerp(env.look, 0.93); b.y += 0.2;
     const near = clamp((segDist(env.cam, env.cam, a, b) - 0.34) / 0.2, 0, 1), cross = clamp((segDist(env.cam, mid, a, b) - 0.13) / 0.1, 0, 1);
-    const io = u.clip.value > 0.3; // prima persona
-    u.near.value += ((io ? 1 : near) - u.near.value) * k; u.fade.value += ((io ? 1 : near * (0.3 + 0.7 * cross)) - u.fade.value) * k; u.capo.value = u.fade.value * (1 - clamp(u.clip.value / 0.5, 0, 1)); this.group.visible = u.fade.value > 0.01 || u.near.value > 0.01;
+    u.near.value += (near - u.near.value) * k; u.fade.value += (near * (0.3 + 0.7 * cross) - u.fade.value) * k; this.group.visible = u.fade.value > 0.01 || u.near.value > 0.01;
   }
 }
 

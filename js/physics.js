@@ -519,8 +519,8 @@ const solve3 = (A, b) => {
 
 // ---------------------------------------------------------------- motosega
 export class Saw {
-  // prof(th, z): raggio vero del tronco all'angolo th (0-2π) e alla quota z; rMax e rMin: il più grande e il più piccolo, rispetto a d2
-  constructor(d2, kind2, prof, z0 = 0.25, rMax = 0, rMin = 9) {
+  // prof(th, z): raggio vero del tronco all'angolo th (0-2π) e alla quota z
+  constructor(d2, kind2, prof, z0 = 0.25) {
     this.d = d2;
     this.kind = kind2;
     this.sp = species[kind2];
@@ -528,12 +528,12 @@ export class Saw {
     this.st = 0;
     this.prof = prof || (() => this.r);
     // pianta: la sezione inclinata fino a 60° è un'ellisse lunga il doppio del diametro
-    this.G = Math.max(this.r * 1.04, rMax) * (LOG.vertical ? 2 : 1) + 0.014;
-    this.big = Math.max(0.08, (rMax + 0.004) / this.r - 1); this.small = Math.min(0.9, rMin / this.r);
+    this.G = this.r * 1.04 * (LOG.vertical ? 2 : 1) + 0.014;
     this.phi = 0;
     this.E = FLAT;
     this.voids = [];
-    this.setR(this.r);
+    this.rOut2 = (this.r * 1.08 + 0.025) ** 2;
+    this.rIn2 = (this.r * 0.9) ** 2;
     this.N = LOG.vertical ? Math.min(360, Math.ceil(2 * this.G / 0.0024)) : Math.min(256, Math.ceil(2 * this.G / 0.0018));
     this.hc = 2 * this.G / this.N;
     // posa: ramponi (origine del sistema della motosega) in (x, y) dal centro della sezione, barra inclinata di a
@@ -940,7 +940,7 @@ export class Saw {
     this.stuck = Ff > PINCH.pull;
   }
   // raggio del fusto nel punto in cui sta la motosega (fusto che si assottiglia)
-  setR(r) { this.r = r; this.rOut2 = (r * (1 + this.big) + 0.025) ** 2; this.rIn2 = Math.max(0, r * this.small - 0.004) ** 2; }
+  setR(r) { this.r = r; this.rOut2 = (r * 1.08 + 0.025) ** 2; this.rIn2 = (r * 0.88 - 0.004) ** 2; }
   // la barra è (anche in parte) dentro il tronco?
   inLog() {
     const R = this.r * 1.05 + 0.012;
@@ -1344,20 +1344,15 @@ export class Saw {
         this.kerf = lig.A > 0 ? kerfRotation(this, lig, M) : 0;
         this.pinch(slot, M, lig);
         const c = M > 0 ? lig.yc - lig.bot : lig.top - lig.yc;
-        // tronco retto da tutte e due le parti col cuneo in cima al taglio: in alto le facce premono sul cuneo, in basso la striscia rimasta è
-        // solo tirata (forza = momento / distanza dal cuneo) e tiene fin quasi all'ultima fibra. Altrimenti si piega da sola
-        const sag = !LOG.vertical && M > 0 && slot.wedge && lig.top < -0.6 * this.r;
-        const sigma = lig.A > 0 ? sag ? Math.abs(M) / (1.7 * this.r) / lig.A : Math.abs(M) * c / Math.max(lig.I, 1e-18) : Infinity;
+        const sigma = lig.A > 0 ? Math.abs(M) * c / Math.max(lig.I, 1e-18) : Infinity;
         // pianta, taglio inclinato: il peso spinge il fusto giù lungo il piano, meno l'attrito (0,4). La striscia rimasta
         // cede di taglio (~1/3 della resistenza a flessione, stima); sotto mezzo cm² si strappa comunque
         const slip = LOG.vertical && slot.tilted && lig.A < Math.max(5e-5, (this.treeW || 0) * (Math.sin(Math.abs(slot.phi)) - 0.4 * Math.cos(slot.phi)) / (this.sp.mor / 3));
         // le ultime fibre non si rompono tutte insieme: la striscia regge finché è tutta al limite (momento plastico, una
-        // volta e mezzo quello elastico di una sezione rettangolare). Un pezzo che sporge comincia a piegarsi prima, quando il legno verde
-        // si schiaccia dal lato compresso (poco oltre metà di quel momento): da lì in poi lo segue Body.foldStep
-        const hang = !LOG.vertical && M < 0 && lig.A > 0 && lig.yc < 0;
-        if (sigma >= (hang ? 0.8 : 1.5) * this.sp.mor || lig.A <= 0 || slip) {
-          // Mc: momento plastico della striscia rimasta; A: la sua area
-          slot.fold = hang ? { y: lig.yc, t: Math.max(1e-3, lig.top - lig.bot), M: Math.abs(M) * Math.max(1, 1.5 * this.sp.mor / sigma), A: lig.A } : null;
+        // volta e mezzo quello elastico di una sezione rettangolare)
+        if (sigma >= 1.5 * this.sp.mor || lig.A <= 0 || slip) {
+          // pezzo che sporge, tagliato dall'alto: si piega attorno a quel che resta prima di staccarsi (vedi Body.hinge)
+          slot.fold = !LOG.vertical && M < 0 && lig.A > 0 && lig.yc < 0 ? { y: lig.yc, t: Math.max(1e-3, lig.top - lig.bot), M: Math.abs(M) } : null;
           this.torn = slot.torn = lig.A > 0 ? (lig.top - lig.bot) * 1e3 : 0;
           slot.tear();
           slot.breakM = M;
@@ -1379,7 +1374,7 @@ export class Saw {
       if (this.phi || this.voids.length || this.above) {
         // piano inclinato: distanza dalla corteccia nel piano (ellisse), lungo la discesa più ripida
         const E = this.E, xh = E[0] * X + E[3] * Y, yh = E[1] * X + E[4] * Y, zh = this.z + E[2] * X + E[5] * Y, rh = Math.hypot(xh, yh);
-        if (rh < 1e-9 || rh > this.r * (1.02 + this.big) + 0.02 || (this.above && over(this.above, xh, yh, zh) > 0) || this.voids.some((v) => inVoid(v, xh, yh, zh))) continue;
+        if (rh < 1e-9 || rh > this.r * 1.1 || (this.above && over(this.above, xh, yh, zh) > 0) || this.voids.some((v) => inVoid(v, xh, yh, zh))) continue;
         let th = Math.atan2(yh, xh);
         if (th < 0) th += 2 * Math.PI;
         const gx = (xh * E[0] + yh * E[1]) / rh, gy = (xh * E[3] + yh * E[4]) / rh, g = Math.hypot(gx, gy), pen = (this.prof(th, zh) - rh) / Math.max(g, 0.2);

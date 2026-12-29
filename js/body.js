@@ -120,29 +120,24 @@ export class Body {
   }
   // env: statics (tratti di tronco fermi: z0, z1, R, cy), poles (pali e tronchetti: segmenti a, b con raggio r),
   // bodies (gli altri pezzi)
-  // Ultime fibre di un pezzo che sporge: legno verde e corteccia non si spezzano di netto. La striscia rimasta (A area, M momento plastico)
-  // si piega sotto il peso, il taglio si apre in alto, poi le fibre si strappano da sopra a sotto mentre il pezzo gira attorno a loro (o:
-  // punto della cerniera nella scena, asse lungo x), e solo alla fine cade. Strapparle costa circa 25 kJ/m² (lavoro di frattura del legno
-  // verde di traverso alle fibre, stima da 10-60): è quasi quanto lavora il peso, perciò il pezzo scende frenato. Da lì viene anche l'angolo
-  // a cui l'ultima cede. Col tempo cedono comunque: la catena sta ancora finendo di raschiarle
-  fold(o, t, M, A = 5e-4) {
-    const H = this.hinge = { o, M, th: 0, om: 0, T: 0, max: clamp2(25e3 * A / (0.6 * M), 0.32, 0.8), r: [this.x[0] - o[0], this.x[1] - o[1], this.x[2] - o[2]], free: false, crack: 0 };
-    H.I = this.I[0] + this.m * (H.r[1] ** 2 + H.r[2] ** 2); H.L = Math.abs(this.m * GRAV * H.r[2]);
+  // Ultime fibre: finché tengono, il pezzo gira attorno a loro (o: punto della cerniera nella scena, asse lungo x). Il momento
+  // che oppongono cala mentre si allungano (cedono dopo ~1,5 mm) e mentre la catena finisce di tagliarle (~0,3 s)
+  fold(o, t, M) {
+    this.hinge = { o, M, th: 0, om: 0, T: 0, max: clamp2(0.003 / t, 0.12, 0.45), r: [this.x[0] - o[0], this.x[1] - o[1], this.x[2] - o[2]], free: false };
+    this.hinge.I = this.I[0] + this.m * (this.hinge.r[1] ** 2 + this.hinge.r[2] ** 2);
   }
   foldStep(h) {
     const H = this.hinge, c = Math.cos(H.th), s = Math.sin(H.th), dz = H.r[1] * s + H.r[2] * c, W = this.m * GRAV * dz, sg = Math.sign(H.r[2]) || 1;
     H.T += h;
-    // quanto tiene la striscia rispetto al peso: di più finché è intera, poi quasi uguale mentre si strappa, niente alla fine
-    const u = Math.min(1, Math.abs(H.th) / H.max), q = u < 0.05 ? 1.25 - 6 * u : u < 0.65 ? 0.95 - 0.2 * (u - 0.05) : 0.83 * (1 - (u - 0.65) / 0.35), R = H.L * q * Math.exp(-((H.T / 1.8) ** 2));
-    // e più va in fretta più le fibre lo frenano
-    const om0 = H.om; H.om += (W - sg * Math.min(Math.abs(W), R) - 0.5 * H.L * H.om) / H.I * h; if (Math.abs(W) <= R) H.om += (sg * 0.07 - om0) * Math.min(1, h * 25);
-    const d = H.om * h; H.th += d; H.crack += Math.abs(d);
+    const left = Math.max(0, 1 - Math.abs(H.th) / H.max) * Math.max(0, 1 - H.T / 0.3);
+    H.om += (W - sg * Math.min(Math.abs(W), H.M * left)) / H.I * h;
+    H.th += H.om * h;
     const c2 = Math.cos(H.th), s2 = Math.sin(H.th), y = H.r[1] * c2 - H.r[2] * s2, z = H.r[1] * s2 + H.r[2] * c2;
     this.x = [H.o[0] + H.r[0], H.o[1] + y, H.o[2] + z];
     this.q = [Math.sin(H.th / 2), 0, 0, Math.cos(H.th / 2)];
     this.w = [H.om, 0, 0];
     this.v = [0, -H.om * z, H.om * y];
-    if (Math.abs(H.th) >= H.max || H.T > 3) { this.hinge = null; this.snapped = true; }
+    if (left <= 0 && Math.abs(H.th) > 0.6 * H.max || Math.abs(H.th) > H.max) { this.hinge = null; this.snapped = true; }
   }
   step(h, env = {}) {
     if (this.asleep) return;

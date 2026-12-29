@@ -5,7 +5,6 @@
 import * as THREE from 'three';
 import { sweep } from './fall.js';
 import { TURN, SKY_GLSL } from './luce.js';
-import { forma, dado } from './carattere.js';
 import { SHAPE, heightOf, trunkAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor } from './chioma.js';
 
 // disturbo a 4 ottave già pronto in una foto da 256 punti che si ripete: per il telefono costa molto meno che calcolarlo in
@@ -26,8 +25,7 @@ function noiseTexture() {
 }
 let nzT = null;
 export const noiseMap = () => nzT || (nzT = noiseTexture());
-// Corteccia, in comune fra la pianta che si taglia e quelle attorno. P: punto del fusto in metri (z verso l'alto). BPS: lo stesso, spostato
-// di un tanto diverso per ogni tronco.
+// Corteccia, in comune fra la pianta che si taglia e quelle attorno. P: punto del fusto in metri (z verso l'alto).
 // - la foto si alterna a chiazze con sé stessa spostata: non si vede più il motivo che si ripete;
 // - grana di pochi mm, per quando si guarda da vicino e i punti della foto diventano grandi;
 // - muschio dal lato in ombra, più fitto verso terra (come sui tronchi della foto a 360°).
@@ -60,7 +58,7 @@ vec3 mossOn(vec3 c, vec3 P, vec2 uvm, float amt, out float w) {
 export const barkMap = `
   bFine = texture2D(nz, BUV * vec2(5.3, 2.9)).r; bGx = dFdx(vMapUv); bGy = dFdy(vMapUv);
   // confine frastagliato fra le due letture, così ne basta una per punto
-  bUV = vMapUv + BSH * step(0.5, nzc(BPS, 0.8) + 0.35 * (bFine - 0.5));
+  bUV = vMapUv + BSH * step(0.5, nzc(BP, 0.8) + 0.35 * (bFine - 0.5));
   diffuseColor *= textureGrad(map, bUV, bGx, bGy);
   diffuseColor.rgb = barkGrain(diffuseColor.rgb, BP, BUV);`;
 export const barkNormal = () => THREE.ShaderChunk.normal_fragment_maps.replaceAll('texture2D( normalMap, vNormalMapUv )', 'textureGrad(normalMap, bUV, bGx, bGy)');
@@ -68,8 +66,7 @@ export const barkNormal = () => THREE.ShaderChunk.normal_fragment_maps.replaceAl
 export const NORTH = [-0.5, 0.866];
 export const COUNT = 10, RADIUS = 9.5, GAP = 4;
 export class Bosco {
-  // o: tex(url, srgb), image, mobile, bark(k) -> materiale della corteccia (foto), look(k), rep(k, r), tileV(k), relief(k), rand,
-  // car(k, r, seme) -> carattere della pianta, vicina(t, quota) -> corteccia completa per la pianta più vicina (vedi near)
+  // o: tex(url, srgb), image, mobile, bark(k) -> materiale della corteccia (foto), look(k), rep(k, r), tileV(k), relief(k), rand
   constructor(o) {
     this.o = o; this.rand = o.rand;
     this.root = new THREE.Group(); // tutto quello che c'è solo con la pianta in piedi
@@ -141,23 +138,23 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   // ---------------------------------------------------------------- materiali delle piante attorno
   bark(k) {
     if (this.barkMats[k]) return this.barkMats[k];
-    const s = this.o.bark(k), m = new THREE.MeshStandardMaterial({ map: s.map, normalMap: s.normalMap, roughnessMap: s.roughnessMap, aoMap: s.aoMap, roughness: 1, vertexColors: true });
+    const s = this.o.bark(k), L = this.o.look(k), m = new THREE.MeshStandardMaterial({ map: s.map, normalMap: s.normalMap, roughnessMap: s.roughnessMap, aoMap: s.aoMap, roughness: 1, vertexColors: true });
     m.normalScale.copy(s.normalScale).multiplyScalar(1.2); m.color.copy(s.color);
-    const tv = this.o.tileV(k), U = { nz: { value: noiseMap() }, tv: { value: tv } };
+    const tv = this.o.tileV(k), U = { nz: { value: noiseMap() }, north: { value: new THREE.Vector2(...NORTH) }, look: { value: new THREE.Vector3(L.moss, L.lichen, tv) } };
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 ax; attribute vec4 car; varying vec3 vP; varying vec4 vC;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = ax; vC = car;');
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 ax; varying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = ax;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vP; varying vec4 vC; uniform float tv;' + BARK_GLSL)
+        .replace('#include <common>', '#include <common>\nvarying vec3 vP; uniform vec2 north; uniform vec3 look;' + BARK_GLSL)
         .replace('#include <map_fragment>', `
-  vec3 BP = vP, BPS = vP + vC.w * vec3(7.3, 5.1, 9.7); vec2 BUV = vMapUv * tv;` + barkMap + `
-  float n1 = nzc(BPS, 1.9), n3 = texture2D(nz, BUV * vec2(7.0, 6.0)).r;
+  vec3 BP = vP; vec2 BUV = vMapUv * look.z;` + barkMap + `
+  float n1 = nzc(BP, 1.9), n3 = texture2D(nz, BUV * vec2(7.0, 6.0)).r;
   diffuseColor.rgb *= mix(vec3(0.78, 0.8, 0.83), vec3(1.2, 1.13, 1.04), smoothstep(0.3, 0.7, n1));
-  float mk = barkMoss(BP, vec2(cos(vC.y), sin(vC.y)), BP.z) * 1.9 * max(vC.x, 0.0), ms;
+  float mk = barkMoss(BP, north, BP.z) * (0.45 + 2.0 * look.x), ms;
   diffuseColor.rgb = mossOn(diffuseColor.rgb, BP, BUV, mk, ms);
-  float li = vC.z * smoothstep(0.56, 0.62, nzc(BPS + 1.7, 6.0)) * smoothstep(0.4, 0.6, n3);
+  float li = look.y * smoothstep(0.56, 0.62, nzc(BP + 1.7, 6.0)) * smoothstep(0.4, 0.6, n3);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33, 0.35, 0.26), li * 0.8);`)
-        .replace('#include <normal_fragment_maps>', barkNormal()).replace('#include <aomap_fragment>', '#include <aomap_fragment>\n  reflectedLight.indirectSpecular *= 0.3;');
+        .replace('#include <normal_fragment_maps>', barkNormal());
     };
     return (this.barkMats[k] = m);
   }
@@ -176,28 +173,25 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   // contrafforti larghi, più scuri e muschiosi verso terra
   // live: materiale della pianta che si taglia (la stessa corteccia, con muschio e licheni, senza salti di colore)
   // In cima coincide con il fusto (stessa foto, stesso rilievo); più giù la foto segue la superficie, così non si stira
-  // live: {mat, r(a, h) raggio, p(a, h) placche, m(a, h) muschio, u(a, h), v(h)}; C: carattere della pianta vicina
-  flare(k, r, live, tone = 1, few, C) {
-    const N = live ? 128 : few ? 40 : 96, M = live ? 30 : few ? 9 : 22, T = 0.21, pos = [], uv = [], col = [], lz = [], ax = [], ix = [], R = C ? dado(7 * C.seme + 3) : this.rand, { rep, tileV, disp, relief } = this.o, n = 5 + Math.floor(R() * 4), ph = R() * 6.283;
-    const lob = Array.from({ length: n }, (_, i) => [ph + 6.283 * i / n + (R() - 0.5) * 0.9, 0.25 + 0.5 * R(), 0.24 + 0.22 * R()]), rl = relief(k), rp = rep(k, r), tv = tileV(k), arc = new Float32Array(N + 1), old = new Float32Array(N + 1), t0 = C ? C.tinta : [1, 1, 1];
+  flare(k, r, live, tone = 1, few) {
+    const N = live ? 128 : few ? 40 : 96, M = live ? 30 : few ? 9 : 22, T = 0.21, pos = [], uv = [], col = [], lz = [], ax = [], ix = [], R = this.rand, { rep, tileV, disp, relief } = this.o, n = 5 + Math.floor(R() * 4), ph = R() * 6.283;
+    const lob = Array.from({ length: n }, (_, i) => [ph + 6.283 * i / n + (R() - 0.5) * 0.9, 0.25 + 0.5 * R(), 0.24 + 0.22 * R()]), rl = relief(k), rp = rep(k, r), tv = tileV(k), arc = new Float32Array(N + 1), old = new Float32Array(N + 1);
     for (let j = 0; j <= M; j++) for (let i = 0; i <= N; i++) {
       const h = T + 0.02 - (T + 0.04) * j / M, a = 6.283185 * (i % N) / N, f = Math.max(0, 1 - h / T);
       let b = 0.3, c = 0; for (const [p, w, s] of lob) { const d = Math.atan2(Math.sin(a - p), Math.cos(a - p)), e = w * Math.exp(-d * d / (2 * s * s)); b += e; c += e * e; }
-      const g0 = r * (0.3 * f ** 1.7 * b + 0.22 * f ** 4 * c), q0 = (live ? live.r(a, h) : C ? r * forma(C, a, h) : r) + g0, dl = j ? Math.hypot(q0 - old[i], (T + 0.04) / M) : 0;
+      const g0 = r * (0.3 * f ** 1.7 * b + 0.22 * f ** 4 * c), q0 = r + g0, dl = j ? Math.hypot(q0 - old[i], (T + 0.04) / M) : 0;
       arc[i] += dl; old[i] = q0;
-      const zf = T + 0.02 - arc[i], u = live ? live.u(6.283185 * i / N, zf) : i / N * rp + (C ? C.u0 + C.tw * zf : 0), v = live ? live.v(zf) : (zf + 5) / tv + (C ? C.v0 : 0), q = q0 + (live ? live.p(a, zf) * (1 + f) + live.m(a, zf) : rl * (disp(k, u, v) - 0.75) * (1 + f)) - 0.0012 * (1 - Math.min(1, 6 * f)) - (live ? 0 : 0.25 * rl * (1 - f));
+      const u = i / N * rp, v = (T + 0.02 - arc[i] + 5) / tv, q = q0 + rl * ((disp(k, u, v) - 0.75) * (1 + f)) - 0.0012 * (1 - Math.min(1, 6 * f)) - (live ? 0 : 0.25 * rl * (1 - f));
       pos.push(q * Math.cos(a), q * Math.sin(a), h); uv.push(u, v); lz.push(h); ax.push(r * Math.cos(a), r * Math.sin(a), h);
-      const w = tone * (0.62 + 0.38 * h / 0.8) * 0.96 * (1 - 0.3 * f); col.push(w * t0[0], w * t0[1], w * t0[2]);
+      const w = tone * (0.62 + 0.38 * h / 0.8) * 0.96 * (1 - 0.3 * f); col.push(w, w, w);
       if (j && i < N) { const c2 = j * (N + 1) + i, z = c2 - N - 1; ix.push(z, c2, z + 1, c2, c2 + 1, z + 1); }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.setAttribute(live ? 'lz' : 'ax', live ? new THREE.Float32BufferAttribute(lz, 1) : new THREE.Float32BufferAttribute(ax, 3)); if (!live) this.mark(g, C);
+    g.setAttribute(live ? 'lz' : 'ax', live ? new THREE.Float32BufferAttribute(lz, 1) : new THREE.Float32BufferAttribute(ax, 3));
     g.setIndex(ix); g.computeVertexNormals(); this.seam(g, N, M + 1);
-    return new THREE.Mesh(g, live ? live.mat : this.bark(k));
+    return new THREE.Mesh(g, live || this.bark(k));
   }
-  // carattere di una pianta (muschio, lato in ombra, licheni, seme), uguale in tutti i suoi punti
-  mark(g, C) { const n = g.attributes.position.count, a = new Float32Array(4 * n), c = C ? [C.muschio[0], C.lato, Math.max(C.licheni[0], C.licheni[1]), C.sem[3]] : [0.12, 1.9, 0.3, 0.5]; for (let i = 0; i < n; i++) a.set(c, 4 * i); g.setAttribute('car', new THREE.BufferAttribute(a, 4)); }
   // la cucitura fra il primo e l'ultimo lato: stesse normali
   seam(g, N, rows) {
     const nr = g.attributes.normal, v = new THREE.Vector3();
@@ -208,7 +202,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   oldStump(k, r, h, few) {
     const { rep, tileV, relief } = this.o, G = new THREE.Group(), inner = new THREE.Group(), N = 32, hs = [0, 0.2, 0.45, h - 0.02, h], pos = [], uv = [], col = [], ax = [], ix = [], R = rep(k, r), tone = 0.78; inner.rotation.x = -Math.PI / 2; G.add(inner);
     hs.forEach((z, j) => { const rr = r - 0.25 * relief(k) - (j === hs.length - 1 ? 0.006 : 0); for (let i = 0; i <= N; i++) { const a = 6.283185 * i / N, n = tone * (z < 0.5 ? 0.7 + 0.3 * z / 0.5 : 1); pos.push(rr * Math.cos(a), rr * Math.sin(a), z + (j > 2 ? 0.018 * Math.cos(a + 1) : 0)); uv.push(i / N * R, (z + 5) / tileV(k)); ax.push(rr * Math.cos(a), rr * Math.sin(a), z); col.push(n, n, n); if (j && i < N) { const b = j * (N + 1) + i, q = b - N - 1; ix.push(q, q + 1, b, b, q + 1, b + 1); } } });
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(ix); g.computeVertexNormals(); g.setAttribute('ax', new THREE.Float32BufferAttribute(ax, 3)); this.mark(g, null); this.seam(g, N, hs.length);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(ix); g.computeVertexNormals(); g.setAttribute('ax', new THREE.Float32BufferAttribute(ax, 3)); this.seam(g, N, hs.length);
     const P = [0, 0, h], C = [0.10, 0.085, 0.065], I = [], M = few ? 9 : 14; for (let j = 1; j <= M; j++) for (let i = 0; i < N; i++) { const a = 6.283185 * i / N, q = (r - 0.012) * j / M, w = 0.75 + 0.35 * Math.sin(j * 2.1 + 0.4 * Math.sin(3 * a)) + 0.1 * Math.cos(5 * a); P.push(q * Math.cos(a), q * Math.sin(a), h + 0.018 * q / r * Math.cos(a + 1)); C.push(0.21 * w, 0.18 * w, 0.135 * w); const c = 1 + (j - 1) * N + i, d = 1 + (j - 1) * N + (i + 1) % N; if (j === 1) I.push(0, c, d); else I.push(c - N, c, d - N, d - N, c, d); }
     const t = new THREE.BufferGeometry(); t.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); t.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); t.setIndex(I); t.computeVertexNormals();
     const b = new THREE.Mesh(this.blobGeo, this.blobMat); b.scale.set(r * 7, 1, r * 7); b.position.y = 0.004; G.add(b); inner.add(new THREE.Mesh(g, this.bark(k)), this.flare(k, r, null, tone, few), new THREE.Mesh(t, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }))); return G;
@@ -233,19 +227,19 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   // un vecchio ceppo che cede al verricello: esce con la sua zolla. Restituisce il gruppo da piegare
   pullOld(c) { const S = this.oldStump(c.kind, c.d / 200, c.h); S.position.set(c.x, 0, c.z); this.plate({ d: c.d, g: S }); this.g.add(S); (this.torn = this.torn || []).push(S); for (const [i, a, b] of c.v) { const P = this.oldG.children[i].geometry.attributes.position; for (let j = a; j < b; j++) P.setXYZ(j, c.x, -c.z, -3); P.needsUpdate = true; } c.rotto = true; return S; }
   build(t) {
-    const { rep, tileV, relief, look } = this.o, k = t.kind, r = t.d / 200, C = t.C = this.o.car(k, r, t.seed), H = heightOf(t.d), o = { kind: k, r, H, c0: SHAPE[k].c0 * H };
+    const { rep, tileV, relief, look } = this.o, k = t.kind, r = t.d / 200, H = heightOf(t.d), o = { kind: k, r, H, c0: SHAPE[k].c0 * H };
     const G = new THREE.Group(), inner = new THREE.Group(), shift = (h) => { const s = sweep(h); return [t.lean[0] * s, t.lean[1] * s]; };
     inner.rotation.x = -Math.PI / 2;
     G.position.set(t.x, 0, t.z);
     // fusto: anelli fitti in basso, dove la curva di quelle che pendono è più stretta
     const N = 32, hs = [0, 0.8, 1.6]; for (let h = 2.1; h < 5; h += 0.5) hs.push(h); for (let h = 5; h < H; h += 0.9) hs.push(h); hs.push(H);
-    const pos = [], uv = [], col = [], ax = [], ix = [], R = rep(k, r), up = look(k).up, u0 = up ? up[3] * H : 99, ph = this.rand() * 6.283;
+    const pos = [], uv = [], col = [], ax = [], ix = [], R = rep(k, r), up = look(k).up, u0 = up ? up[3] * H : 99, ph = this.rand() * 6.283, tone = 0.88 + 0.24 * this.rand();
     hs.forEach((h, j) => {
       const s = shift(h), rr = trunkAt(o, h) - 0.25 * relief(k), f = Math.max(0, Math.min(1, (h - u0) / 4)), dark = h < 0.8 ? 0.62 + 0.38 * h / 0.8 : 1;
       for (let i = 0; i <= N; i++) {
-        const a = 6.283185 * i / N, q = rr * forma(C, a, h), n = dark * (0.94 + 0.1 * Math.sin(h * 1.7 + a + ph));
-        pos.push(q * Math.cos(a) + s[0], q * Math.sin(a) + s[1], h); uv.push(i / N * R + C.u0 + C.tw * h, (h + 5) / tileV(k) + C.v0); ax.push(q * Math.cos(a), q * Math.sin(a), h);
-        for (let c = 0; c < 3; c++) col.push(n * C.tinta[c] * (up ? 1 + (up[c] - 1) * f : 1));
+        const a = 6.283185 * i / N, q = rr * (1 + 0.012 * Math.cos(2 * a + ph)), n = tone * dark * (0.94 + 0.1 * Math.sin(h * 1.7 + a + ph));
+        pos.push(q * Math.cos(a) + s[0], q * Math.sin(a) + s[1], h); uv.push(i / N * R, (h + 5) / tileV(k)); ax.push(q * Math.cos(a), q * Math.sin(a), h);
+        for (let c = 0; c < 3; c++) col.push(n * (up ? 1 + (up[c] - 1) * f : 1));
         if (j && i < N) { const b = j * (N + 1) + i, z = b - N - 1; ix.push(z, z + 1, b, b, z + 1, b + 1); }
       }
     });
@@ -253,16 +247,15 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(ix); g.computeVertexNormals();
     // la cucitura fra il primo e l'ultimo lato
-    g.setAttribute('ax', new THREE.Float32BufferAttribute(ax, 3)); this.mark(g, C); this.seam(g, N, hs.length);
-    t.ph = ph;
+    g.setAttribute('ax', new THREE.Float32BufferAttribute(ax, 3)); this.seam(g, N, hs.length);
+    t.tone = tone; t.ph = ph;
     const P = treeParts(o, t.seed), broad = isBroad(k), ev = broad ? 3 : 4;
-    inner.add(new THREE.Mesh(g, this.bark(k)), this.flare(k, r, null, 1, 0, C), stubMesh(P, this.stubMat, shift), branchMesh(P, this.wood(k), shift, true), cardMesh(P, this.leaf(k), shift, ev, Math.sqrt(ev) * 0.92));
+    inner.add(new THREE.Mesh(g, this.bark(k)), this.flare(k, r, null, tone), stubMesh(P, this.stubMat, shift), branchMesh(P, this.wood(k), shift, true), cardMesh(P, this.leaf(k), shift, ev, Math.sqrt(ev) * 0.92));
     G.add(inner, this.shadowAt(r * 2 + 0.75));
     t.g = G; t.r = r; t.H = H;
     this.g.add(G);
   }
-  // Pianta vicina a chi guarda: fino a 3 m da terra il fusto ha il rilievo e la corteccia veri, con nodi, ferite e muschio suoi, come quella
-  // che si taglia (un punto ogni ~1,5 cm).
+  // Pianta vicina a chi guarda: fino a 3 m da terra il fusto ha il rilievo vero della corteccia (un punto ogni ~1,5 cm).
   // Ce n'è una sola alla volta, quella più vicina; se ne prepara un pezzetto per immagine, per non dare scatti
   near(p) {
     let best = null, bd = 6;
@@ -270,18 +263,17 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     if (best !== this.nearT) {
       this.unnear();
       if (!best) return;
-      const N = this.o.mobile ? 96 : 128, M = this.o.mobile ? 150 : 200, n = (N + 1) * (M + 1);
+      const N = this.o.mobile ? 88 : 112, M = this.o.mobile ? 140 : 190, n = (N + 1) * (M + 1);
       this.nearT = best;
-      this.job = { t: best, L: this.o.vicina(best, 3), j: 0, N, M, pos: new Float32Array(n * 3), uv: new Float32Array(n * 2), lz: new Float32Array(n), nor: new Float32Array(n * 3), jn: 0 };
+      this.job = { t: best, j: 0, N, M, pos: new Float32Array(n * 3), uv: new Float32Array(n * 2), col: new Float32Array(n * 3), ax: new Float32Array(n * 3), nor: new Float32Array(n * 3), jn: 0 };
     }
     const J = this.job; if (!J) return;
-    const { t, N, M, L } = J; if (!L.ok) return;
-    const t0 = performance.now(), slot = this.o.mobile ? 1.5 : 3, rl = this.o.relief(t.kind);
+    const { t, N, M } = J, k = t.kind, { rep, tileV, relief, disp } = this.o, o = { kind: k, r: t.r, H: t.H, c0: SHAPE[k].c0 * t.H }, R = rep(k, t.r), rl = relief(k), tv = tileV(k), t0 = performance.now(), slot = this.o.mobile ? 1.5 : 3;
     for (; J.j <= M && performance.now() - t0 < slot; J.j++) {
-      const h = 3 * J.j / M, e = Math.min(1, (3 - h) / 0.25), v = L.v(h);
+      const h = 3 * J.j / M, s = sweep(h), rr = trunkAt(o, h), dark = h < 0.8 ? 0.62 + 0.38 * h / 0.8 : 1, e = Math.min(1, (3 - h) / 0.25);
       for (let i = 0, c = J.j * (N + 1); i <= N; i++, c++) {
-        const a = 6.283185 * i / N, q = L.r(a, h) * trunkAt({ kind: t.kind, r: 1, H: t.H }, h) + L.p(a, h) * e - 0.25 * rl * (1 - e) + L.m(a, h) * e + 0.0004 * e;
-        J.pos.set([q * Math.cos(a), q * Math.sin(a), h], 3 * c); J.uv[2 * c] = L.u(a, h); J.uv[2 * c + 1] = v; J.lz[c] = h;
+        const a = 6.283185 * i / N, u = i / N * R, v = (h + 5) / tv, q = rr * (1 + 0.012 * Math.cos(2 * a + t.ph)) + rl * (disp(k, u, v) - 0.75) * e - 0.25 * rl * (1 - e) + 0.0004 * e, w = t.tone * dark * (0.94 + 0.1 * Math.sin(h * 1.7 + a + t.ph)), x = q * Math.cos(a), y = q * Math.sin(a);
+        J.pos.set([x + t.lean[0] * s, y + t.lean[1] * s, h], 3 * c); J.ax.set([x, y, h], 3 * c); J.uv[2 * c] = u; J.uv[2 * c + 1] = v; J.col.fill(w, 3 * c, 3 * c + 3);
       }
     }
     if (J.j <= M) return;
@@ -296,16 +288,17 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     if (J.jn <= M) return;
     this.job = null;
     if (!this.nearIx) { const ix = []; for (let j = 0; j < M; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + N + 1; ix.push(a, a + 1, b, b, a + 1, b + 1); } this.nearIx = new THREE.Uint16BufferAttribute(ix, 1); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(J.pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(J.uv, 2)); g.setAttribute('lz', new THREE.BufferAttribute(J.lz, 1)); g.setAttribute('normal', new THREE.BufferAttribute(J.nor, 3)); g.setIndex(this.nearIx);
-    const G = t.g.children[0]; this.nearM = new THREE.Group(); const m = new THREE.Mesh(g, L.mat), st = L.stubs(); m.frustumCulled = false; this.nearM.add(m, this.flare(t.kind, t.r, L, 1, 0, L.C)); if (st) this.nearM.add(st); G.add(this.nearM);
-    // il fusto semplice comincia sotto la cima del pezzo dettagliato (anelli 0; 0,8; 1,6; 2,1; 2,6 m...); il piede semplice si nasconde
-    G.children[0].geometry.setDrawRange(4 * 32 * 6, Infinity); G.children[1].visible = false;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(J.pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(J.uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(J.col, 3)); g.setAttribute('ax', new THREE.BufferAttribute(J.ax, 3)); g.setIndex(this.nearIx);
+    g.setAttribute('normal', new THREE.BufferAttribute(J.nor, 3));
+    this.nearM = new THREE.Mesh(g, this.bark(k)); t.g.children[0].add(this.nearM);
+    // il fusto semplice comincia sotto la cima del pezzo dettagliato (anelli 0; 0,8; 1,6; 2,1; 2,6 m...)
+    t.g.children[0].children[0].geometry.setDrawRange(4 * 32 * 6, Infinity);
   }
   unnear() {
     const t = this.nearT; this.job = this.nearT = null;
     if (!this.nearM) return;
-    this.nearM.removeFromParent(); this.nearM.traverse((m) => { if (m.isInstancedMesh) m.dispose(); else if (m.geometry) m.geometry.dispose(); }); this.nearM = null;
-    if (t && t.g) { const G = t.g.children[0]; G.children[0].geometry.setDrawRange(0, Infinity); G.children[1].visible = true; }
+    this.nearM.removeFromParent(); this.nearM.geometry.dispose(); this.nearM = null;
+    if (t && t.g) t.g.children[0].children[0].geometry.setDrawRange(0, Infinity);
   }
   drop(t) {
     if (t === this.nearT) this.unnear();
@@ -325,7 +318,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
       const a = R() * 6.283, l = RADIUS * Math.sqrt(R()), x = Math.cos(a) * l, z = Math.sin(a) * l;
       if ((!ok || ok(x, z)) && out.every((t) => Math.hypot(t.x - x, t.z - z) > GAP)) out.push({ x, z, ...this.pick(kinds, D) });
     }
-    out.forEach((t) => { t.state = 'su'; t.seed = t.seed || 1 + Math.floor(R() * 1e6); t.g = t.relic = null; });
+    out.forEach((t) => { t.state = 'su'; t.seed = 1 + Math.floor(R() * 1e6); t.g = t.relic = null; });
     this.trees = out; if (this.oldG) { this.g.remove(this.oldG); for (const c of this.oldG.children) if (c.geometry !== this.blobGeo) c.geometry.dispose(); this.oldG = null; } this.old = this.oldOnes(kinds[0]);
     this.scatter();
   }
