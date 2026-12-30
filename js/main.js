@@ -1032,7 +1032,7 @@ function operTick(dt, look) {
   barG.updateWorldMatrix(true, false);
   const J = flee ? null : tools.tick(dt, barG.matrixWorld), A = J || flee || !tree ? null : tools.lean(dt, LOG.vertical && tree.phase === 'su' && tree.help > 0 && rig.inLog(), rad, [tree.d0[0], -tree.d0[1]]);
   if (J && J.saw) { drawSaw(J.saw); barG.updateWorldMatrix(true, false); }
-  if (J && J.vert) oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, vert: true, trunk: J.trunk, pose: J.pose, hands: J.hands, rigid: true, gaze: J.gaze, piedi: J.piedi, torci: J.torci, gas: rig.thEff || 0, cam: camera.position, look: camera.position });
+  if (J && J.vert) oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, vert: true, trunk: J.trunk, pose: J.pose, hands: J.hands, rigid: true, gaze: J.gaze, piedi: J.piedi, torci: J.torci, anca: J.anca, gas: rig.thEff || 0, cam: camera.position, look: camera.position });
   else if (LOG.vertical) oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, vert: true, trunk: { x: 0, z: 0, r: rad }, flee: !!flee, meta: meta(), pose: J ? J.pose : flee && flee.P, aim: J && J.aim, hands: J ? J.hands : flee ? flee.hands : A, rigid: !!(J && J.pose), gaze: J ? J.gaze : flee && flee.gaze, gas: rig.thEff || 0, cam: camera.position, look: flee || J ? camera.position : look });
   else oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, meta: meta(), pose: J && J.pose, hands: J && J.hands, gaze: J && J.gaze, r: pz ? rig.r : rad, wall: LOG.scene === 'cavalletto' ? -0.43 : -(pz ? rig.r : rad) - 0.06, gas: rig.thEff || 0, cam: camera.position, look });
   tools.after(flee && flee.tool, dt, camera.position); if (zeppe.length) zeppeTick(dt);
@@ -3935,10 +3935,12 @@ onkeydown = (e) => {
   if (e.target.tagName === 'SELECT' && e.code !== 'Space') return;
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) cut.onclick(); }
   if (e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.code === 'KeyG' && !e.repeat && gasB.id == null && (acceso || avv.on)) { gasB.id = 'g'; $('#gasB').classList.add('on'); if (avv.on) avv.premi(true); } // gas dalla tastiera
   keys.add(e.code);
 };
-onkeyup = (e) => keys.delete(e.code);
-onblur = () => { stop(); for (const st of Object.values(sticks)) st.el.onpointercancel({ pointerId: st.id }); };
+const gasVia = () => { gasB.id = null; $('#gasB').classList.remove('on'); if (avv.on) avv.premi(false); };
+onkeyup = (e) => { keys.delete(e.code); if (e.code === 'KeyG' && gasB.id === 'g') gasVia(); };
+onblur = () => { stop(); if (gasB.id != null) gasVia(); for (const st of Object.values(sticks)) st.el.onpointercancel({ pointerId: st.id }); };
 document.addEventListener('visibilitychange', () => document.hidden && onblur());
 const axisK = (n, a, b) => clamp2(n + Number(keys.has('Key' + a)) - Number(keys.has('Key' + b)), -1, 1);
 const keyAxis = (a, b) => Number(keys.has('Key' + a)) - Number(keys.has('Key' + b));
@@ -3985,7 +3987,7 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
   let grab = null;
   vp.onpointerdown = (e) => {
     vp.setPointerCapture(e.pointerId);
-    if (avv.giu(e)) { closePanels(); e.preventDefault(); return; } // cordino d'avviamento
+    if (avv.giu(e, pts.size)) { closePanels(); e.preventDefault(); return; } // cordino d'avviamento
     if (lav.down(e)) { e.preventDefault(); return; } // un attrezzo in mano: il dito è suo
     if (onSaw(e)) { fingerGrab(e); closePanels(); e.preventDefault(); return; }
     if (finger.id != null) { const q = onBar(e); if (q) { tipGrab(e, q); e.preventDefault(); return; } }
@@ -3996,13 +3998,13 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
     closePanels();
     two = pts.size === 2 ? pair() : null;
     const now = performance.now();
-    if (pts.size === 1 && now - lastTap < 300 && !woodOn) goView(angle); else if (viewGo && viewGo.t > 0.05) viewGo = null;
+    if (pts.size === 1 && now - lastTap < 300 && !woodOn && !avv.on) goView(angle); else if (viewGo && viewGo.t > 0.05) viewGo = null;
     lastTap = now;
     e.preventDefault();
   };
   vp.oncontextmenu = (e) => e.preventDefault();
   vp.onpointermove = (e) => {
-    if (avv.muovi(e)) return;
+    if (avv.muovi(e)) { if (avv.dito) { pts.delete(e.pointerId); two = null; } else { const p = pts.get(e.pointerId); if (p) { p.x = e.clientX; p.y = e.clientY; } } return; } // uno strappo cominciato lontano dalla manopola non gira la visuale
     if (lav.move(e)) return;
     if (grab && grab.id === e.pointerId) { if (Math.hypot(e.clientX - grab.x, e.clientY - grab.y) > 24) { grab = null; pullWedge('dito'); } return; }
     if (finger.id === e.pointerId) { finger.x = e.clientX; finger.y = e.clientY; return; }
@@ -4264,11 +4266,10 @@ function smokeOut(p, r) {
   smN[0] = a / q; smN[1] = v ? 0 : b / q; smN[2] = v ? b / q : 0; p.x += smN[0] * (R - q); p.y += smN[1] * (R - q); p.z += smN[2] * (R - q); return smN;
 }
 // ---------------------------------------------------------------- accendere la motosega (avviamento.js, cordino.js)
-// Dove la posa: dietro di sé, lontano dal tronco, con la barra rivolta fuori e il cordino dalla parte di chi guarda
+// Dove la posa: accanto al tronco, che gli resta alle spalle; w è verso dove guarda (e da dove lo si vede), c il punto a terra fra le due impugnature
 function avvPosto() {
-  const R = ARM + 0.86;
-  if (LOG.vertical) { const p = oper.on && oper.live ? [oper.p[0], oper.p[1]] : [-Math.cos(LOG.psi || 0), Math.sin(LOG.psi || 0)], l = Math.hypot(p[0], p[1]) || 1, D = new THREE.Vector3(p[0] / l, 0, p[1] / l), q = rad + R; return { o: { x: D.x * q, z: D.z * q }, D, trunk: { x: 0, z: 0, r: rad } }; }
-  return { o: { x: -R, z: rig.z + 0.12 }, D: new THREE.Vector3(-1, 0, 0) };
+  if (LOG.vertical) { const p = oper.on && oper.live ? [oper.p[0], oper.p[1]] : [-Math.cos(LOG.psi || 0), Math.sin(LOG.psi || 0)], l = Math.hypot(p[0], p[1]) || 1, w = new THREE.Vector3(p[0] / l, 0, p[1] / l), q = rad + 1.3; return { c: { x: w.x * q, z: w.z * q }, w, trunk: { x: 0, z: 0, r: rad } }; }
+  return { c: { x: -1.5, z: rig.z }, w: new THREE.Vector3(-1, 0, 0) };
 }
 let avvAudio = null;
 function avvSuono(k, v = 1, dopo = 0) {
@@ -4277,19 +4278,20 @@ function avvSuono(k, v = 1, dopo = 0) {
   else if (k === 'fine') { noise(0.05, 'bandpass', 1500, 2, 0.35, 0.03); thud(0.4); }
   else if (k === 'riposo') noise(0.04, 'bandpass', 1900, 2.5, 0.22 * v, 0.02, dopo);
   else if (k === 'leva') noise(0.03, 'bandpass', 2900, 4, 0.2, 0.012);
+  else if (k === 'valvola') { noise(0.025, 'bandpass', 2100, 3, 0.14, 0.01); noise(0.06, 'highpass', 3800, 0.8, 0.05, 0.03, 0.012); }
   else if (k === 'filo') { // cordino che scorre sulla puleggia e dentini del trascinatore
     if (!avvAudio) { if (v < 0.05) return; noise(0.001, 'lowpass', 100, 1, 0.0001, 0.001); const n = actx.createBufferSource(), b = actx.createBiquadFilter(), g = actx.createGain(); n.buffer = noiseB; n.loop = true; b.type = 'bandpass'; b.Q.value = 0.9; g.gain.value = 0; n.connect(b).connect(g).connect(master); n.start(); avvAudio = { b, g }; }
     avvAudio.b.frequency.setTargetAtTime(700 + 800 * Math.min(3, v), actx.currentTime, 0.02); avvAudio.g.gain.setTargetAtTime(Math.min(0.075, 0.028 * v), actx.currentTime, 0.02);
   }
 }
-avv = new Avviamento({ tools, oper, scene, barG, moto: () => moto, scheda: () => MOTO[motoId], arm: () => ARM, posto: avvPosto, toPx: (v) => toPx(v), status: (t) => { status(t); hintHold = 0; }, suono: avvSuono, tocco: (ms) => haptics.colpo(ms), fumo, finito: () => avvFine(),
+avv = new Avviamento({ tools, oper, scene, barG, moto: () => moto, scheda: () => MOTO[motoId], posto: avvPosto, toPx: (v) => toPx(v), status: (t) => { status(t); hintHold = 0; }, suono: avvSuono, tocco: (ms) => haptics.colpo(ms), fumo, finito: () => avvFine(),
   freno: { on: () => freno.on, fa: () => freno.fa, metti: () => freno.metti(() => { rig.brake = rig.brakeM = true; }), togli: () => freno.togli(freeBrake) } });
 tools.avvio = avv;
 // motore acceso subito, senza cordino
 function accendiSubito() { acceso = true; if (rig) { rig.off = false; rig.ne = SAW.nIdle; if (rig.brakeM) { rig.brake = rig.brakeM = false; freno.poni(false); } } fumo.film = Math.max(fumo.film, 0.03); }
 function accendi() {
   if (acceso || avv.on || motoBusy) return; if (pz || arm.on || woodOn || moving || !moto.maniglia) return accendiSubito();
-  setGas(0); stop(); closePanels(); toolCut(() => { if (acceso || moving || avv.on) return; tools.drop(); finger.id = finger.tip = finger.T = null; Object.assign(avvV, { y: yaw, p: pitch, z: zoom, x: panX, h: panY }); avv.apri(clamp2(1 - fumo.cold, 0, 1)); drawSaw(avv.saw); barG.updateWorldMatrix(true, false); if (oper.on && oper.live) { tools.job = { kind: 'avvia', ph: 'avvia', t: 0 }; oper.place(avv.corpo(0).pose); } });
+  setGas(0); stop(); closePanels(); toolCut(() => { if (acceso || moving || avv.on) return; tools.drop(); finger.id = finger.tip = finger.T = null; Object.assign(avvV, { y: yaw, p: pitch, z: zoom, x: panX, h: panY }); avv.apri(clamp2(1 - fumo.cold, 0, 1)); drawSaw(avv.saw); barG.updateWorldMatrix(true, false); if (oper.on && oper.live) { tools.job = { kind: 'avvia', ph: 'avvia', t: 0 }; const J = avv.corpo(0); oper.place(J.pose, { vert: true, piedi: J.piedi }); } });
 }
 // partita (o saltata): la riprende in mano, al minimo, dove stava
 function avvFine() {
@@ -4434,10 +4436,15 @@ function tipDrop() { finger.tip = null; if (finger.id != null) fingerAnchor(); }
 // gas: per quanto resta aperto, se il dito è ancora giù. A taglio finito il motore, senza più legno, sale di giri: chi taglia lascia il
 // grilletto dopo sei decimi, poi scende da solo al minimo. Prima si chiudeva nell'istante del distacco e il rumore cadeva di colpo
 function fingerCatch(gas = 0) { if (finger.id != null) fingerAnchor(); if (finger.tip) tipAnchor(); holdHere(); finger.gas = acceso ? gas : 0; finger.block = 0; }
+const gasB = { id: null };
 // tasto in basso a destra tenuto premuto: il dito alza, abbassa e inclina invece di spostare. Funziona anche trascinando
 // il tasto stesso, con un dito solo
 function liftFrom() { const l = finger.lift, f = finger.id != null; l.x = f ? finger.x : l.bx; l.y = f ? finger.y : l.by; l.z = zTarget; l.inc = incTarget; l.a = rig.a - (LOG.psi || 0); l.at = null; l.my = false; holdHere(); }
 {
+  // GAS: tenuto premuto apre il gas anche in aria, a vuoto; col freno inserito il motore sale e la frizione slitta. Appena accesa è il colpetto di gas
+  const g = $('#gasB'), via = (e) => { if (gasB.id === e.pointerId) gasVia(); };
+  g.onpointerdown = (e) => { e.preventDefault(); if (gasB.id != null) return; if (!acceso && !avv.on) { doneMsg = 'Motore spento: prima tocca Accendi'; status(doneMsg); hintHold = 2; return; } g.setPointerCapture(e.pointerId); gasB.id = e.pointerId; g.classList.add('on'); haptics.tick(); closePanels(); if (avv.on) avv.premi(true); };
+  g.onpointerup = g.onpointercancel = g.onlostpointercapture = via; g.oncontextmenu = (e) => e.preventDefault();
   const b = $('#lift');
   b.onpointerdown = (e) => { if (finger.lift) return; b.setPointerCapture(e.pointerId); if (auto) stop(); finger.lift = { id: e.pointerId, bx: e.clientX, by: e.clientY }; liftFrom(); b.classList.add('on'); haptics.tick(); e.preventDefault(); };
   b.onpointermove = (e) => { const l = finger.lift; if (l && l.id === e.pointerId) { l.bx = e.clientX; l.by = e.clientY; } };
@@ -4587,7 +4594,7 @@ $('#fingOn').onclick = () => setFinger(!finger.on, true);
 try { if (localStorage.getItem('taglio3d.comandi') === 'dito') setTimeout(() => setFinger(true), 0); } catch { /* niente memoria */ }
 // cerchi che mostrano dove prendere la motosega: impugnatura e barra
 function fingerRing() {
-  { const c = $('#cord'), on = avv.on && avv.ph === 'pronto' && !avv.dito && avv.c.s < 0.03; if (c.hidden === on) c.hidden = !on; if (on) { const o = toPx(avv.manopola()), t = `translate(${clamp2(o[0], 40, vw() - 40).toFixed(0)}px,${clamp2(o[1], 90, vh() - 60).toFixed(0)}px)`; if (c.dataset.t !== t) { c.dataset.t = t; c.style.transform = t; } } avvGauge(); }
+  { const c = $('#cord'), on = avv.on && avv.ph === 'pronto' && !avv.dito && avv.c.s < 0.03; if (c.hidden === on) c.hidden = !on; if (on && c.classList.contains('poi') === avv.mai) c.classList.toggle('poi', !avv.mai); { const v = avv.on && avv.partita; if (document.body.classList.contains('va') !== v) document.body.classList.toggle('va', v); } if (on) { const o = toPx(avv.manopola()), t = `translate(${clamp2(o[0], 40, vw() - 40).toFixed(0)}px,${clamp2(o[1], 90, vh() - 60).toFixed(0)}px)`; if (c.dataset.t !== t) { c.dataset.t = t; c.style.transform = t; } } avvGauge(); }
   const on = fingerFree() && !auto && !tools.busy && camAuto < 0.05, el = $('#fing'), et = $('#fingT'), a = on && finger.id == null, b = on && !finger.tip && !finger.lift && !(rig.deep() && (rig.v > 1 || rig.slot && rig.slot.p > 0.03));
   if (el.hidden === a) el.hidden = !a;
   if (et.hidden === b) et.hidden = !b;
@@ -4776,7 +4783,10 @@ function step(now) {
   else finger.gas = finger.on && F1 && pz ? Math.max(0, finger.gas - dt) : 0;
   // lo stesso coi joystick: con la catena già in moto nel legno il destro da solo tiene il gas (prima, lasciato il sinistro per girare la punta, si chiudeva)
   const keepR = R.id != null && throttle > 0.3 && (rig.touch || rig.contactBody || rig.deep());
-  const holding = !tools.busy && !freno.fa && !rig.brakeM && ((held2 && (!fingerHeld() || finger.gas > 0)) || (!fingerHeld() && finger.gas > 0) || keepR || kx || ky || ta || auto || (autoLift || finitoAuto && finito != null) && (finito == null || finito < 0.6));
+  // tasto GAS: apre e basta, senza spingere
+  const tasto = (gasB.id != null || arm.on && arm.gas && rig.brakeM) && acceso && !avv.on && !tools.busy && !freno.fa && !(rig.brake && !rig.brakeM) && !flee; u.tasto = tasto && rig.brakeM;
+  { const b = $('#gasB'), k = !acceso && !avv.on; if (b.dataset.k !== '' + k) { b.dataset.k = k; b.classList.toggle('spento', k); } }
+  const holding = tasto || !tools.busy && !freno.fa && !rig.brakeM && ((held2 && (!fingerHeld() || finger.gas > 0)) || (!fingerHeld() && finger.gas > 0) || keepR || kx || ky || ta || auto || (autoLift || finitoAuto && finito != null) && (finito == null || finito < 0.6));
   if (finito != null && (finito += dt) > 0.6 && !autoLift) finito = null;
   if ((holding || (arm.on && arm.gas)) && !pz && document.querySelector('#drawer.open,.chip.open,#sensp:not([hidden])')) closePanels();
   throttle += clamp2((holding || (arm.on && arm.gas && !freno.fa && !rig.brakeM) ? 1 : 0) - throttle, -dt * 8, dt * 8);
@@ -4903,7 +4913,8 @@ function step(now) {
   else if (!acceso && !woodOn && !tools.busy && !lav.open) { if (hintHold > 0) hintHold -= dt; else status('Motore spento: tocca Accendi per metterla in moto'); }
   else if (freno.gesto === 'togli' && freno.on && rig.brakeM) status('Riprende il paramano con le dita e lo tira verso il manico');
   else if (freno.gesto === 'metti' && !freno.on) status('Mette il freno: il polso spinge in avanti il paramano');
-  else if (rig.brakeM && !tools.busy && !lav.open) status(held2 || tilt || arm.on && arm.gas ? 'Freno inserito: la catena \u00E8 bloccata. Tocca ' + (arm.on ? 'Sblocca freno' : 'FRENO per toglierlo') : 'Freno della catena inserito \u00B7 tocca ' + (arm.on ? 'Sblocca freno' : 'FRENO per toglierlo'));
+  else if (rig.brakeM && (gasB.id != null || arm.on && arm.gas) && acceso) status('Gas col freno inserito: catena ferma, la frizione slitta. Non insistere')
+  else if (rig.brakeM && !tools.busy && !lav.open) status(held2 || tilt ? 'Freno inserito: la catena \u00E8 bloccata. Tocca ' + (arm.on ? 'Sblocca freno' : 'FRENO per toglierlo') : 'Freno della catena inserito \u00B7 tocca ' + (arm.on ? 'Sblocca freno' : 'FRENO per toglierlo'));
   else if (rig.brake && !rig.brakeM) status('Contraccolpo: la punta \u00E8 scattata in su di ' + Math.round(rig.kmax * 180 / Math.PI) + '\u00B0 \u00B7 Freno della catena inserito: lo tolgo e riparti', true);
   else if (tools.busy) status(toolHint());
   else if (lav.open) status(lav.hint());
@@ -4913,9 +4924,10 @@ function step(now) {
   else if (rig.stuck) status('Barra pizzicata: il legno stringe la catena con ' + Math.round(rig.pinchN) + ' N \u00B7 Metti un cuneo nel taglio e la barra si libera', true);
   else if (crollo && slot && slot.sep && crollo.fermo && rig.inLog() && !fingerHeld()) status('Le due parti sono sedute a terra: in alto il taglio è chiuso, sfila la barra all\u2019indietro');
   else if (rig.zBlocked && !(finger.on && !fingerHeld() && finger.park > 0)) status(LOG.vertical ? 'Togli la barra dal legno per cambiare altezza o inclinazione' : 'Togli la barra dal tronco per spostarti lungo il tronco');
+  else if (gasB.id != null && acceso && !rig.touch && !rig.contactBody && !rig.deep()) status('Gas a vuoto \u00B7 lascia il tasto e torna al minimo');
   else if (rig.nearSupport && rig.touch) status('Qui sotto c\u2019\u00E8 l\u2019appoggio: spostati lungo il tronco per tagliare');
   else if (!flee && rig.touch && rig.v < 1 && !rig.brake && !auto && (pulling || throttle < 0.3 && rig.slot && rig.slot.cutIn > 0 && rig.inLog())) status('Barra nel taglio, catena ferma \u00B7 Per uscire joystick sinistro ' + outWord());
-  else if (!flee && rig.touch && rig.v < 1 && !rig.brake && throttle < 0.3) status('Catena ferma: dai gas prima di appoggiare la barra');
+  else if (!flee && rig.touch && rig.v < 1 && !rig.brake && throttle < 0.3) status('Catena ferma: dai gas prima di appoggiare la barra' + (arm.on ? '' : ' (joystick sinistro o tasto GAS)'));
   else if (bodyStopT > 0.5) status('Il corpo della motosega poggia sul ' + (LOG.vertical ? 'fusto' : 'tronco') + ': tirala un po\u2019 indietro, poi premi');
   else if (slipT > 0.4 && (rig.slip || (rig.touch && rig.v < 1))) status('Catena ferma: la frizione slitta \u00B7 Spingi meno');
   else if ((tilt < 0 || (gyroTilt && aTarget < relA - 0.03)) && rig.touch && !rig.contactBody && !rig.bog && !(finger.on && Math.abs(rig.q[2]) > 0.015)) status('Per fare leva appoggia i ramponi al tronco: joystick sinistro in avanti');

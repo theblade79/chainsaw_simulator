@@ -546,13 +546,15 @@ export class Saw {
     const wI = SAW.nIdle * Math.PI / 30, wE = SAW.nEngage * Math.PI / 30, wM = (SAW.nMax + 600) * Math.PI / 30;
     const J = SAW.Je, Jc = SAW.Jc, w0 = this.ne * Math.PI / 30, c0 = this.wc;
     let we = w0, wc = c0;
-    if (this.brake) th = 0;
+    if (this.brake && !this.tasto) th = 0; // tasto: gas tenuto apposta col freno inserito. La catena resta ferma e la frizione slitta, trattenendo il motore verso i 4.700-5.000 giri
     const f = Math.pow(th, 1.5), closed = SAW.fr * (we > wI ? -0.95 - 0.5 * (this.ne - SAW.nIdle) / 7000 : (wI - we) * 0.01);
     const Te = f * torque(this.ne) + (1 - f) * closed;
     this.thEff = f;
     this.Te = Te;
     const Tl = (SAW.F0 + SAW.kCH * Fc + this.extraF + (this.pinchF || 0)) * SAW.rs;
     const cap = we > wE ? SAW.Kcl * (we * we - wE * wE) : 0;
+    // freno inserito e tamburo già fermo: il nastro lo tiene, qualunque coppia passi dalla frizione, che slitta
+    if (this.brake && c0 <= 0) { this.ne = clamp(we + (Te - cap) / J * dt2, 0, wM) * 30 / Math.PI; this.wc = this.v = 0; return; }
     let locked = false;
     if (Math.abs(we - wc) < 2) {
       const acc = (Te - Tl) / (J + Jc), Tcl = Tl + Jc * acc;
@@ -929,7 +931,7 @@ export class Saw {
   }
   tick(dt, u) {
     this.extraF = 0;
-    const th = this.brake ? 0 : clamp(u.th || 0, 0, 1);
+    this.tasto = !!u.tasto; const th = this.brake && !this.tasto ? 0 : clamp(u.th || 0, 0, 1);
     // spostamento lungo il tronco: solo con la barra fuori dal legno
     let F = this.frame();
     this.place(F);

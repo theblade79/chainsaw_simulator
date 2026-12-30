@@ -13,13 +13,13 @@ import { DATI } from './moto-dati.js';
 export const MOTO = {
   piccola: { nome: 'Piccola', modello: 'Stihl 021', cc: 35.2, cm: 30, fis: { pMax: 1.5e3, nP: 9000, TP: 1.59, nTq: 6500, Tpk: 1.75, nIdle: 2800, nMax: 11500, nEngage: 3600, pitch: 9.32e-3, teeth: 7, noseTeeth: 9, links: 44, gauge: 1.3e-3, kerf: 6.6e-3, bar: 3.9e-3, dMax: 0.65, Je: 6e-4, Jc: 9e-5, Kcl: 1.5e-5, F0: 7.5, com: [-0.1, 0.045] },
     massa: 5.6, I: 0.3, Ik: 0.6, F: 100, out: 5.35e-3, tag: 1.3, piv: [-0.32, 0.045], vano: [-0.03, 0.044, 0.0085], suono: 1.126, volume: 0.72, vibra: [0.5, 0.86],
-    marmitta: { p: [-0.012, 0.052, -0.066], d: [0.86, -0.35, -0.37] }, corda: { p: [-0.1345, 0.060, -0.1445], g: [-0.125, 0.093, -0.146] }, presa: [[-0.345, 0.045, -0.047], [-0.19, 0.09, -0.07], [-0.071, 0.173, -0.075]], base: [0.068, 0.062], ombra: { caps: [[[-0.2, 0.08, -0.075], [-0.08, 0.08, -0.075], 0.09], [[-0.385, 0.045, -0.05], [-0.26, 0.02, -0.05], 0.032]], s1: [-0.07, 0.085, -0.075, 0.115], s2: [-0.19, 0.085, -0.07, 0.105] }, barraMat: [0.75, 0.42], foro: [0.1912, 0.0008, 0.0052] },
+    marmitta: { p: [-0.012, 0.052, -0.066], d: [0.86, -0.35, -0.37] }, corda: { p: [-0.1345, 0.060, -0.1445], g: [-0.125, 0.093, -0.146] }, frenata: 4830, piede: [-0.305, 0.012], levaP: [-0.25, 0.082, -0.09], presa: [[-0.345, 0.045, -0.047], [-0.19, 0.09, -0.07], [-0.071, 0.173, -0.075]], base: [0.068, 0.062], ombra: { caps: [[[-0.2, 0.08, -0.075], [-0.08, 0.08, -0.075], 0.09], [[-0.385, 0.045, -0.05], [-0.26, 0.02, -0.05], 0.032]], s1: [-0.07, 0.085, -0.075, 0.115], s2: [-0.19, 0.085, -0.07, 0.105] }, barraMat: [0.75, 0.42], foro: [0.1912, 0.0008, 0.0052] },
   media: { nome: 'Media', modello: 'Stihl MS 311', cc: 59, decomp: true, cm: 50, fis: { pMax: 3.1e3, nP: 9750, TP: 3.04, nTq: 7000, Tpk: 3.3, nIdle: 2800, nMax: 13000, nEngage: 3600, pitch: 9.32e-3, teeth: 7, noseTeeth: 11, links: 72, gauge: 1.6e-3, kerf: 8e-3, bar: 5e-3, dMax: 0.65, Je: 1.2e-3, Jc: 2.1e-4, Kcl: 2.4e-5, F0: 14.5, com: [-0.085, 0.05] },
     massa: 8.1, I: 0.55, Ik: 0.95, F: 120, out: 6.55e-3, tag: 1.5, piv: [-0.385, 0.045], vano: [-0.046, 0.054, 0.0085], suono: 0.948, volume: 1, vibra: [0.6, 1],
-    marmitta: { p: [-0.017, 0.043, -0.062], d: [0.92, -0.3, -0.25] }, corda: { p: [-0.17, 0.067, -0.158], g: [-0.179, 0.098, -0.171] }, presa: [[-0.405, 0.045, -0.062], [-0.24, 0.105, -0.08], [-0.096, 0.183, -0.078]], base: [0.077, 0.071], ombra: { caps: [[[-0.26, 0.09, -0.08], [-0.09, 0.09, -0.08], 0.105], [[-0.45, 0.05, -0.065], [-0.31, 0.02, -0.065], 0.035]], s1: [-0.09, 0.09, -0.075, 0.135], s2: [-0.25, 0.09, -0.07, 0.125] }, barraMat: [0.3, 0.5] },
+    marmitta: { p: [-0.017, 0.043, -0.062], d: [0.92, -0.3, -0.25] }, corda: { p: [-0.17, 0.067, -0.158], g: [-0.179, 0.098, -0.171] }, frenata: 5010, piede: [-0.372, 0.015], levaP: [-0.31, 0.088, -0.103], valvola: [-0.151, 0.143, -0.037], presa: [[-0.405, 0.045, -0.062], [-0.24, 0.105, -0.08], [-0.096, 0.183, -0.078]], base: [0.077, 0.071], ombra: { caps: [[[-0.26, 0.09, -0.08], [-0.09, 0.09, -0.08], 0.105], [[-0.45, 0.05, -0.065], [-0.31, 0.02, -0.065], 0.035]], s1: [-0.09, 0.09, -0.075, 0.135], s2: [-0.25, 0.09, -0.07, 0.125] }, barraMat: [0.3, 0.5] },
   grande: { nome: 'Grande', modello: 'Stihl MS 881', cc: 121.6, decomp: true, cm: 75, fis: { pMax: 6.4e3, nP: 8500, TP: 7.19, nTq: 6750, Tpk: 8.0, nIdle: 2800, nMax: 11300, nEngage: 3500, pitch: 10.26e-3, teeth: 7, noseTeeth: 12, links: 91, gauge: 1.6e-3, kerf: 9.2e-3, bar: 5.2e-3, dMax: 0.8, Je: 2.9e-3, Jc: 4.5e-4, Kcl: 7.6e-5, F0: 26, com: [-0.115, 0.055] },
     massa: 13.5, I: 1.3, Ik: 2.1, F: 190, out: 7.45e-3, tag: 1.7, piv: [-0.49, 0.065], vano: [-0.066, 0.056, 0.0095], suono: 0.745, volume: 1.18, vibra: [0.7, 1],
-    marmitta: { p: [-0.05, 0.036, -0.106], d: [0.88, -0.32, -0.35] }, corda: { p: [-0.2335, 0.0735, -0.1765], g: [-0.247, 0.115, -0.193] }, presa: [[-0.515, 0.06, -0.066], [-0.33, 0.12, -0.09], [-0.107, 0.2, -0.112]], base: [0.122, 0.1], ombra: { caps: [[[-0.32, 0.1, -0.1], [-0.11, 0.1, -0.1], 0.12], [[-0.54, 0.07, -0.07], [-0.4, 0.04, -0.07], 0.037]], s1: [-0.12, 0.085, -0.09, 0.15], s2: [-0.3, 0.09, -0.085, 0.14] }, barraMat: [0.3, 0.5], ramponi: true }
+    marmitta: { p: [-0.05, 0.036, -0.106], d: [0.88, -0.32, -0.35] }, corda: { p: [-0.2335, 0.0735, -0.1765], g: [-0.247, 0.115, -0.193] }, frenata: 4630, piede: [-0.468, 0.016], levaP: [-0.405, 0.098, -0.103], valvola: [-0.21, 0.166, -0.072], presa: [[-0.515, 0.06, -0.066], [-0.33, 0.12, -0.09], [-0.107, 0.2, -0.112]], base: [0.122, 0.1], ombra: { caps: [[[-0.32, 0.1, -0.1], [-0.11, 0.1, -0.1], 0.12], [[-0.54, 0.07, -0.07], [-0.4, 0.04, -0.07], 0.037]], s1: [-0.12, 0.085, -0.09, 0.15], s2: [-0.3, 0.09, -0.085, 0.14] }, barraMat: [0.3, 0.5], ramponi: true }
 };
 export const ORDINE = ['piccola', 'media', 'grande'];
 
@@ -61,13 +61,13 @@ export class Motosega {
     this.barra(); this.catena(); this.vano(); if (m.ramponi) this.ramponi();
     this.G.traverse((q) => { if (q.isMesh && q !== this.fascia) q.castShadow = true; });
     return this.pronta = this.scarica(id).then((g) => { if (gen !== this.gen) return; for (const [k, n] of [['corpo', g.corpo], ['maniglia', g.maniglia]]) { const q = this[k] = new THREE.Mesh(n, g.mat); q.castShadow = true; q.name = 'motosega ' + k; this.G.add(q); }
-      // il paramano è la leva del freno: gira attorno al suo perno (freno, 0 libero - 1 inserito)
-      const q = new THREE.Mesh(g.paramano, g.mat), c = this.paramano = new THREE.Group(); q.castShadow = true; q.name = 'motosega paramano'; q.position.set(-g.perno[0], -g.perno[1], 0); c.position.set(g.perno[0], g.perno[1], 0); c.add(q); this.G.add(c); this.corsa = g.corsa * Math.PI / 180; this.freno(this.leva || 0);
+      // il paramano è la leva del freno: gira attorno al suo perno (leva, gradi: 0 inserito, com'è nelle scansioni)
+      const q = new THREE.Mesh(g.paramano, g.mat), c = this.paramano = new THREE.Group(); q.castShadow = true; q.name = 'motosega paramano'; q.position.set(-g.perno[0], -g.perno[1], 0); c.position.set(g.perno[0], g.perno[1], 0); c.add(q); this.G.add(c); this.leva(this.gradi || 0);
       if (this.quando) this.quando(); });
   }
 
-  // posizione del paramano: 0 verso il manico (catena libera), 1 in avanti (freno inserito, com'è nelle scansioni)
-  freno(k) { this.leva = k; if (this.paramano) this.paramano.rotation.z = this.corsa * (1 - k); }
+  // gradi del paramano verso il manico: 0 freno inserito (com'è nelle scansioni), 7 libero, negativi spinto oltre verso la punta (freno.js)
+  leva(g) { this.gradi = g; if (this.paramano) this.paramano.rotation.z = g * Math.PI / 180; }
 
   // punto e angolo della catena a s metri lungo il giro
   at(s, out) {
@@ -163,7 +163,7 @@ export class Motosega {
           .replace('#include <normal_fragment_maps>', 'vec3 mapN = vec3(nrT.xy * 2.0 - 1.0, 0.0); mapN.z = sqrt(max(0.0, 1.0 - dot(mapN.xy, mapN.xy))); normal = normalize(tbn * mapN);');
       };
       mat.customProgramCacheKey = () => 'motosega';
-      return { corpo: geo(0, h.corpo), maniglia: geo(h.corpo, h.man), paramano: geo(h.corpo + h.man, h.nf - h.corpo - h.man), perno: h.perno, corsa: h.corsa, mat: this.shaded(mat, true) };
+      return { corpo: geo(0, h.corpo), maniglia: geo(h.corpo, h.man), paramano: geo(h.corpo + h.man, h.nf - h.corpo - h.man), perno: h.perno, mat: this.shaded(mat, true) };
     });
     // in memoria ne restano due al massimo: ognuna pesa una cinquantina di MB nella scheda grafica
     for (const [k, q] of this.usate) if (this.usate.size > 1 && k !== id) { this.usate.delete(k); q.then((g) => { g.mat.map.dispose(); g.mat.normalMap.dispose(); g.mat.dispose(); }).catch(() => {}); break; }

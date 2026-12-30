@@ -37,7 +37,7 @@ const aa = (ax, ang, out = new Q()) => out.setFromAxisAngle(ax, ang);
 export class Operatore {
   constructor(scene) {
     this.scene = scene; this.ready = false; this.on = false; this.group = new THREE.Group(); this.group.visible = false; scene.add(this.group);
-    this.u = { aoW: { value: new THREE.Vector4(0, 0, 1, 0) }, fade: { value: 1 }, near: { value: 1 }, gas: { value: 0 }, open: { value: 0 }, unc: { value: 0 }, clip: { value: 0 }, capo: { value: 1 }, arti: { value: 0 } };
+    this.u = { aoW: { value: new THREE.Vector4(0, 0, 1, 0) }, fade: { value: 1 }, near: { value: 1 }, gas: { value: 0 }, open: { value: 0 }, openR: { value: 0 }, unc: { value: 0 }, clip: { value: 0 }, capo: { value: 1 }, arti: { value: 0 } };
     this.p = new Float64Array(NP); this.v = new Float64Array(NP); this.t = new Float64Array(NP); this.time = 0; this.live = false; this.gas = 0; this.still = 0;
     this.feet = { L: { x: 0, z: 0, d: 0, s: 1, fx: 0, fz: 0, fd: 0, T: 0.3, up: 0 }, R: { x: 0, z: 0, d: 0, s: 1, fx: 0, fz: 0, fd: 0, T: 0.3, up: 0 } };
     this.dirs = {}; this.dt = 0; this.adj = { L: new THREE.Matrix4(), R: new THREE.Matrix4() }; this.C = new THREE.Matrix4(); this.base = [0, 0.076]; this.R = {}; this.H = {}; for (const k of B) { this.R[k] = new Q(); this.H[k] = new V(); }
@@ -73,7 +73,7 @@ export class Operatore {
     {
       // rotazione R vista allo specchio (x cambia segno), con la terna della mano che resta destrorsa
       const S = new THREE.Matrix4().makeScale(-1, 1, 1), B = new THREE.Matrix4().makeScale(1, 1, -1), mir = (q) => new Q().setFromRotationMatrix(new THREE.Matrix4().makeRotationFromQuaternion(q).premultiply(S).multiply(B)), mv = (v) => new V(-v.x, v.y, v.z), g = H.presa.L, L = this.rest.L, Rg = mir(m3(g.bR));
-      this.rest.R2 = { ...this.rest.R, W: mv(L.W), Rh: mir(L.Rh), asse: mv(L.asse), centro: mv(L.centro), bW: mv(L.bW), cu: frameQ(new V(0, -1, 0).applyQuaternion(Rg), new V(0, 0, 1).applyQuaternion(Rg), new Q()).invert() };
+      this.rest.R2 = { ...this.rest.R, W: mv(L.W), Rh: mir(L.Rh), palmo: L.palmo && { c: mv(L.palmo.c), n: mv(L.palmo.n), f: mv(L.palmo.f) }, asse: mv(L.asse), centro: mv(L.centro), bW: mv(L.bW), cu: frameQ(new V(0, -1, 0).applyQuaternion(Rg), new V(0, 0, 1).applyQuaternion(Rg), new Q()).invert() };
       // terna della presa: asse del manico, riferimento fisso
       for (const k of ['L', 'R2']) { const r = this.rest[k], w = new V(0, 1, 0); w.addScaledVector(r.asse, -w.dot(r.asse)).normalize(); r.terna = new Q().setFromRotationMatrix(_m.makeBasis(r.asse, w, new V().crossVectors(r.asse, w))).invert(); }
     }
@@ -83,7 +83,7 @@ export class Operatore {
     const T = await Promise.all([tex('tex/op_giacca_col.jpg', true), tex('tex/op_giacca_nor.jpg'), tex('tex/op_testa_col.jpg', true), tex('tex/op_testa_nor.jpg'), tex('tex/op_casco_col.jpg', true), tex('tex/op_casco_nor.jpg'), tex('tex/op_rete.png', true), tex('tex/op_guanto_col.jpg', true), tex('tex/op_guanto_nor.jpg')]);
     const mat = (o, ny = -1, k) => this.material(o, ny, k), M = {
       corpo: mat({ map: T[0], normalMap: T[1], roughness: 1, side: THREE.DoubleSide }), testa: mat({ map: T[2], normalMap: T[3], roughness: 0.62 }, -1, 3), casco: mat({ map: T[4], normalMap: T[5], roughness: 0.5 }, -1, 3),
-      rete: mat({ map: T[6], transparent: true, side: THREE.DoubleSide, roughness: 0.8, depthWrite: false }, -1, 3), guantoL: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, 2), guantoR2: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, true), guantoR: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, true) };
+      rete: mat({ map: T[6], transparent: true, side: THREE.DoubleSide, roughness: 0.8, depthWrite: false }, -1, 3), guantoL: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, 2), guantoR2: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, 4), guantoR: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, true) };
     for (const e of H.maglie) {
       const g = new THREE.BufferGeometry(), at = (d2, T2, k, nrm = false) => new THREE.BufferAttribute(A(d2, T2), k, nrm);
       g.setAttribute('position', at(e.pos, Float32Array, 3)); g.setAttribute('normal', at(e.nor, Int8Array, 4, true)); g.setAttribute('uv', at(e.uv, Uint16Array, 2, true));
@@ -98,22 +98,24 @@ export class Operatore {
         const q = g.clone(), P = q.attributes.position, N = q.attributes.normal, I = q.attributes.skinIndex, X = q.index.array, sw = { [IB['L Hand']]: IB['R Hand'], [IB['L Fore']]: IB['R Fore'] };
         for (let i = 0; i < P.count; i++) { P.setX(i, -P.getX(i)); N.array[4 * i] = -N.array[4 * i]; for (let j = 0; j < 4; j++) { const v = I.array[4 * i + j]; if (sw[v] != null) I.array[4 * i + j] = sw[v]; } }
         for (let i = 0; i < X.length; i += 3) { const v = X[i]; X[i] = X[i + 1]; X[i + 1] = v; }
-        for (const k of ['ap', 'an', 'up', 'un']) q.deleteAttribute(k); const t = new THREE.SkinnedMesh(q, M.guantoR2); t.name = 'operatore guantoR2'; t.frustumCulled = false; t.castShadow = true; t.matrixAutoUpdate = false; t.bind(this.skel, new THREE.Matrix4()); t.visible = false; this.group.add(t); this.mesh.guantoR2 = t;
+        const O = q.attributes.ap.array, U = q.attributes.an.array; for (let i = 0; i < O.length; i += 4) { O[i] = -O[i]; U[i] = -U[i]; } for (const k of ['up', 'un']) q.deleteAttribute(k); const t = new THREE.SkinnedMesh(q, M.guantoR2); t.name = 'operatore guantoR2'; t.frustumCulled = false; t.castShadow = true; t.matrixAutoUpdate = false; t.bind(this.skel, new THREE.Matrix4()); t.visible = false; this.group.add(t); this.mesh.guantoR2 = t;
       }
     }
     this.colpo = H.colpo; this.pose = H.pose || {}; for (const q of Object.values(this.pose)) q.M = new THREE.Matrix4().set(...q.T, 0, 0, 0, 1);
     this.presa(); this.ready = true;
   }
 
-  // mani: 1 e 2 le mani, che restano intere anche quando il corpo svanisce; 3 testa e casco, che in prima persona non si vedono
+  // mani: 1, 2 e 4 le mani, che restano intere anche quando il corpo svanisce (2 sinistra, 4 destra per i manici tondi: si aprono); 3 testa e casco, che
+  // in prima persona non si vedono
   material(o, ny, mani) {
     const m = new THREE.MeshStandardMaterial(Object.assign({ metalness: 0 }, o)), u = this.u;
     if (o.normalMap) m.normalScale.set(1, ny);
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { aoW: u.aoW, fadeU: mani === 3 ? u.capo : mani ? u.near : u.fade, clipU: u.clip, artiU: u.arti, gasU: u.gas, openU: u.open, uncU: u.unc });
+      Object.assign(sh.uniforms, { aoW: u.aoW, fadeU: mani === 3 ? u.capo : mani ? u.near : u.fade, clipU: u.clip, artiU: u.arti, gasU: u.gas, openU: mani === 4 ? u.openR : u.open, uncU: u.unc });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 ao4; attribute vec3 dl; uniform vec4 aoW; uniform float gasU; varying float vAo4, vArto;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vAo4 = dot(ao4, aoW); vArto = ' + (mani ? '1.0' : 'smoothstep(0.25, 0.4, abs(position.x))') + '; transformed += dl * (1.0 - gasU);' + (mani === 2 ? ' transformed += ap.xyz * 0.25 * openU + up.xyz * 0.25 * uncU;' : ''));
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vAo4 = dot(ao4, aoW); vArto = ' + (mani ? '1.0' : 'smoothstep(0.25, 0.4, abs(position.x))') + '; transformed += dl * (1.0 - gasU);' + (mani === 2 ? ' transformed += ap.xyz * 0.25 * openU + up.xyz * 0.25 * uncU;' : mani === 4 ? ' transformed += ap.xyz * 0.25 * openU;' : ''));
       if (mani === 2) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 ap; attribute vec4 an; attribute vec4 up; attribute vec4 un; uniform float openU, uncU;').replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  objectNormal = normalize(objectNormal + an.xyz * 2.0 * openU + un.xyz * 2.0 * uncU);');
+      if (mani === 4) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 ap; attribute vec4 an; uniform float openU;').replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  objectNormal = normalize(objectNormal + an.xyz * 2.0 * openU);');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float fadeU, clipU, artiU; varying float vAo4, vArto;')
         // quando la telecamera gli finisce addosso o dietro sparisce a puntini, senza ordinare le trasparenze
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n  // in prima persona sparisce solo quello che sta addosso alla vista: restano avambracci e mani\n  float vicino = clipU * mix(1.0, 0.55, vArto), fk = clipU > 0.0 ? min(fadeU, smoothstep(0.88 * vicino, vicino, length(vViewPosition))) : fadeU;\n  fk *= mix(1.0, vArto, artiU); // con la pianta in piedi si vedono solo le braccia\n  ' + (mani ? '' : 'if (!gl_FrontFacing && vArto < 0.5) discard; // dall\'interno si vedono solo le maniche: col polso piegato la manica si apre\n  ') + 'if (fk < 0.995 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > fk) discard;')
@@ -184,17 +186,19 @@ export class Operatore {
   shift(dz) { this.p[PZ] += dz; if (this.to) this.to[1] += dz; if (this.anc) this.anc.z += dz; if (this.sp) this.sp = null; for (const f of Object.values(this.feet)) { f.z += dz; f.fz += dz; } if (this.gp) this.gp.z += dz; }
 
   // sistema del petto per una postura: serve a sapere dove finisce un attrezzo tenuto con le mani
-  chest(p, out) {
-    const H0 = this.H0, qY = aa(UP, p[YAW] * RD), left = new V(1, 0, 0).applyQuaternion(qY), front = new V(0, 0, 1).applyQuaternion(qY), bend = (q, tw = 0) => aa(UP, tw * RD).multiply(aa(left, p[LEAN] * q * RD)).multiply(aa(front, p[SIDE] * q * RD)).multiply(qY);
-    const P = new V(p[PX], p[PH], p[PZ]), add = (a, b, q) => P.add(_a.copy(H0[b]).sub(H0[a]).applyQuaternion(q)); add('Pelvis', 'Spine', bend(0.46)); add('Spine', 'Spine1', bend(0.6)); add('Spine1', 'Spine2', bend(0.82, p[TWIST] * 0.45));
-    return out.compose(P, bend(1, p[TWIST]), one);
+  chest(p, out, anca = 0, torci = 0) {
+    const H0 = this.H0, qY = aa(UP, p[YAW] * RD), left = new V(1, 0, 0).applyQuaternion(qY), front = new V(0, 0, 1).applyQuaternion(qY), bend = (q, tw = 0, ax = 0) => aa(UP, tw * RD).multiply(aa(left, (p[LEAN] * q + anca) * RD)).multiply(aa(front, p[SIDE] * q * RD)).multiply(aa(UP, ax * torci * RD)).multiply(qY);
+    const P = new V(p[PX], p[PH], p[PZ]), add = (a, b, q) => P.add(_a.copy(H0[b]).sub(H0[a]).applyQuaternion(q)); add('Pelvis', 'Spine', bend(0.46)); add('Spine', 'Spine1', bend(0.6, 0, 0.35)); add('Spine1', 'Spine2', bend(0.82, p[TWIST] * 0.45, 0.7));
+    return out.compose(P, bend(1, p[TWIST], 1), one);
   }
 
   // Mano su un manico tondo. T: matrice dell'attrezzo (asse x lungo il manico), h: punto sul manico (m), ro: giro attorno al manico (gradi).
   // out: { W polso, q orientamento della mano }
-  // Palmo aperto contro una superficie: P punto, N normale verso fuori, F verso delle dita
-  palm(P, N, F) {
-    const r = this.rest.L, p = r.palmo, R = frameQ(_a.copy(N).negate(), F, new Q()).multiply(frameQ(p.n, p.f, new Q()).invert()); return { W: r.W.clone().sub(p.c).applyQuaternion(R).add(P), q: R.multiply(r.Rh), open: 1 };
+  // Palmo aperto contro una superficie: P punto, N normale verso fuori, F verso delle dita. dito: tocca con la punta dell'indice (misurata sul guanto
+  // aperto, 13 cm davanti al centro del palmo e 3,1 dalla parte del pollice)
+  palm(P, N, F, k = 'L', dito = false) {
+    const r = this.rest[k], p = r.palmo, R = frameQ(_a.copy(N).negate(), F, new Q()).multiply(frameQ(p.n, p.f, new Q()).invert()), c = p.c.clone(); if (dito) c.addScaledVector(p.f, 0.13).addScaledVector(_c.crossVectors(p.n, p.f), 0.031 * (k === 'L' ? 1 : -1));
+    return { W: r.W.clone().sub(c).applyQuaternion(R).add(P), q: R.multiply(r.Rh), open: 1 };
   }
   grip(k, T, h, ro, out) {
     const r = this.rest[k], e = T.elements, R = new Q().setFromRotationMatrix(_m.extractRotation(T)).multiply(aa(_a.set(1, 0, 0), ro * RD)).multiply(r.terna), c = _b.copy(r.centro).applyQuaternion(R);
@@ -203,8 +207,8 @@ export class Operatore {
 
   snap() { this.feet.L.hp = this.feet.R.hp = null; this.live = this.seen = false; this.rt = this.anc = this.sp = null; this.lv = null; if (this.ac) this.ac.fill(0); this.ka = null; this.low = 0; this.dirs = {}; }
 
-  // messo di colpo in una postura (stacco): coi piedi già al loro posto
-  place(q) { this.pr = null; this.feet.L.hp = this.feet.R.hp = null; this.p.set(q); this.v.fill(0); if (this.ac) this.ac.fill(0); this.rt = this.anc = this.sp = null; this.ka = null; this.dirs = {}; this.low = 0; for (const s of 'LR') { const g = this.footGoal(s, {}); Object.assign(this.feet[s], { x: g.x, z: g.z, d: g.d, s: 1, up: 0, pitch: 0 }); } }
+  // messo di colpo in una postura (stacco): coi piedi già al loro posto (env.piedi, se ce l'hanno)
+  place(q, env) { if (env) this.env = env; this.pr = null; this.feet.L.hp = this.feet.R.hp = null; this.p.set(q); this.v.fill(0); if (this.ac) this.ac.fill(0); this.rt = this.anc = this.sp = null; this.ka = null; this.dirs = {}; this.low = 0; for (const s of 'LR') { const g = this.footGoal(s, {}); Object.assign(this.feet[s], { x: g.x, z: g.z, d: g.d, s: 1, up: 0, pitch: 0 }); } }
 
   // dove dovrebbero stare i piedi (punta), in base al bacino
   footGoal(s, out, pose) {
@@ -254,7 +258,7 @@ export class Operatore {
     const moving = F.L.s < 1 || F.R.s < 1; this.still = we > 0.045 && !moving ? this.still + dt : 0;
     if (!moving && worst && (we > 0.13 || this.still > 0.7)) {
       // un passo lungo camminando in fretta dura di più: il piede non passa i 4,4 m/s di media
-      const f = F[worst], v = V, lungo = v > 0.8 ? Math.min(0.5, (we + 0.15 * v) / (4.4 - Math.min(v, 2.4))) : 0; Object.assign(f, { vivo: near, aim: A && Float64Array.from(A), s: 1e-4, fx: f.x, fz: f.z, fd: f.d, k: clamp((v - 0.6) / 0.6, 0, 1), T: clamp(0.42 + 0.2 * we - 0.1 * v, Math.max(lungo, 0.33 + 0.03 * clamp((v - 1.2) / 0.5, 0, 1)), 0.55), lift: clamp(0.035 + we * 0.16, 0.035, 0.1) }); this.still = 0;
+      const f = F[worst], v = V, lungo = v > 0.8 ? Math.min(0.5, (we + 0.15 * v) / (4.4 - Math.min(v, 2.4))) : 0; Object.assign(f, { vivo: near, aim: A && Float64Array.from(A), s: 1e-4, fx: f.x, fz: f.z, fd: f.d, k: clamp((v - 0.6) / 0.6, 0, 1), T: clamp(0.42 + 0.2 * we - 0.1 * v, Math.max(lungo, 0.33 + 0.03 * clamp((v - 1.2) / 0.5, 0, 1)), 0.55), lift: E.piedi && E.piedi[worst].alza || clamp(0.035 + we * 0.16, 0.035, 0.1) }); this.still = 0;
     }
   }
 
@@ -327,19 +331,20 @@ export class Operatore {
     this.gas += (env.gas - this.gas) * Math.min(1, dt * 22); this.u.gas.value = this.gas;
     { const y = clamp(oy, this.ky[0], this.ky[3]), w = [0, 0, 0, 0]; let j = 0; while (j < 2 && y > this.ky[j + 1]) j++; const f = (y - this.ky[j]) / (this.ky[j + 1] - this.ky[j]); w[j] = 1 - f; w[j + 1] = f; this.u.aoW.value.set(...w); }
     const qY = aa(UP, p[YAW] * RD), left = new V(1, 0, 0).applyQuaternion(qY), front = new V(0, 0, 1).applyQuaternion(qY);
-    let low = this.live && this.low ? this.low * Math.exp(-dt * 5) : 0; const bend = (q, tw = 0, ax = 0) => aa(UP, tw * RD).multiply(aa(left, Math.min(lean + low, 98) * q * RD)).multiply(aa(front, side * q * RD)).multiply(aa(UP, ax * (env.torci || 0) * RD)).multiply(qY); // torci: busto girato attorno alla schiena (gradi)
+    let low = this.live && this.low ? this.low * Math.exp(-dt * 5) : 0; const bend = (q, tw = 0, ax = 0) => aa(UP, tw * RD).multiply(aa(left, (Math.min(lean + low, 98) * q + (env.anca || 0)) * RD)).multiply(aa(front, side * q * RD)).multiply(aa(UP, ax * (env.torci || 0) * RD)).multiply(qY); // torci: busto girato attorno alla schiena (gradi). anca: bacino chinato in avanti con le gambe diritte, oltre alla schiena
     const torso = () => { R.Pelvis.copy(bend(0.46)); R.Spine.copy(bend(0.6, 0, 0.35)); R.Spine1.copy(bend(0.82, p[TWIST] * 0.45, 0.7)); R.Spine2.copy(bend(1, p[TWIST], 1)); };
     const P = H.Pelvis.set(p[PX] + 0.003 * sw * left.x, p[PH] - bob, p[PZ] + 0.003 * sw * left.z), next = (a, b, q) => H[b].copy(H0[b]).sub(H0[a]).applyQuaternion(q).add(H[a]);
     // polsi: sinistra girata attorno al tubo, destra fissa sul grilletto
-    const G = {}; let open = 0; for (const s of 'LR') {
+    const G = {}; let open = 0, openR = 0; for (const s of 'LR') {
       const r = this.rest[s], A = new THREE.Matrix4().multiplyMatrices(M, this.adj[s]); if (r.asse) { const q = aa(r.asse, p[ROLL] * RD), c = new V().copy(r.centro).applyQuaternion(q).negate().add(r.centro); A.multiply(_m.compose(c, q, one)); }
       G[s] = { A, W: r.W.clone().applyMatrix4(A), q: new Q().setFromRotationMatrix(_m.extractRotation(A)).multiply(r.Rh), r };
       // La mano lascia la motosega: hands[s] = { a, b, k }, da a verso b (k da 0 a 1). Ognuna è null (la motosega), { T, h, ro } (un manico
-      // tondo) o { W } (mano libera: segue l'avambraccio)
+      // tondo), { P, N, F, dito } (palmo aperto o punta dell'indice) o { W } (mano libera: segue l'avambraccio). su: di quanto si alza a metà strada (m)
       const h = env.hands && env.hands[s]; if (h) {
-        const g = G[s], sega = { W: g.W, q: g.q }, at = (t) => !t ? sega : t.N ? this.palm(t.P, t.N, t.F) : t.T ? this.grip(s === 'R' ? 'R2' : 'L', t.T, t.h, t.ro, {}) : { W: t.W, q: t.q || null }, A = at(h.a), B = at(h.b), k = h.k, d = A.W.distanceTo(B.W);
-        g.r = s === 'R' && (k < 0.5 ? h.a : h.b) ? this.rest.R2 : r; g.free = (A.q ? 0 : 1 - k) + (B.q ? 0 : k); g.out = true; if (s === 'L') open = (A.q ? A.open || 0 : 0.42) * (1 - k) + (B.q ? B.open || 0 : 0.42) * k; // mano libera: mezza aperta
-        g.W = A.W.clone().lerp(B.W, k); if (A.q && B.q) g.W.addScaledVector(front, 0.12 * Math.min(d, 0.6) * Math.sin(Math.PI * k));
+        const g = G[s], sega = { W: g.W, q: g.q }, at = (t) => !t ? sega : t.N ? this.palm(t.P, t.N, t.F, s === 'R' ? 'R2' : 'L', t.dito) : t.T ? this.grip(s === 'R' ? 'R2' : 'L', t.T, t.h, t.ro, {}) : { W: t.W, q: t.q || null }, A = at(h.a), B = at(h.b), k = h.k, d = A.W.distanceTo(B.W);
+        const ap = Math.min(1, (A.q ? A.open || 0 : 0.42) * (1 - k) + (B.q ? B.open || 0 : 0.42) * k + (h.su != null && A.q && B.q ? 0.55 * Math.sin(Math.PI * k) : 0)); if (s === 'L') open = ap; else openR = ap; // mano libera: mezza aperta
+        g.r = s === 'R' && (k < (h.a ? (h.b ? 0.5 : 0.85) : 0.15) ? h.a : h.b) ? this.rest.R2 : r; g.free = (A.q ? 0 : 1 - k) + (B.q ? 0 : k); g.out = true;
+        g.W = A.W.clone().lerp(B.W, k); if (h.su != null) g.W.y += h.su * Math.sin(Math.PI * k); else if (A.q && B.q) g.W.addScaledVector(front, 0.12 * Math.min(d, 0.6) * Math.sin(Math.PI * k));
         g.q = A.q && B.q ? A.q.clone().slerp(B.q, k) : (A.q || B.q || sega.q).clone();
       }
     }
@@ -351,7 +356,7 @@ export class Operatore {
       g.q = new Q().setFromRotationMatrix(_m.extractRotation(M)).multiply(R0).multiply(new Q().setFromRotationMatrix(_m.extractRotation(B))).multiply(r.Rh); g.fr = F; open = F.o;
     }
     this.u.unc.value = F ? F.w : 0; if (F) this.u.open.value = F.o; else
-    this.u.open.value += (open - this.u.open.value) * (this.dt ? Math.min(1, dt * 14) : 1);
+    this.u.open.value += (open - this.u.open.value) * (this.dt ? Math.min(1, dt * 14) : 1); this.u.openR.value += (openR - this.u.openR.value) * (this.dt ? Math.min(1, dt * 18) : 1);
     if (this.mesh.guantoR2) { const t = G.R.r === this.rest.R2; this.mesh.guantoR2.visible = t; this.mesh.guantoR.visible = !t; }
     this.wrist = { L: G.L.W, R: G.R.W }; this.wq = { L: G.L.q, R: G.R.q };
     const Sh = {}, reach = (this.La + this.Lb) * 0.988, dg = new V(); let mv = 0; // dg: quanto le braccia tese si tirano dietro il corpo

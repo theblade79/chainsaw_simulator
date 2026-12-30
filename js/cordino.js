@@ -37,8 +37,9 @@ export class Cordino {
         const M = MANO + this.J / (rp * rp), a = (F - this.molla + Tc / rp) / M; let v1 = this.v + a * h; const w1 = this.w + Tc / this.J * h; // l'albero da solo
         if (w1 > v1 / rp) { this.v += (F - this.molla) / MANO * h; this.w = Math.max(0, w1); } else { this.v = Math.max(0, v1); this.w = this.v / rp; }
       } else {
-        // lasciato, la mano accompagna la manopola fino alla sua sede mentre la molla riavvolge: circa 1,2 m/s, rallentando alla fine
-        if (mano) this.v = Math.max(-1.5, this.v + (F - (this.s > 0.004 ? this.molla : 0)) / MANO * h); else this.v += ((this.s > 0.004 ? -Math.min(1.2, 0.15 + 5 * this.s) : 0) - this.v) * Math.min(1, 9 * h);
+        // lasciato, la mano accompagna la manopola fino alla sua sede mentre la molla riavvolge: circa 1,9 m/s (misurati sul video di una MS 391),
+        // rallentando alla fine
+        if (mano) this.v = Math.max(-1.5, this.v + (F - (this.s > 0.004 ? this.molla : 0)) / MANO * h); else this.v += ((this.s > 0.004 ? -Math.min(1.9, 0.18 + 8 * this.s) : 0) - this.v) * Math.min(1, 9 * h);
         this.w = Math.max(0, this.w + (Tc - 2e-4 * this.w * this.m.cc / 59) / this.J * h);
       }
       this.F = Math.max(0, F); this.s += this.v * h; if (this.s < 0) { this.s = 0; if (this.v < -0.3) this.ev.push(['riposo', -this.v]); this.v = Math.max(0, this.v); }
@@ -51,7 +52,8 @@ export class Cordino {
   // un giro in più: aspirazione, scintilla, eventuale scoppio
   morte() {
     const L = this.leva, giri = this.rpm, va = giri > 1000, q = L === 'chiusa' ? 0.3 : L === 'mezza' ? (va ? 0.24 : 0.075) : va ? (this.T > 0.3 ? 0.22 : 0.1) : 0.05; this.giri++; this.ev.push(['giro', giri]);
-    this.film += q - this.film * (L === 'marcia' && this.ingolfato ? 0.16 : 0.03);
+    // girato piano il motore aspira poco e porta dentro poca benzina: gli strappi lenti non partono, ma nemmeno ingolfano
+    this.film += q * (va ? 1 : cl(giri / 550, 0.25, 1)) - this.film * (L === 'marcia' && this.ingolfato ? 0.16 : 0.03);
     const f = this.phi, lo = L === 'mezza' ? 0.5 : this.soglia, ok = L !== 'stop' && giri > SCINTILLA && f > lo && f < 1.75 && this.morto <= 0; if (this.morto > 0) this.morto--;
     if (!ok) { this.fuochi = 0; return; }
     // lo scoppio: a miscela giusta spinge di più. Con l'aria chiusa il motore resta senza ossigeno dopo pochi giri
