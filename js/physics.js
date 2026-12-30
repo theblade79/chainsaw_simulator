@@ -8,7 +8,8 @@ export var GRAV = 9.81;
 // della maglia motrice; kerf: larghezza del solco (stima, le schede non la riportano); bar: spessore della barra; dOL, dMax: spessore del truciolo (mm):
 // oltre 0,5 mm lavora il limitatore di profondità, regolato a dMax (0,65 mm per la 3/8", 0,80 per la .404"); Je, Jc: inerzie di albero con volano e di
 // catena con tamburo (kg m²); Kcl: frizione centrifuga, coppia trasmissibile = Kcl·(ω² − ω_innesto²); forza sulla catena = F0 + kCH·forza di taglio:
-// attriti di barra e catena (Otto e Parmigiani 2015); fr: attrito del motore rispetto a un 70 cm³; nAuto: giri a cui chi taglia tiene il motore a orecchio
+// attriti di barra e catena (Otto e Parmigiani 2015); fr: attrito del motore rispetto a un 70 cm³; nAuto: giri a cui chi taglia tiene il motore a orecchio (taglio
+// automatico); nMan: lo stesso quando si preme a fondo col dito o col joystick, appena sopra la potenza massima: il motore si sente sotto sforzo ma non cala
 export var SAW = { dOL: 0.5, kCH: 1.11 };
 // Curva di coppia a pieno gas: parabola larga fino alla coppia massima, poi scende sempre più ripida fino al punto di massima potenza (dove la coppia cala
 // quasi quanto crescono i giri) e un po' oltre. Al massimo a vuoto (misurato con barra e catena) resta proprio la coppia che serve a trascinare la catena in
@@ -147,6 +148,7 @@ OP.cr = 28;
 // e si ferma con la sua inerzia. A fondo ~1,2 m/s di lato, 1,35 in giù e 1,1 in su, dove si deve anche vincere il peso
 // (~80 N): forza netta 200 N, 140 in su, 220 per frenare. Rotazione dei polsi fino a 2,1 rad/s con 14 N m. Vicino al legno
 // chi taglia rallenta da sé, fino a 0,45 m/s all'appoggio, quanto riesce a frenare in quello spazio (stime).
+export var EAR = { kp: 0.9, ki: 1.2, m0: 0.6, min: 0.1, giu: 9, su: 4 };
 OP.live = { side: 1.2, down: 1.35, up: 1.1, F: 200, Fup: 140, Fstop: 220, kv: 260, near: 0.45, dec: 9, T: 14, kw: 160, cw: 9, dip: 1 };
 // Presa diretta (u.trk): le dita tengono la motosega e le mani la portano esattamente lì. Il ritardo non è peso: una motosega in
 // mano va dove va la mano. Il peso si vede dalla punta, che nelle partenze e nelle fermate resta indietro e poi si assesta (sag),
@@ -235,7 +237,7 @@ const OP0 = { Fmax: 120, Fhold: 150, Fbody: 220, Fair: 400 }, LIVE0 = { F: 200, 
 export function setSaw(m, d, P) {
   Object.assign(SAW, m.fis, { cc: m.cc, massa: m.massa });
   SAW.rs = SAW.teeth * 2 * SAW.pitch / (2 * Math.PI); SAW.s = 4 * SAW.pitch; SAW.vMax = SAW.nMax * Math.PI / 30 * SAW.rs;
-  SAW.fr = m.cc / 70.7; SAW.nAuto = SAW.nP + 0.325 * (SAW.nMax - SAW.nP); SAW.nBand = SAW.nMax - SAW.nP;
+  SAW.fr = m.cc / 70.7; SAW.nAuto = SAW.nP + 0.325 * (SAW.nMax - SAW.nP); SAW.nBand = SAW.nMax - SAW.nP; SAW.nMan = SAW.nP + 0.12 * SAW.nBand;
   curve(); KH = SAW.kerf / 2;
   for (const sp of species) sp.c1 = sp.k * SAW.kerf / SAW.s / 1e3 * SAW.wear;
   setBar(P, d.Y0, m.out); SAW.dNose = SAW.dMax + 8 * 8 / (2e3 * SAW.noseR);
@@ -489,7 +491,7 @@ export class Saw {
     this.kind = kind2;
     this.sp = species[kind2];
     this.r = d2 / 200;
-    this.st = 0;
+    this.st = 0; this.ear = 1; this.earM = EAR.m0;
     this.prof = prof || (() => this.r);
     // pianta: la sezione inclinata fino a 60° è un'ellisse lunga il doppio del diametro
     this.G = Math.max(this.r * 1.04, rMax) * (LOG.vertical ? 2 : 1) + 0.014;
@@ -1004,7 +1006,15 @@ export class Saw {
     // e torna a premere quando ha ripreso giri: a joystick a fondo prima restava ferma per sempre contro il legno
     const slow = th > 0.3 && this.touch;
     this.lift = clamp((this.lift ?? 1) + (slow && this.v < 0.21 * SAW.vMax ? -5 : this.v > 0.53 * SAW.vMax || !this.touch ? 1.5 : 0) * dt, 0.12, 1);
-    const easy = slow || this.lift < 1 ? this.lift : 1;
+    // A orecchio (u.orec: giri/min da tenere): chi taglia sente il motore e dosa la spinta. Risponde subito allo scarto (kp) e intanto aggiusta
+    // la spinta media (ki). Prima correggeva soltanto a poco a poco: quando i giri calavano la spinta era ancora alta, e viceversa, così in un
+    // taglio continuo il motore andava su e giù fra 7.000 e 10.500 giri ogni secondo e mezzo. u.dosa: la correzione vale già qui sulla spinta
+    if (u.orec) {
+      const V = EAR, on = (this.touch || this.contactBody) && th > 0.3 && !this.brake, e = clamp((this.ne - u.orec) / SAW.nBand, -1, 1);
+      this.earM = clamp(on ? this.earM + V.ki * e * dt : this.earM + (V.m0 - this.earM) * Math.min(1, dt / 0.3), V.min, 1);
+      this.ear += clamp((on ? clamp(this.earM + V.kp * e, V.min, 1) : this.earM) - this.ear, -V.giu * dt, V.su * dt);
+    } else { this.ear = 1; this.earM = EAR.m0; }
+    const calma = slow || this.lift < 1 ? this.lift : 1, easy = calma * (u.dosa ? this.ear : 1);
     let Lx = this.A[0] - this.x, Ly = this.A[1] - this.y, brace = false;
     if (!u.A && jm > 1e-3) {
       const ux = jx / jm, uy = jy / jm, along = Lx * ux + Ly * uy;
@@ -1029,7 +1039,7 @@ export class Saw {
     // tronco) tengono un po' di più, fino a 150 N: quando la catena tira più forte la motosega arriva ai ramponi (stima)
     const Lm = Math.hypot(Lx, Ly), lmax = (u.A ? u.Fa || OP.Fair : brace ? OP.Fbody : jm > 1e-3 ? OP.Fhold : OP.Fmax) / this.kHand;
     if ((!u.A || air) && Lm > lmax) { Lx *= lmax / Lm; Ly *= lmax / Lm; }
-    if (!u.A) this.A = [this.x + Lx, this.y + Ly];
+    if (!u.A) this.A = [this.x + Lx, this.y + Ly]; else if (u.dosa && !air) this.kHand *= this.ear;
     // spinta delle mani verso il dito (per il messaggio)
     this.push = Math.hypot(Lx, Ly) * this.kHand;
     // polsi: in aria tengono in modo rigido l'inclinazione voluta (800 N m/rad, al massimo 40 N m). Nel legno, come per
@@ -1149,11 +1159,11 @@ export class Saw {
     if (bore) {
       // avanti la spinta dosata, di traverso le mani tengono la motosega sulla linea in cui è entrata (fino a 220 N), i polsi l'angolo
       const { ax, ay } = bore, q0 = this.q, m = OP.M / dt, vl = -q0[0] * ay + q0[1] * ax, el = (this.x - bore.x) * ay - (this.y - bore.y) * ax;
-      const vw = clamp(OP.trk.k * el, -0.6, 0.6), Hm = OP.Fbody * easy, H = clamp(m * (vw - vl) + OP.ch * vw, -Hm, Hm), P = bore.P;
+      const vw = clamp(OP.trk.k * el, -0.6, 0.6), Hm = OP.Fbody * calma, H = clamp(m * (vw - vl) + OP.ch * vw, -Hm, Hm), P = bore.P;
       Px = P * ax - H * ay; Py = P * ay + H * ax;
       this.kHand = 1e-6; Lx = Ly = 0; this.A = [this.x, this.y]; this.push = P;
       // (coi polsi che forzavano l'angolo a catena ferma il puntale restava piantato: si raddrizza a catena in moto)
-      this.kRot = OP.kr; La = clamp(bore.a - this.a, -OP.Tbore / OP.kr, OP.Tbore / OP.kr) * easy;
+      this.kRot = OP.kr; La = clamp(bore.a - this.a, -OP.Tbore / OP.kr, OP.Tbore / OP.kr) * calma;
     }
     const fly = !trk && !bore && u.live != null && !u.A && !this.stuck && air && !this.inLog();
     if (fly) {

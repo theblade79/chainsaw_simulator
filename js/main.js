@@ -969,7 +969,7 @@ let operOn = true, operV = 0;
 try { operOn = localStorage.getItem('taglio3d.operatore') !== 'no'; } catch { /* niente memoria */ }
 // altezza da terra dei ramponi fra cui chi taglia arriva con tutte e due le mani sulle impugnature (m)
 // (m da terra) in basso la linea di taglio, in alto le mani: mai sopra le spalle. armTop: quota della linea di taglio con la barra inclinata di a
-const ARMS = [0.10, 1.47, 1.46], armTop = (a) => Math.min(ARMS[1] + 0.1 * Math.sin(a) - 0.2 * Math.cos(a), ARMS[2] + 0.4 * Math.sin(a) - 0.085 * Math.cos(a));
+const ARMS = [0.10, 1.38, 1.46], armTop = (a) => Math.min(ARMS[1] + 0.1 * Math.sin(a) - 0.2 * Math.cos(a), ARMS[2] + 0.4 * Math.sin(a) - 0.085 * Math.cos(a));
 const operHere = () => operOn && oper.ready && !arm.on && !((LOG.vertical || pz) && (woodOn || moving || vacant));
 let operLoad = null;
 function loadOper() {
@@ -1034,12 +1034,14 @@ function operTick(dt, look) {
   if (J && J.saw) { drawSaw(J.saw); barG.updateWorldMatrix(true, false); }
   if (J && J.vert) oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, vert: true, trunk: J.trunk, pose: J.pose, hands: J.hands, rigid: true, gaze: J.gaze, piedi: J.piedi, torci: J.torci, anca: J.anca, gas: rig.thEff || 0, cam: camera.position, look: camera.position });
   else if (LOG.vertical) oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, vert: true, trunk: { x: 0, z: 0, r: rad }, flee: !!flee, meta: meta(), pose: J ? J.pose : flee && flee.P, aim: J && J.aim, hands: J ? J.hands : flee ? flee.hands : A, rigid: !!(J && J.pose), gaze: J ? J.gaze : flee && flee.gaze, gas: rig.thEff || 0, cam: camera.position, look: flee || J ? camera.position : look });
-  else oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, meta: meta(), pose: J && J.pose, hands: J && J.hands, gaze: J && J.gaze, r: pz ? rig.r : rad, wall: LOG.scene === 'cavalletto' ? -0.43 : -(pz ? rig.r : rad) - 0.06, gas: rig.thEff || 0, cam: camera.position, look });
+  else oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, meta: meta(), pose: J && J.pose, hands: J && J.hands, gaze: J && J.gaze, r: pz ? rig.r : rad, wall: LOG.scene === 'cavalletto' ? -0.4 : -(pz ? rig.r : rad) - 0.06, gas: rig.thEff || 0, cam: camera.position, look });
   tools.after(flee && flee.tool, dt, camera.position); if (zeppe.length) zeppeTick(dt);
 }
 
 // ---------------------------------------------------------------- stato e tronco
 let diameter = 30, kind = 0, rig, rad, cy, fall = 0, phase = 0, revision = 0, throttle = 0, zTarget = 0.25;
+let sforzoT = 0; // da quanto il motore è sotto la coppia massima a gas aperto (s): mentre prende giri all'inizio del taglio non è uno sforzo da segnalare
+const aOrecchio = () => rig.contact ? clamp2(0.85 * rig.ear, 0.15, 0.85) : 0.45; // spinta del taglio automatico (parte di OP.Fmax)
 let autoPush = 0.45, autoTip = 0, tiltWas = false, elapsed = 0, previous = null, auto = false, autoLift = false, space = false, held = false, aTarget = 0;
 // scena: 'cavalletto' o 'terra'. pieces: pezzi caduti (corpo rigido e gruppo 3D)
 let sceneName = 'cavalletto', pieces = [], doneMsg = '', kerfClock = 0;
@@ -2155,7 +2157,7 @@ async function startPz() {
   frameG.rotation.x = 0; fallG.matrix.identity(); fallG.matrixWorldNeedsUpdate = true;
   zTarget = 0.35 + pz.foot - 1; rig = new Saw(2 * rad * 100, kind, pzProf(kind), zTarget, rad * logShape.max + 0.004, rad * logShape.min - BARK[kind].ring - 0.004); rig.nodi = nodiDi; freno.poni(false);
   rig.setR(pzR(zTarget)); rig.y = rig.r + 0.09; cy = LOG.cy = pzAxis({ z0: LOG.start, z1: LOG.end }, zTarget);
-  setLean(0, 0); psiTarget = 0; incTarget = 0; step3 = null; aTarget = 0; elapsed = 0; throttle = 0;
+  setLean(0, 0); psiTarget = 0; giroZ = 0; incTarget = 0; step3 = null; aTarget = 0; elapsed = 0; throttle = 0;
   maskAtlas(rig.N, rig.G);
   maskU.rad.value = rad; maskU.footU.value = 1; maskU.fell.value.set(d[0], d[1], 1, pz.h0); upU.value.copy(up);
   woodUniforms();
@@ -3615,7 +3617,7 @@ function treeAuto(dt, u) {
     return true;
   };
   const cutDown = () => {
-    if (rig.contact) autoPush = clamp2(autoPush + dt * (rig.ne - SAW.nAuto) / SAW.nBand, 0.2, 0.85); else autoPush = 0.45;
+    autoPush = aOrecchio();
     // con i ramponi appoggiati si tiene un po' indietro la motosega, altrimenti l'attrito sulla corteccia regge la spinta
     u.jx = rig.bodyT > 0 ? -0.4 : 0;
     u.jy = rig.v > 0.85 * SAW.vMax || rig.contact ? -autoPush : 0;
@@ -3669,7 +3671,7 @@ function treeAuto(dt, u) {
     // del puntale), assottiglia la cerniera, poi taglia verso dietro lasciando un lembo, esce, e da
     // dietro taglia il lembo
     const nose = SAW.noseX + SAW.noseR, L = -v.t0 + 2 * r * HINGE, hi = Math.max(L + 0.004, 0.1 * r - SAW.barH / 2), top = r - 2 * r * 0.12 - SAW.barH, x0 = -r - nose - 0.03, A0 = 0.63, xs = -r - nose * Math.cos(A0) - 0.03, turn = rig.a - LOG.psi;
-    const push = () => { autoPush = rig.contact ? clamp2(autoPush + dt * (rig.ne - SAW.nAuto) / SAW.nBand, 0.2, 0.85) : 0.45; return autoPush; };
+    const push = () => autoPush = aOrecchio();
     const say = (t) => { if (step3 !== autoSaid) { autoSaid = step3; doneMsg = t; status(t); hintHold = 2.5; } };
     u.soft = true;
     if (step3 === 'arretra') {
@@ -4223,7 +4225,7 @@ function misure() {
   SAW_CAPS = [...o.caps, [[0, Y, 0], [SAW.noseX, Y, 0], 0.75 * Y]];
   SAWSH.sawQ.value.set(L, Y - 0.8 * SAW.noseR, Y + 0.8 * SAW.noseR, 2 * Y - 0.004); SAWSH.sawC.value.set(P.xa, 0.5 / P.Rf, 0.5 / P.Rr, SAW.noseX + 0.02);
   SAWSH.sawB0.value.set((b[0] + L) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2); SAWSH.sawB1.value.set((L - b[0]) / 2, (b[4] - b[1]) / 2, (b[5] - b[2]) / 2); SAWSH.sawS1.value.fromArray(o.s1); SAWSH.sawS2.value.fromArray(o.s2);
-  oper.presa(d.TL, d.TR, m.base); maskU.kh.value = KH; vibraMoto(m);
+  oper.presa(d.TL, d.TR, m.base, motoId); maskU.kh.value = KH; vibraMoto(m);
   corpoMoto(d.hull, b, P.xS, SAW.kerf, SAW.dMax); fumo.moto(L, Y + 0.003, [b[0], b[1] - Y, b[2]], [0, 0.09, b[5]]);
 }
 // quanto sporge dalla parte della punta il legno ancora sotto la linea di taglio (m dall'asse): serve al taglio automatico
@@ -4373,7 +4375,7 @@ function meta() {
   const m = metaV, T = finger.T; m.d.set(0, 0, 0); m.a = 0; if (tools.job || flee || arm.on || moving || !rig) return null;
   if (T && (fingerHeld() || finger.lift) && !rig.touch && !rig.contactBody) { const x = T[0] - rig.x, y = T[1] - rig.y; if (LOG.vertical) planeDir(x, y, 0, m.d); else m.d.set(x, y, 0); m.a = clamp2(finger.aT - rig.a, -1, 1); }
   else if (!rig.touch && !rig.contactBody) { const x = vuole[0] * 0.22, y = vuole[1] * 0.22; if (LOG.vertical) planeDir(x, y, 0, m.d); else m.d.set(x, y, 0); }
-  if (!rig.inLog()) { const z = clamp2((LOG.vertical ? axisHeight() : zTarget) - rig.z, -0.6, 0.6); if (LOG.vertical) m.d.y += z; else m.d.z += z; }
+  if (!rig.inLog()) { const z = clamp2((LOG.vertical ? axisHeight() + giroZ : zTarget) - rig.z, -0.6, 0.6); if (LOG.vertical) m.d.y += z; else m.d.z += z; }
   return m;
 }
 // Le braccia sono lunghe quello che sono: oltre, la motosega va solo alla velocità di chi la porta. Vincoli sulla velocità nel piano della barra
@@ -4508,12 +4510,9 @@ function fingerTick(dt, inWood) {
   const mid = rig.st || 0;
   aWant = psi + clamp2(aWant - psi, mid - ARC, mid + ARC);
   const err = aWant - rig.a, turn = two || !!(l && l.my && !LOG.vertical);
-  // A orecchio: spingendo e facendo leva insieme il motore si sedeva a 5.000 giri e la catena si fermava, come se mancasse il gas. Chi
-  // taglia lo sente e alleggerisce finché il motore torna vicino alla potenza massima
-  f.ear = clamp2((f.ear ?? 1) + (free || throttle < 0.95 ? 2 : clamp2(2.5 * (rig.ne - 0.9 * SAW.nP) / SAW.nBand, -2.5, 1.5)) * dt, 0.25, 1);
   if (turn) {
     // tutta la leva a ~9° di scarto (una cinquantina di pixel alla punta, come la spinta)
-    if (!free) { f.tilt = clamp2(err / 0.15, -1, 1); if (Math.abs(f.tilt) < 0.08) f.tilt = 0; f.tilt *= f.ear; }
+    if (!free) { f.tilt = clamp2(err / 0.15, -1, 1); if (Math.abs(f.tilt) < 0.08) f.tilt = 0; }
     else if (two) f.pry = clamp2(err / 0.22, -1, 1);
   }
   if (free && turn) aTarget = aWant - psi;
@@ -4532,7 +4531,7 @@ function fingerTick(dt, inWood) {
   // cuneo quasi staccato e catena ferma: girare la barra col secondo dito fa leva e lo butta fuori. Il gas resta chiuso, a meno
   // di spingere forte
   if (two && LOG.vertical && free && wedgeLoose()) { f.pry = clamp2((rig.a - f.tip.a0) / 0.14, -1, 1); f.block = Math.max(0, d * J.up - 26); }
-  return { x: d > 1e-6 ? x / d : 0, y: d > 1e-6 ? y / d : 0, m: Math.min(1, d * J.up / 50) * f.ear, trk: { x0: P[0], y0: P[1], x1: T[0], y1: T[1], vx: (T[0] - P[0]) / dt, vy: (T[1] - P[1]) / dt, a0: Math.abs(aWant - pa) < 0.6 ? pa : rig.a, a1: aWant, w: Math.abs(aWant - pa) < 0.6 ? (aWant - pa) / dt : 0, two, turn, s: 1 } };
+  return { x: d > 1e-6 ? x / d : 0, y: d > 1e-6 ? y / d : 0, m: Math.min(1, d * J.up / 50), trk: { x0: P[0], y0: P[1], x1: T[0], y1: T[1], vx: (T[0] - P[0]) / dt, vy: (T[1] - P[1]) / dt, a0: Math.abs(aWant - pa) < 0.6 ? pa : rig.a, a1: aWant, w: Math.abs(aWant - pa) < 0.6 ? (aWant - pa) / dt : 0, two, turn, s: 1 } };
 }
 // Lasciata, la motosega non resta sospesa a mezz'aria: chi taglia la appoggia sul tronco, come alla fine del video "$1,600
 // Chainsaw". Sopra il legno scende dritta; se è di lato o è rimasta sotto ce la riporta girandogli attorno; per spostarsi lungo il
@@ -4644,7 +4643,7 @@ function farCam(dt, center) {
   const n = farC, t = LOG.vertical ? lav.win.cam() : null, h = Math.min(dt, 0.05); if (t) { if (n.k < 0.02 || n.jump) { n.p.copy(t.p); n.l.copy(t.l); } else { const e = 1 - Math.exp(-dt * 3.4); n.p.lerp(t.p, e); n.l.lerp(t.l, e); } if (n.jump) { n.k = 1; n.vk = 0; } if (camWant) camSpot = { cp: n.p, look: n.l }; } else if (n.jump) n.k = n.vk = 0; n.jump = false;
   n.vk += (((t ? 1 : 0) - n.k) * 9 - n.vk * 6) * h; n.k = clamp2(n.k + n.vk * h, 0, 1); if (!t && n.k < 0.003) { n.k = n.vk = 0; return; } const k = n.k * n.k * (3 - 2 * n.k); camera.position.lerp(n.p, k); camera.lookAt(center.lerp(n.l, k));
 }
-let psiV = 0, camY = 0, last = performance.now(), ready = false, camFix = null, hudT = 9, slipT = 0, bodyStopT = 0;
+let psiV = 0, giroZ = 0, camY = 0, last = performance.now(), ready = false, camFix = null, hudT = 9, slipT = 0, bodyStopT = 0;
 let winT = 0;
 function frame(now) { requestAnimationFrame(frame); winT = performance.now(); step(now); }
 function step(now) {
@@ -4727,6 +4726,12 @@ function step(now) {
   // pianta: chi taglia si sposta attorno al fusto (cursore LATO) solo con la barra fuori dal legno; la motosega gira
   // con lui attorno all'asse
   if (Math.abs(psiTarget - LOG.psi) <= 1e-4) psiV = 0;
+  {
+    // In ginocchio non si cammina: per un giro di più di una dozzina di gradi chi taglia si alza con la motosega (asse della barra a 62 cm), cammina e
+    // la riabbassa mentre arriva. Con un dito o un joystick sulla motosega resta all'altezza scelta. giroZ: quanto l'ha alzata (m)
+    const g = LOG.vertical && oper.on && oper.live ? Math.abs(Math.atan2(Math.sin(psiTarget - LOG.psi), Math.cos(psiTarget - LOG.psi))) : 0, free = finger.id == null && !finger.lift && sticks.stickL.id == null && sticks.stickR.id == null && !kx && !ky && !arm.on && !rig.inLog() && !tools.busy && !flee;
+    giroZ += clamp2((free ? clamp2((g - 0.2) / 0.3, 0, 1) : 0) * Math.max(0, 0.62 - axisHeight()) - giroZ, -0.7 * dt, 0.7 * dt);
+  }
   if (LOG.vertical && Math.abs(psiTarget - LOG.psi) > 1e-4) {
     if (rig.inLog()) {
       psiTarget = LOG.psi;
@@ -4735,8 +4740,9 @@ function step(now) {
       status('Togli la barra dal fusto per spostarti attorno');
       hintHold = 2.5;
     } else {
-      // chi taglia gira attorno al fusto camminando di lato: al massimo 60 gradi al secondo (circa 1 m/s)
-      const all = Math.atan2(Math.sin(psiTarget - LOG.psi), Math.cos(psiTarget - LOG.psi)), A = Math.abs(all); psiV = oper.on ? psiV + clamp2(Math.sign(all) * Math.min(1.05, 9 * A, Math.sqrt(5.6 * A)) - psiV, -3.5 * dt, 3.5 * dt) : 0;
+      // chi taglia gira attorno al fusto camminando: il bacino va al massimo a 1,2 m/s, a 0,55 finché è ancora basso
+      const vG = (0.55 + 0.65 * clamp2((oper.p[2] - 0.42) / 0.28, 0, 1)) / Math.max(0.9, Math.hypot(oper.p[0], oper.p[1]));
+      const all = Math.atan2(Math.sin(psiTarget - LOG.psi), Math.cos(psiTarget - LOG.psi)), A = Math.abs(all); psiV = oper.on ? psiV + clamp2(Math.sign(all) * Math.min(1.05, vG, 9 * A, Math.sqrt(5.6 * A)) - psiV, -3.5 * dt, 3.5 * dt) : 0;
       const far = oper.on && A > 3e-3 && Math.abs(psiV * dt) < A, d = far ? psiV * dt : all, c = Math.cos(d), sn = Math.sin(d), x0 = rig.x;
       rig.x = x0 * c - rig.y * sn; rig.y = x0 * sn + rig.y * c; rig.a += d;
       if (rig.A) rig.A = [rig.A[0] * c - rig.A[1] * sn, rig.A[0] * sn + rig.A[1] * c];
@@ -4746,7 +4752,7 @@ function step(now) {
     }
   }
   // l'inclinazione voluta è rispetto a chi taglia; la fisica la vuole nel sistema del tronco
-  const u = { jx, jy, aT: aTarget + (LOG.psi || 0), zT: LOG.vertical ? axisHeight() : zTarget, phi: incTarget, th: throttle, soft: true, wMax: inWood && (tilt || ta) ? TURN * Math.tanh(1.5 * Math.abs(tilt || ta)) / Math.tanh(1.5) : 0 };
+  const u = { jx, jy, aT: aTarget + (LOG.psi || 0), zT: LOG.vertical ? axisHeight() + giroZ : zTarget, phi: incTarget, th: throttle, soft: true, wMax: inWood && (tilt || ta) ? TURN * Math.tanh(1.5 * Math.abs(tilt || ta)) / Math.tanh(1.5) : 0 };
   if (!auto && !autoLift && !arm.on) {
     u.live = kx || ky ? 0.75 : F1 ? 0 : curveAir(Math.min(1, mL));
     u.wT = rig.touch || rig.contactBody || inWood ? 0 : aTarget >= aHi && tilt > 0 || aTarget <= aLo && tilt < 0 ? 0 : (tilt || ta) * TURN_AIR;
@@ -4790,7 +4796,10 @@ function step(now) {
   if (finito != null && (finito += dt) > 0.6 && !autoLift) finito = null;
   if ((holding || (arm.on && arm.gas)) && !pz && document.querySelector('#drawer.open,.chip.open,#sensp:not([hidden])')) closePanels();
   throttle += clamp2((holding || (arm.on && arm.gas && !freno.fa && !rig.brakeM) ? 1 : 0) - throttle, -dt * 8, dt * 8);
-  u.th = throttle;
+  u.th = throttle; sforzoT = rig.bog && throttle > 0.8 ? sforzoT + dt : 0;
+  // Chi taglia dosa la spinta a orecchio, perché il motore resti ai giri giusti (rig.ear): col taglio automatico, col dito e coi joystick.
+  // Tirando fuori la barra no: lì serve la forza
+  if (!pulling || auto) { u.orec = auto || autoLift ? SAW.nAuto : SAW.nMan; u.dosa = !auto && !autoLift; }
   if (arm.on) armTick(dt, u);
   // taglio della pianta spingendo solo di lato: la catena tira i ramponi contro il fusto e il taglio si fermerebbe lì;
   // chi taglia trattiene la motosega senza pensarci. Per far leva sui ramponi basta spingere anche in avanti
@@ -4818,8 +4827,7 @@ function step(now) {
     aTarget = 0;
     // legno compresso in alto: prima che il taglio si chiuda sulla barra ci va un cuneo, poi si finisce
     const sl = rig.slot; if (sl && !sl.sep && !sl.wedge && !tools.busy && rig.moment > 0 && sl.p > 0.45 && rig.deep() && rig.r - (rig.y + SAW.barH) > 0.055) wedgeLog(sl);
-    if (rig.contact) autoPush = clamp2(autoPush + dt * (rig.ne - SAW.nAuto) / SAW.nBand, 0.2, 0.85);
-    else autoPush = 0.45;
+    autoPush = aOrecchio();
     // barra appena più lunga del tronco: chi taglia tiene i ramponi contro la corteccia, così la punta esce dall'altra parte
     const reach = rig.x + SAW.noseX + SAW.noseR - logReach(rig.z, rig.y), inW = rig.contact || rig.deep(); let jx = inW ? clamp2((0.012 - reach) * 12, 0, 0.3) : 0;
     if (!jx && inW && rig.bodyT > 0) jx = -0.4 * autoPush; // il corpo tocca il tronco: arretra seguendone la curva
@@ -4851,7 +4859,7 @@ function step(now) {
   }
   if (LOG.vertical || pz || crollo) keepOut();
   // da leggere a schermo: solo quanto si preme nel taglio, non quanto si trattiene
-  if (u.FL != null) rig.push = u.FL;
+  if (u.FL != null) rig.push = u.FL * rig.ear;
   phase += rig.v * dt;
   elapsed = rig.time;
   if (broke) {
@@ -4935,7 +4943,7 @@ function step(now) {
   else if (rig.nose && rig.push > 45 && !rig.contactBody && !(auto && step3 === 'verso')) status('Il quarto superiore del puntale morde con ' + Math.round(rig.push / 5) * 5 + ' N: rischio di contraccolpo \u00B7 Di punta spingi poco (sotto i 40 N); meglio entrare con la parte bassa del puntale, punta un po\u2019 in su');
   else if (stallT > 0.8 && rig.bodyX != null && rig.bodyX > -0.035) status('I ramponi poggiano sul tronco e reggono la spinta: ' + (LOG.vertical ? 'per proseguire fai leva (joystick destro) o spingi solo di lato' : 'per scendere fai leva (joystick destro in gi\u00F9) o smetti di spingere in avanti'));
   else if (stallT > 0.8) status('Il corpo della motosega poggia sul tronco: tirala indietro per scendere');
-  else if (rig.bog && throttle > 0.8) status('Motore sotto sforzo (' + Math.round(rig.ne / 100) * 100 + ' giri/min) \u00B7 Spingi meno');
+  else if (sforzoT > 0.6) status('Motore sotto sforzo (' + Math.round(rig.ne / 100) * 100 + ' giri/min) \u00B7 Spingi meno');
   else if (LOG.vertical && rig.contact && rig.kd <= 0.03) status(treeHint());
   else if (rig.contact && nodoIn && rig.kd <= 0.03) status('Nodo: qui il legno \u00E8 pi\u00F9 duro e la catena rallenta \u00B7 spinta ' + Math.round(rig.push / 5) * 5 + ' N');
   else if (rig.contact) status(rig.kd > 0.03 ? 'Il puntale tende a salire: tieni salda la motosega' : 'Taglio in corso \u00B7 spinta ' + Math.round(rig.push / 5) * 5 + ' N');

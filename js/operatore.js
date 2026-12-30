@@ -1,7 +1,9 @@
 // L'operatore: chi tiene la motosega.
 // Le mani sono rigide con le impugnature (guanti già in presa, trovati per contatto sulla motosega vera); il resto del corpo si
-// adatta. La postura (bacino, busto, spalle, gomiti, giro della mano sul tubo) viene da una tabella calcolata prima: per ogni
-// posizione della motosega quella che tiene polsi, gomiti e schiena più vicini alle posizioni comode. Il corpo ha un peso: segue
+// adatta. La postura (bacino, busto, spalle, gomiti, giro della mano sul tubo) viene da una tabella calcolata prima, una per motosega: per ogni
+// posizione della motosega quella più vicina alle posture misurate su chi taglia davvero (dieci fotogrammi del video "$1,600 Chainsaw", scheletro
+// ricostruito in tre dimensioni) che tiene polsi, gomiti e schiena entro le loro escursioni. Chi taglia sta di fianco alla motosega, a sinistra del
+// piano della barra, non dietro: prima stava 25 cm più indietro e tutte e due le braccia si allungavano di traverso. Il corpo ha un peso: segue
 // la tabella con un attimo di ritardo, e i piedi restano dove sono finché non serve un passo.
 // Corpo, testa e casco: Microsoft Rocketbox (MIT). Mano di partenza dei guanti: @webxr-input-profiles/assets (MIT).
 import * as THREE from 'three';
@@ -44,9 +46,11 @@ export class Operatore {
   }
 
   // Cambia motosega: i guanti sono stati chiusi sulle impugnature di una Stihl 044; TL e TR le portano su quelle nuove (matrici per righe). C
-  // porta la 044 dove avrebbe le mani negli stessi punti: con quella si legge la tabella delle posture. base: quanto pende la barra (rad) e quanto
+  // porta la 044 dove avrebbe le mani negli stessi punti. id: di chi è la tabella delle posture. base: quanto pende la barra (rad) e quanto
   // è alto il suo asse quando la motosega sta posata a terra
-  presa(TL, TR, base) { if (TL) { this.adj.L.set(...TL); this.adj.R.set(...TR); this.base = base; } if (!this.rest) return;
+  presa(TL, TR, base, id) { if (TL) { this.adj.L.set(...TL); this.adj.R.set(...TR); this.base = base; this.id = id; } if (!this.rest) return;
+    const k = this.id || 'media'; this.tab = { ...this.tabs, t: this.tabs.t[k] }; this.tabP = { ...this.tabsP, t: this.tabsP.t[k] };
+    this.WL = this.rest.L.W.clone().applyMatrix4(this.adj.L); this.WR = this.rest.R.W.clone().applyMatrix4(this.adj.R);
     const a = this.rest.L.W, b = this.rest.R.W, A = a.clone().applyMatrix4(this.adj.L), B = b.clone().applyMatrix4(this.adj.R), m = a.clone().add(b).multiplyScalar(0.5), M = A.clone().add(B).multiplyScalar(0.5), g = Math.atan2(A.y - B.y, A.x - B.x) - Math.atan2(a.y - b.y, a.x - b.x);
     this.C.makeRotationZ(g).setPosition(M).multiply(_m.makeTranslation(-m.x, -m.y, -m.z)); const c = this.carry0 || (this.carry0 = { pos: this.carry.pos.clone(), rot: this.carry.rot.clone() }); _m.compose(c.pos, c.rot, one).multiply(this.C.clone().invert()).decompose(this.carry.pos, this.carry.rot, new V()); this.live = false; }
 
@@ -56,7 +60,8 @@ export class Operatore {
     const A = (d, T) => new T(buf, d[0], d[1]), v3 = (a) => new V(...a), m3 = (a) => new Q().setFromRotationMatrix(_m.set(a[0][0], a[0][1], a[0][2], 0, a[1][0], a[1][1], a[1][2], 0, a[2][0], a[2][1], a[2][2], 0, 0, 0, 0, 1));
     this.H0 = Object.fromEntries(Object.entries(H.H0).map(([k, a]) => [k, v3(a)]));
     for (const s of 'LR') this.H0[s + ' ForeTwist'] = this.H0[s + ' Forearm'];
-    this.tab = { gx: H.tab.gx, gy: H.tab.gy, ga: H.tab.ga, t: A(H.tab.t, Float32Array) }; this.tabP = { gh: H.tabP.gh, gf: H.tabP.gf, t: A(H.tabP.t, Float32Array) }; { const M = new THREE.Matrix4().set(...H.porta.M), c = this.carry = { p: H.porta.p, pos: new V(), rot: new Q() }; M.decompose(c.pos, c.rot, new V()); } this.ky = H.ky;
+    const una = (t) => Object.fromEntries(Object.entries(t).map(([k, d]) => [k, A(d, Float32Array)]));
+    this.tabs = { gx: H.tab.gx, gy: H.tab.gy, ga: H.tab.ga, t: una(H.tab.t) }; this.tabsP = { gh: H.tabP.gh, gf: H.tabP.gf, t: una(H.tabP.t) }; { const M = new THREE.Matrix4().set(...H.porta.M), c = this.carry = { p: H.porta.p, pos: new V(), rot: new Q() }; M.decompose(c.pos, c.rot, new V()); } this.ky = H.ky;
     const h = this.H0, d = (a, b) => h[a].distanceTo(h[b]);
     this.La = d('L UpperArm', 'L Forearm'); this.Lb = d('L Forearm', 'L Hand'); this.Lc = d('L Thigh', 'L Calf'); this.Ld = d('L Calf', 'L Foot'); this.lc = d('L Clavicle', 'L UpperArm'); this.hMax = h.Pelvis.y - 0.012;
     // riposo di braccia e gambe
@@ -150,7 +155,7 @@ export class Operatore {
   // Pianta in piedi: postura rispetto alla motosega M, come se la barra puntasse verso +x. Fra motosega coricata (tabP) e diritta (tab) si
   // passa secondo quanto è inclinata davvero. Restituisce di quanto è girata la barra attorno alla verticale (rad)
   local(m, out) {
-    const f0 = Math.atan2(m[5], m[9]), phi = f0 / RD, w = ease(clamp((phi - 62) / 26, 0, 1)), WL = this.rest.L.W, WR = this.rest.R.W, sf = Math.sin(f0), cf = Math.cos(f0);
+    const f0 = Math.atan2(m[5], m[9]), phi = f0 / RD, w = ease(clamp((phi - 62) / 26, 0, 1)), WL = this.WL, WR = this.WR, sf = Math.sin(f0), cf = Math.cos(f0);
     // barra girata in un piano inclinato: la motosega sale o scende da un capo. Conta dove sono le mani, non il muso
     const oy = m[13] + (1 - w) * 0.5 * (m[1] * (WL.x + WR.x) + (m[5] - sf) * (WL.y + WR.y) + (m[9] - cf) * (WL.z + WR.z));
     if (w < 1) this.lookP(oy, clamp(phi, -45, 62), out);
@@ -158,9 +163,9 @@ export class Operatore {
     return Math.atan2(-m[2], m[0]);
   }
 
-  // Postura voluta per la motosega in M (env.finta: M è già quella della tabella)
+  // Postura voluta per la motosega in M
   goal(M, env, out) {
-    if (!env.finta) M = _g.multiplyMatrices(M, this.C); const m = M.elements, ox = m[12], oy = m[13], oz = m[14];
+    const m = M.elements, ox = m[12], oy = m[13], oz = m[14];
     if (!env.vert) { this.look(ox + env.r, oy, Math.atan2(m[1], m[0]) / RD, out); out[PX] += ox; out[PZ] += oz; return out; }
     const eta = this.local(m, out), c = Math.cos(eta), s = Math.sin(eta), px = out[PX], pz = out[PZ];
     out[PX] = ox + c * px + s * pz; out[PZ] = oz - s * px + c * pz;
@@ -183,7 +188,7 @@ export class Operatore {
   }
 
   // il mondo è scorso di dz lungo il tronco (fusto da fare a pezzi): corpo e piedi restano dov'erano rispetto al legno
-  shift(dz) { this.p[PZ] += dz; if (this.to) this.to[1] += dz; if (this.anc) this.anc.z += dz; if (this.sp) this.sp = null; for (const f of Object.values(this.feet)) { f.z += dz; f.fz += dz; } if (this.gp) this.gp.z += dz; }
+  shift(dz) { this.p[PZ] += dz; if (this.to) this.to[1] += dz; if (this.anc) this.anc.z += dz; if (this.sp) this.sp = null; for (const f of Object.values(this.feet)) { f.z += dz; f.fz += dz; if (f.q) f.q.z += dz; if (f.aim) f.aim[PZ] += dz; } if (this.gp) this.gp.z += dz; }
 
   // sistema del petto per una postura: serve a sapere dove finisce un attrezzo tenuto con le mani
   chest(p, out, anca = 0, torci = 0) {
@@ -205,7 +210,7 @@ export class Operatore {
     out.W = new V(e[12] + e[0] * h, e[13] + e[1] * h, e[14] + e[2] * h).sub(c).add(_c.copy(r.W).applyQuaternion(R)); out.q = R.multiply(r.Rh); return out;
   }
 
-  snap() { this.feet.L.hp = this.feet.R.hp = null; this.live = this.seen = false; this.rt = this.anc = this.sp = null; this.lv = null; if (this.ac) this.ac.fill(0); this.ka = null; this.low = 0; this.dirs = {}; }
+  snap() { this.giu = 0; this.feet.L.hp = this.feet.R.hp = null; this.live = this.seen = false; this.rt = this.anc = this.sp = null; this.lv = null; if (this.ac) this.ac.fill(0); this.ka = null; this.low = 0; this.dirs = {}; }
 
   // messo di colpo in una postura (stacco): coi piedi già al loro posto (env.piedi, se ce l'hanno)
   place(q, env) { if (env) this.env = env; this.pr = null; this.feet.L.hp = this.feet.R.hp = null; this.p.set(q); this.v.fill(0); if (this.ac) this.ac.fill(0); this.rt = this.anc = this.sp = null; this.ka = null; this.dirs = {}; this.low = 0; for (const s of 'LR') { const g = this.footGoal(s, {}); Object.assign(this.feet[s], { x: g.x, z: g.z, d: g.d, s: 1, up: 0, pitch: 0 }); } }
@@ -246,8 +251,11 @@ export class Operatore {
     for (const s of 'LR') {
       const f = F[s];
       if (f.s < 1) {
-        // passo in corso: arriva dove serve adesso, non dove serviva quando è partito
-        f.s = Math.min(1, f.s + dt / f.T); const e = minj(f.s) * (1 - f.k) + passo(f.s) * f.k, ld = f.aim ? 0 : lead; f.x = f.fx + (g[s].x + vx * ld - f.fx) * e; f.z = f.fz + (g[s].z + vz * ld - f.fz) * e; f.d = f.fd + (g[s].d - f.fd) * e; f.up = f.lift * Math.sin(Math.PI * f.s) ** 2; f.pitch = 30 * Math.sin(Math.PI * Math.min(1, f.s * 1.3)) ** 2 * (1 - 0.6 * f.s);
+        // passo in corso: arriva dove serve adesso, non dove serviva quando è partito. Se a metà passo la meta salta (cambia il gesto, il tronco scorre)
+        // il piede ci arriva con una curva: prima si spostava anche di 12 cm in un fotogramma
+        const q = f.q, w = 20, ex = Math.exp(-w * dt), viv = near && f.s < 0.7 && f.vivo, mv = (k, m, u) => { const a = q[k] - m, b = q[k + 'v'] - u, c = b + w * a; q[k] = m + (a + c * dt) * ex; q[k + 'v'] = u + (b - w * c * dt) * ex; };
+        mv('x', g[s].x, f.aim ? viv ? this.tv[0] : 0 : vx); mv('z', g[s].z, f.aim ? viv ? this.tv[1] : 0 : vz); mv('d', g[s].d, 0);
+        f.s = Math.min(1, f.s + dt / f.T); const e = minj(f.s) * (1 - f.k) + passo(f.s) * f.k, ld = f.aim ? 0 : lead; f.x = f.fx + (q.x + vx * ld - f.fx) * e; f.z = f.fz + (q.z + vz * ld - f.fz) * e; f.d = f.fd + (q.d - f.fd) * e; f.up = f.lift * Math.sin(Math.PI * f.s) ** 2; f.pitch = 30 * Math.sin(Math.PI * Math.min(1, f.s * 1.3)) ** 2 * (1 - 0.6 * f.s);
         if (f.s === 1) f.up = f.pitch = 0;
       } else {
         let ex = g[s].x - f.x, ez = g[s].z - f.z; if (V > 0.25) { const al = (ex * vx + ez * vz) / V; if (al < 0) { ex -= al * vx / V; ez -= al * vz / V; } }
@@ -258,7 +266,7 @@ export class Operatore {
     const moving = F.L.s < 1 || F.R.s < 1; this.still = we > 0.045 && !moving ? this.still + dt : 0;
     if (!moving && worst && (we > 0.13 || this.still > 0.7)) {
       // un passo lungo camminando in fretta dura di più: il piede non passa i 4,4 m/s di media
-      const f = F[worst], v = V, lungo = v > 0.8 ? Math.min(0.5, (we + 0.15 * v) / (4.4 - Math.min(v, 2.4))) : 0; Object.assign(f, { vivo: near, aim: A && Float64Array.from(A), s: 1e-4, fx: f.x, fz: f.z, fd: f.d, k: clamp((v - 0.6) / 0.6, 0, 1), T: clamp(0.42 + 0.2 * we - 0.1 * v, Math.max(lungo, 0.33 + 0.03 * clamp((v - 1.2) / 0.5, 0, 1)), 0.55), lift: E.piedi && E.piedi[worst].alza || clamp(0.035 + we * 0.16, 0.035, 0.1) }); this.still = 0;
+      const f = F[worst], v = V, lungo = v > 0.8 ? Math.min(0.5, (we + 0.15 * v) / (4.4 - Math.min(v, 2.4))) : 0; Object.assign(f, { vivo: near, aim: A && Float64Array.from(A), q: { x: g[worst].x, z: g[worst].z, d: g[worst].d, xv: A ? near ? this.tv[0] : 0 : vx, zv: A ? near ? this.tv[1] : 0 : vz, dv: 0 }, s: 1e-4, fx: f.x, fz: f.z, fd: f.d, k: clamp((v - 0.6) / 0.6, 0, 1), T: clamp(0.42 + 0.2 * we - 0.1 * v, Math.max(lungo, 0.33 + 0.03 * clamp((v - 1.2) / 0.5, 0, 1)), 0.55), lift: E.piedi && E.piedi[worst].alza || clamp(0.035 + we * 0.16, 0.035, 0.1) }); this.still = 0;
     }
   }
 
@@ -313,7 +321,9 @@ export class Operatore {
       const o = this.rt || (this.rq = Float64Array.from(v), this.rT = 0, this.rt = Float64Array.from(t)), kq = (this.rT += dt) * Math.exp(-this.rT / 0.14), rq = this.rq; for (let i = 0; i < NP; i++) { v[i] += (clamp((t[i] - o[i]) / dt, -400, 400) - v[i]) * Math.min(1, dt * 25); p[i] = t[i] + (this.rT < 1 ? rq[i] * kq : 0); } o.set(t); this.tv = [v[PX], v[PZ]]; this.to = [t[PX], t[PZ]]; }
     else { const k = 1 - Math.exp(-dt * 16), vm = env.flee ? 2.3 : 1.6, lim = (x) => clamp(x, -vm, vm); if (dt > 0) [PX, PZ].forEach((j, i) => { this.tv[i] += (lim((t[j] - this.to[i]) / dt) - this.tv[i]) * k; this.to[i] = t[j]; }); }
     // in ginocchio non si cammina: per spostarsi si tira su accovacciato, poi torna giù
-    if (env.vert) { const q = Math.hypot(this.tv[0], this.tv[1]); this.up = clamp((this.up || 0) + (q > 0.22 ? 6 : -1.6) * dt, 0, 1); if (t[PH] < 0.62) t[PH] += (0.62 - t[PH]) * ease(this.up); } else this.up = 0;
+    if (env.vert) { const q = Math.hypot(this.tv[0], this.tv[1]); this.up = clamp((this.up || 0) + (q > 0.22 ? 6 : -1.6) * dt, 0, 1); const k = clamp((m[13] - 0.36) / 0.26, 0, 1), h = 0.62 + 0.18 * k; if (t[PH] < h) {
+      // con la motosega alzata cammina quasi in piedi e se la tiene più vicina: il bacino le va incontro fino a 25 cm
+      const e = ease(this.up), a = 0.25 * k * e * clamp((h - t[PH]) / 0.2, 0, 1), dx = m[12] - t[PX], dz = m[14] - t[PZ], l = Math.hypot(dx, dz) || 1; t[PX] += dx / l * a; t[PZ] += dz / l * a; t[PH] += (h - t[PH]) * e; } } else this.up = 0;
     // molle: il bacino è pesante, il busto un po' meno, gomiti e mano scorrono piano
     const W0 = [9, 9, 9, 7, 9, 8, 9, 4, 6, 6, 8, 8, 9, 9, 9, 9];
     if (!env.rigid) this.rt = null;
@@ -333,10 +343,16 @@ export class Operatore {
     const qY = aa(UP, p[YAW] * RD), left = new V(1, 0, 0).applyQuaternion(qY), front = new V(0, 0, 1).applyQuaternion(qY);
     let low = this.live && this.low ? this.low * Math.exp(-dt * 5) : 0; const bend = (q, tw = 0, ax = 0) => aa(UP, tw * RD).multiply(aa(left, (Math.min(lean + low, 98) * q + (env.anca || 0)) * RD)).multiply(aa(front, side * q * RD)).multiply(aa(UP, ax * (env.torci || 0) * RD)).multiply(qY); // torci: busto girato attorno alla schiena (gradi). anca: bacino chinato in avanti con le gambe diritte, oltre alla schiena
     const torso = () => { R.Pelvis.copy(bend(0.46)); R.Spine.copy(bend(0.6, 0, 0.35)); R.Spine1.copy(bend(0.82, p[TWIST] * 0.45, 0.7)); R.Spine2.copy(bend(1, p[TWIST], 1)); };
-    const P = H.Pelvis.set(p[PX] + 0.003 * sw * left.x, p[PH] - bob, p[PZ] + 0.003 * sw * left.z), next = (a, b, q) => H[b].copy(H0[b]).sub(H0[a]).applyQuaternion(q).add(H[a]);
-    // polsi: sinistra girata attorno al tubo, destra fissa sul grilletto
-    const G = {}; let open = 0, openR = 0; for (const s of 'LR') {
-      const r = this.rest[s], A = new THREE.Matrix4().multiplyMatrices(M, this.adj[s]); if (r.asse) { const q = aa(r.asse, p[ROLL] * RD), c = new V().copy(r.centro).applyQuaternion(q).negate().add(r.centro); A.multiply(_m.compose(c, q, one)); }
+    // gamba d'appoggio che resta indietro: il bacino scende quel tanto che basta perché il piede non venga trascinato (strisciava anche di 13 cm)
+    { let g = 0; if (this.dt && this.seen && !env.pose) for (const s of 'LR') { const f = this.feet[s]; if (f.s < 1) continue;
+      const r = this.rest[s], q = aa(UP, f.d * RD), A = _d.copy(r.foot).applyQuaternion(aa(_e.set(1, 0, 0).applyQuaternion(q), 48 * RD).multiply(q)), S = H[s + ' Thigh'], h = H.Pelvis, x = p[PX] + v[PX] * 0.05 + S.x - h.x - f.x - A.x, z = p[PZ] + v[PZ] * 0.05 + S.z - h.z - f.z - A.z, m2 = ((this.Lc + this.Ld) * 0.99) ** 2 - x * x - z * z;
+      g = Math.max(g, p[PH] - bob + S.y - h.y - r.toeY - A.y - Math.sqrt(Math.max(m2, 0.04))); }
+      this.giu = (this.giu || 0) + (Math.min(g, 0.2) - (this.giu || 0)) * (1 - Math.exp(-dt / 0.05)); }
+    const P = H.Pelvis.set(p[PX] + 0.003 * sw * left.x, p[PH] - bob - this.giu, p[PZ] + 0.003 * sw * left.z), next = (a, b, q) => H[b].copy(H0[b]).sub(H0[a]).applyQuaternion(q).add(H[a]);
+    // polsi: sinistra girata attorno al tubo, destra fissa sul grilletto. Con la barra in piano la sinistra scorre di 3 cm verso il lato frizione,
+    // che sta in su: come nel video "Plunge Cut & Trigger", e l'avambraccio passa sopra la motosega col polso più dritto
+    const f0 = Math.atan2(m[5], m[9]) / RD, scorre = 0.03 * clamp((58 - f0) / 36, 0, 1), G = {}; let open = 0, openR = 0; for (const s of 'LR') {
+      const r = this.rest[s], A = new THREE.Matrix4().multiplyMatrices(M, this.adj[s]); if (r.asse) { const q = aa(r.asse, p[ROLL] * RD), c = new V().copy(r.centro).applyQuaternion(q).negate().add(r.centro).addScaledVector(r.asse, scorre * Math.sign(r.asse.z)); A.multiply(_m.compose(c, q, one)); }
       G[s] = { A, W: r.W.clone().applyMatrix4(A), q: new Q().setFromRotationMatrix(_m.extractRotation(A)).multiply(r.Rh), r };
       // La mano lascia la motosega: hands[s] = { a, b, k }, da a verso b (k da 0 a 1). Ognuna è null (la motosega), { T, h, ro } (un manico
       // tondo), { P, N, F, dito } (palmo aperto o punta dell'indice) o { W } (mano libera: segue l'avambraccio). su: di quanto si alza a metà strada (m)
@@ -352,7 +368,7 @@ export class Operatore {
     // tubo in più della presa (ro, gradi), rotazione residua (e) e spostamento (s) nel sistema della motosega, dita a uncino (w) o aperte (o)
     const F = env.freno && !(env.hands && env.hands.L) ? env.freno(p[ROLL]) : null; if (F) {
       const g = G.L, r = this.rest.L, B = this.adj.L, c = new V().copy(r.centro).applyMatrix4(B), ax = _a.copy(r.asse).transformDirection(B).clone(), l = Math.hypot(...F.e), R0 = aa(ax, F.ro * RD); if (l > 1e-7) R0.multiply(aa(_b.set(F.e[0] / l, F.e[1] / l, F.e[2] / l), l));
-      g.W0 = g.W.clone(); g.W = _c.copy(r.W).applyMatrix4(B).sub(c).applyQuaternion(R0).add(c).add(_b.set(...F.s)).clone().applyMatrix4(M);
+      g.W0 = g.W.clone(); g.W = _c.copy(r.W).applyMatrix4(B).sub(c).applyQuaternion(R0).add(c).add(_b.set(...F.s)).addScaledVector(ax, scorre * Math.sign(ax.z)).clone().applyMatrix4(M);
       g.q = new Q().setFromRotationMatrix(_m.extractRotation(M)).multiply(R0).multiply(new Q().setFromRotationMatrix(_m.extractRotation(B))).multiply(r.Rh); g.fr = F; open = F.o;
     }
     this.u.unc.value = F ? F.w : 0; if (F) this.u.open.value = F.o; else
@@ -422,9 +438,9 @@ export class Operatore {
       const r = this.rest[s], f = this.feet[s], S = H[s + ' Thigh'].copy(H0[s + ' Thigh']).sub(H0.Pelvis).applyQuaternion(R.Pelvis).add(P), qd = aa(UP, f.d * RD), rt = new V(1, 0, 0).applyQuaternion(qd), toe = new V(f.x, r.toeY + f.up + (env.piedi ? env.piedi[s].up * (f.s < 1 ? f.s : 1) : 0), f.z), max = (this.Lc + this.Ld) * 0.9985;
       let pitch = f.pitch || 0; const fd = new V(0, 0, 1).applyQuaternion(qd), K = H[s + ' Calf'], F = H[s + ' Foot'], u = new V(), pole = new V(), knee = new V(); let qf = null, rad = 0;
       for (let i = 0; i < 15; i++) {
-        // il tallone si alza e si abbassa al massimo a 350 gradi al secondo: fra una gamba distesa e una piegata la soluzione cambiava di colpo e il
-        // piede scattava di dieci centimetri
-        const last = i === 14; if (last) { const a = this.dt && f.hp != null ? f.hp : pitch; f.hp = pitch = a + clamp(pitch - a, -350 * dt, 350 * dt); }
+        // il tallone si alza e si abbassa al massimo a 350 gradi al secondo, e a quella velocità ci arriva in 3-4 fotogrammi: fra una gamba distesa
+        // e una piegata la soluzione cambiava di colpo e il piede scattava di dieci centimetri
+        const last = i === 14; if (last) { if (this.dt && f.hp != null) { const a = pitch - f.hp, vm = Math.min(350, Math.sqrt(14000 * Math.abs(a))), v0 = f.hv || 0; f.hv = v0 + clamp(clamp(a / dt, -vm, vm) - v0, -7000 * dt, 7000 * dt); f.hp = pitch = f.hp + f.hv * dt; } else { f.hp = pitch; f.hv = 0; } }
         qf = aa(rt, pitch * RD).multiply(qd); const A = _d.copy(r.foot).applyQuaternion(qf).add(toe), D = u.subVectors(A, S), far = D.length() - max;
         const dist = clamp(D.length(), 0.12, max); u.normalize(); const x = (this.Lc ** 2 - this.Ld ** 2 + dist * dist) / (2 * dist), hh = Math.sqrt(Math.max(this.Lc ** 2 - x * x, 1e-9));
         pole.copy(front).multiplyScalar(0.75).addScaledVector(fd, 0.6).addScaledVector(left, 0.12 * r.sg); pole.addScaledVector(u, -pole.dot(u)).normalize();
