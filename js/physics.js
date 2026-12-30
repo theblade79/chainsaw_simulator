@@ -210,9 +210,11 @@ export var SCENES = {
   // lying(z): lì il fusto poggia per tutta la lunghezza e non si flette. dig: la catena affonda al massimo di 2 cm nel terreno
   pezzi: { start: -10, end: 0.35, supports: [], keep: 0, dig: 0.02 }
 };
-export var LOG = { scene: 'cavalletto', cy: 0.9, ...SCENES.cavalletto };
+// lato: da che parte del tronco coricato sta chi taglia. 1: dalle x negative del mondo, con la barra verso le positive; -1: dall'altra. Il legno (piani di
+// taglio, profilo, nodi) resta nelle coordinate del mondo; la motosega ha le sue, con x sempre da chi taglia verso il tronco: x del mondo = lato · x
+export var LOG = { scene: 'cavalletto', cy: 0.9, lato: 1, ...SCENES.cavalletto };
 export function setScene(name) {
-  Object.assign(LOG, { vertical: false, rAt: null, lying: null, dig: 0 }, SCENES[name], { scene: name, psi: 0 });
+  Object.assign(LOG, { vertical: false, rAt: null, lying: null, dig: 0 }, SCENES[name], { scene: name, psi: 0, lato: 1 });
 }
 
 // ---------------------------------------------------------------- barra: inviluppo dei denti nel sistema della motosega
@@ -302,7 +304,7 @@ export class Slot {
     this.area0 = a0;
     this.cutIn = 0;
     this.p = 0;
-    this.sep = false;
+    this.sep = false; this.lati = 0;
     this.torn = 0;
     this.ver = 1;
     this.lig = null;
@@ -587,6 +589,18 @@ export class Saw {
     this.wc = wc;
     this.v = wc * SAW.rs;
   }
+  // Raggio del tronco verso l'angolo t alla quota z. Costa parecchio (forma, nodi, placche della corteccia) e con la motosega appoggiata si chiede
+  // migliaia di volte a fotogramma: i valori già calcolati si tengono, uno ogni 0,18 gradi alla quota del taglio; con la barra inclinata uno ogni 0,35 gradi e
+  // 3 mm di quota. chiave(): cambia se il tronco scorre o è un altro
+  raggio(t, z) {
+    const f = this.prof; if (!f.chiave) return f(t, z);
+    if (this.phi) {
+      const T = this.tr2 || (this.tr2 = { f: null, k: 0, z: 1e9, r: new Float32Array(1024 * 384) }), k = f.chiave(), o = (z - T.z) / 0.003; if (T.f !== f || T.k !== k || o < 0 || o >= 384) { T.f = f; T.k = k; T.z = (Math.abs(z - this.z) < 0.57 ? this.z : z) - 0.576; T.r.fill(0); }
+      const j = Math.min(383, Math.floor((z - T.z) / 0.003)), i = Math.min(1023, Math.floor(t * 162.97466172)), q = j * 1024 + i; return T.r[q] || (T.r[q] = f((i + 0.5) / 162.97466172, T.z + (j + 0.5) * 0.003));
+    }
+    const T = this.tr || (this.tr = { f: null, z: 0, k: 0, r: new Float32Array(2048) }), k = f.chiave(); if (T.f !== f || T.z !== z || T.k !== k) { T.f = f; T.z = z; T.k = k; T.r.fill(0); }
+    const i = Math.min(2047, Math.floor(t * 325.94932345)); return T.r[i] || (T.r[i] = f((i + 0.5) / 325.94932345, z));
+  }
   // il punto (x, y) del piano di taglio alla quota z sta nel tronco (e non in un cuneo già tolto)?
   solid(x, y, z = this.z) {
     if (this.phi) { const E = this.E, X = E[0] * x + E[3] * y, Y = E[1] * x + E[4] * y; z += E[2] * x + E[5] * y; x = X; y = Y; }
@@ -596,7 +610,7 @@ export class Saw {
     if (r2 >= this.rIn2) {
       let t = Math.atan2(y, x);
       if (t < 0) t += 2 * Math.PI;
-      if (Math.sqrt(r2) >= this.prof(t, z)) return false;
+      if (Math.sqrt(r2) >= this.raggio(t, z)) return false;
     }
     for (const v of this.voids) if (inVoid(v, x, y, z)) return false;
     return true;
@@ -724,6 +738,7 @@ export class Saw {
   }
   // c'è legno intero in (x, y) nel piano di taglio corrente?
   wood(x, y) {
+    if (LOG.lato < 0) x = -x;
     if (this.slot) return this.slot.wood(x, y);
     if (this.isGone) return false;
     return this.solid(x, y);
@@ -759,7 +774,7 @@ export class Saw {
       const w = W[i];
       w.con = this.wood(w.x + w.nx * dlt, w.y + w.ny * dlt) || this.wood(w.x, w.y);
       w.act = false; w.h = 1;
-      if (w.con) { n++; if (hard) { const k = this.slot.index(w.x + w.nx * dlt, w.y + w.ny * dlt); if (k >= 0) w.h = 1 + kN * hard[k]; } }
+      if (w.con) { n++; if (hard) { const k = this.slot.index(LOG.lato * (w.x + w.nx * dlt), w.y + w.ny * dlt); if (k >= 0) w.h = 1 + kN * hard[k]; } }
     }
     // Eulero implicito: (M/dt + smorzamento + rigidezza·dt + legno) q = M/dt q_prima + forze delle mani
     // massa col baricentro fuori dai ramponi (c nel piano di taglio): [M 0 -M cy; 0 M M cx; -M cy M cx I]
@@ -929,14 +944,28 @@ export class Saw {
     for (const w of this.W) if (this.radial(w.x, w.y) < R) return true;
     return false;
   }
-  // gira il piano della barra attorno alla sua direzione; la motosega resta alla stessa distanza dal fusto
+  // quanto la barra è dentro un taglio (m oltre la corteccia). Zero se al fusto è solo appoggiata: lì si può alzare, abbassare e inclinare
+  incassata() {
+    const s = this.slot; if (!s || !(s.cutIn > 0)) return 0;
+    let q = 1e9; for (const w of this.W) q = Math.min(q, this.radial(w.x, w.y));
+    return Math.max(0, this.r - q);
+  }
+  // Gira il piano della barra attorno alla sua direzione; la motosega resta alla stessa distanza dal fusto. giro: di quanto si è spostata nel
+  // piano, sommato: chi la tiene (main.js) sposta con lei il punto dove la vuole, altrimenti finirebbe contro il fusto
   setPhi(phi) {
-    const psi = LOG.psi || 0, k = Math.cos(this.phi) / Math.cos(phi), c = Math.cos(psi), s = Math.sin(psi);
+    const psi = LOG.psi || 0, k = Math.cos(this.phi) / Math.cos(phi), c = Math.cos(psi), s = Math.sin(psi), x0 = this.x, y0 = this.y;
     const mv = (x, y) => { const l = x * c + y * s, t = (-x * s + y * c) * k; return [l * c - t * s, l * s + t * c]; };
     [this.x, this.y] = mv(this.x, this.y);
     if (this.A) this.A = mv(this.A[0], this.A[1]);
     this.phi = phi;
     this.E = phi ? planeBasis(psi, phi) : FLAT;
+    const g = this.giro || (this.giro = [0, 0]); g[0] += this.x - x0; g[1] += this.y - y0;
+  }
+  // tornando in piano il bordo di sotto della barra si riavvicina al fusto: se lo toccherebbe si scosta di lato quel tanto che basta
+  scosta() {
+    let q = 1e9; for (const w of this.W) q = Math.min(q, this.radial(w.x, w.y)); const d = this.r * 1.02 + 0.004 - q; if (!(d > 0)) return;
+    const psi = LOG.psi || 0, t = -this.x * Math.sin(psi) + this.y * Math.cos(psi), m = Math.min(d, 0.06) / Math.cos(this.phi) * (t < 0 ? -1 : 1), dx = -Math.sin(psi) * m, dy = Math.cos(psi) * m; if (Math.abs(t) < 0.4 * this.r) return;
+    this.x += dx; this.y += dy; if (this.A) { this.A[0] += dx; this.A[1] += dy; } const g = this.giro || (this.giro = [0, 0]); g[0] += dx; g[1] += dy;
   }
   tick(dt, u) {
     this.extraF = 0;
@@ -947,19 +976,10 @@ export class Saw {
     this.zBlocked = false;
     if (LOG.vertical) {
       const want = u.phi || 0, off = Math.abs(want - this.phi) > 1e-4;
-      if (this.inLog()) {
-        // a un dito dalla corteccia, ma non ancora dentro, l'inclinazione si può cambiare finché la barra non tocca il fusto
-        let ok = false;
-        if (off && !this.deep()) {
-          const was = this.phi;
-          this.setPhi(was + clamp(want - was, -1.5 * dt, 1.5 * dt));
-          F = this.frame(); this.place(F);
-          if (this.deep()) { this.setPhi(was); F = this.frame(); this.place(F); } else ok = true;
-        }
-        this.zBlocked = (off && !ok) || (u.zT != null && Math.abs(u.zT - this.z) > 3 * KH && !ok);
-      }
+      // dentro un taglio no; appoggiata alla corteccia o accanto al fusto sì: altezza e inclinazione si cambiano
+      if (this.incassata() > 0.006) this.zBlocked = off || (u.zT != null && Math.abs(u.zT - this.z) > 3 * KH);
       else {
-        if (off) { const [ph, v] = verso(this.phi, want, this.vphi || 0, PHIv * (u.bra ? clamp(Math.min(...u.bra.map((b) => b.s)) / 0.06, 0.2, 1) : 1), PHIa, dt); this.vphi = v; this.setPhi(ph); }
+        if (off) { const [ph, v] = verso(this.phi, want, this.vphi || 0, PHIv * (u.bra ? clamp(Math.min(...u.bra.map((b) => b.s)) / 0.06, 0.2, 1) : 1), PHIa, dt); this.vphi = v; this.setPhi(ph); F = this.frame(); this.place(F); this.scosta(); }
         else if (this.phi) this.E = planeBasis(LOG.psi || 0, this.phi);
         if (u.zT != null) [this.z, this.vz] = verso(this.z, u.zT, this.vz || 0, armsZ(u.bra, u.zT - this.z, Zv), Za, dt);
         F = this.frame();
@@ -1041,6 +1061,9 @@ export class Saw {
       const eased = easy * Math.min(this.lean, 1 / jm);
       Px = OP.Fmax * jx * (brace ? this.ease : 1) * eased;
       Py = OP.Fmax * jy * (brace ? this.ease : 1) * eased;
+      // Con tanto legno sotto la barra la catena tira la motosega contro il tronco più di quanto si spinge (fino a 170 N su un metro): per arretrare
+      // seguendone la curva chi taglia ci si mette col peso e trattiene quella trazione (u.tira), fin dove la presa regge
+      if (u.tira && this.contact && !brace) { const h = Math.min(OP.Fhold, this.Fc); Px -= h * ca; Py -= h * sa; }
     }
     // le mani spingono al massimo con 120 N, ma per trattenere (per esempio la catena che tira la motosega verso il
     // tronco) tengono un po' di più, fino a 150 N: quando la catena tira più forte la motosega arriva ai ramponi (stima)
@@ -1309,7 +1332,7 @@ export class Saw {
         this.cuts.push(this.slot);
         this.cuts.sort((a, b) => a.z - b.z);
       }
-      if (this.slot && !this.slot.sep) removed = this.slot.fill(this.poly(F), this.a, this.clk = (this.clk || 0) + dt);
+      if (this.slot && !this.slot.sep) removed = LOG.lato < 0 ? this.slot.fill(this.poly(F).map(([x, y]) => [-x, y]), Math.PI - this.a, this.clk = (this.clk || 0) + dt) : this.slot.fill(this.poly(F), this.a, this.clk = (this.clk || 0) + dt);
     }
     // forze di taglio sulla catena e trucioli (volume, spessore, punto in cui la catena esce dal legno)
     let Fc = 0, Fn = 0, vol = 0, vn = 0, dsum = 0, Lsum = 0, Fr = 0;
@@ -1335,6 +1358,7 @@ export class Saw {
     // parte dello sforzo dovuta ai nodi, e parte dei trucioli che viene da lì
     this.knot = Fc > 0 ? Fn / Fc : 0; this.knotV = vol > 0 ? vn / vol : 0;
     if (this.slot && Lsum > 0) this.slot.adv += 1e3 * vol / (SAW.kerf * Lsum);
+    if (this.slot && vol > 0) this.slot.lati |= LOG.lato > 0 ? 1 : 2; // da che parti è stato tagliato
     this.d0 = vol > 0 ? dsum / vol : 0;
     this.contact = this.touch && run && Fc > 0;
     this.drive(dt, th, Fc);
@@ -1357,7 +1381,9 @@ export class Saw {
         // tronco retto da tutte e due le parti col cuneo in cima al taglio: in alto le facce premono sul cuneo, in basso la striscia rimasta è
         // solo tirata (forza = momento / distanza dal cuneo) e tiene fin quasi all'ultima fibra. Altrimenti si piega da sola
         const sag = !LOG.vertical && M > 0 && slot.wedge && lig.top < -0.6 * this.r;
-        const sigma = lig.A > 0 ? sag ? Math.abs(M) / (1.7 * this.r) / lig.A : Math.abs(M) * c / Math.max(lig.I, 1e-18) : Infinity;
+        // due tagli dalle due parti non combaciano mai: la striscia fra i due è tirata di sbieco e si piega (3 mm di scarto, stima), quindi cede prima
+        const alta = Math.max(1e-3, lig.top - lig.bot), ecc = sag && slot.lati === 3 ? 1 + 6 * 0.003 / Math.max(5e-4, Math.min(alta, lig.A / alta)) : 1;
+        const sigma = lig.A > 0 ? sag ? ecc * Math.abs(M) / (1.7 * this.r) / lig.A : Math.abs(M) * c / Math.max(lig.I, 1e-18) : Infinity;
         // pianta, taglio inclinato: il peso spinge il fusto giù lungo il piano, meno l'attrito (0,4). La striscia rimasta
         // cede di taglio (~1/3 della resistenza a flessione, stima); sotto mezzo cm² si strappa comunque
         const slip = LOG.vertical && slot.tilted && lig.A < Math.max(5e-5, (this.treeW || 0) * (Math.sin(Math.abs(slot.phi)) - 0.4 * Math.cos(slot.phi)) / (this.sp.mor / 3));
@@ -1368,7 +1394,7 @@ export class Saw {
         if (sigma >= (hang ? 0.8 : 1.5) * this.sp.mor || lig.A <= 0 || slip) {
           // Mc: momento plastico della striscia rimasta; A: la sua area
           slot.fold = hang ? { y: lig.yc, t: Math.max(1e-3, lig.top - lig.bot), M: Math.abs(M) * Math.max(1, 1.5 * this.sp.mor / sigma), A: lig.A } : null;
-          this.torn = slot.torn = lig.A > 0 ? (lig.top - lig.bot) * 1e3 : 0;
+          this.torn = slot.torn = lig.A > 0 ? Math.min(lig.top - lig.bot, lig.A / Math.max(1e-3, lig.top - lig.bot)) * 1e3 : 0; // spessore: una striscia in piedi (taglio dai due lati) è alta ma sottile
           slot.tear();
           slot.breakM = M;
           this.breakNow = true;
@@ -1396,7 +1422,7 @@ export class Saw {
         if (pen > best && g > 1e-6) { best = pen; nx = gx / g; ny = gy / g; hx = px; hy = py; }
         continue;
       }
-      let t = Math.atan2(Y, X);
+      let t = Math.atan2(Y, LOG.lato * X);
       if (t < 0) t += 2 * Math.PI;
       const pen = this.prof(t, this.z) - d;
       if (pen > best && d > 1e-9) { best = pen; nx = X / d; ny = Y / d; hx = px; hy = py; }
@@ -1433,13 +1459,18 @@ export class Saw {
   // celle di legno intero sotto l'inviluppo dei denti
   overlap(F) {
     if (!this.inLog()) return 0;
-    const P = this.poly(F), hc = this.hc;
+    // ferma, non si ricalcola
+    const s = this.slot, K = [F.ox, F.oy, F.c, F.s, this.z, this.phi, this.psi || 0, LOG.lato, s ? s.ver : -1, s ? s.z : 0, this.voids.length, this.above ? 1 : 0, this.isGone ? 1 : 0, this.r, this.prof.chiave ? this.prof.chiave() : 0], M = this.sovra; if (M && this.prof.chiave && M.s === s && M.K.every((v, i) => v === K[i])) return M.n;
+    const n = this.conta(F); this.sovra = { K, s, n }; return n;
+  }
+  conta(F) {
+    const P = this.poly(F), hc = this.hc, R2 = this.phi ? 1e9 : this.rOut2;
     let y0 = 1e9, y1 = -1e9, n = 0;
     for (const p of P) { y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
     y0 = Math.max(y0, -this.G);
     y1 = Math.min(y1, this.G);
     for (let y = y0 + hc / 2; y < y1; y += hc) {
-      let xl = 1e9, xr = -1e9;
+      if (y * y >= R2) continue; let xl = 1e9, xr = -1e9;
       for (let e = 0; e < P.length; e++) {
         const a = P[e], b = P[(e + 1) % P.length];
         if ((a[1] - y) * (b[1] - y) > 0 || a[1] === b[1]) continue;
@@ -1447,7 +1478,8 @@ export class Saw {
         xl = Math.min(xl, x);
         xr = Math.max(xr, x);
       }
-      for (let x = Math.max(xl, -this.G) + hc / 2; x < Math.min(xr, this.G); x += hc) if (this.wood(x, y)) n++;
+      const xm = Math.min(this.G, Math.sqrt(R2 - y * y)), x0 = Math.max(xl, -this.G) + hc / 2; // fuori dal tronco non c'è niente da contare
+      for (let x = x0 + Math.max(0, Math.floor((-xm - x0) / hc)) * hc; x < Math.min(xr, xm); x += hc) if (this.wood(x, y)) n++;
     }
     return n;
   }

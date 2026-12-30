@@ -540,8 +540,8 @@ void main() {
     const Ad = 0.015 * this.dustVol * 3 / (4 * 25e-6);
     // se la catena corre verso il corpo (taglio col tratto di sotto) la polvere esce col getto dall'apertura del carter
     // (pianta in piedi: la posa della motosega è nel sistema del tronco, il getto nel mondo; (x, y, z) -> (x, z, -y))
-    const Sp = this.pose, ca = Sp ? Math.cos(Sp.a) : 1, sa = Sp ? Math.sin(Sp.a) : 0, vt = this.vert, T = this.T;
-    const toBody = Sp && (vt ? -ca * (T[0] * dir.x + T[1] * dir.y + T[2] * dir.z) - sa * (T[3] * dir.x + T[4] * dir.y + T[5] * dir.z) : dir.x * -ca + dir.y * -sa) > 0.7;
+    const Sp = this.pose, ca = Sp ? Math.cos(Sp.a) : 1, sa = Sp ? Math.sin(Sp.a) : 0, vt = this.vert, T = this.T, L = !vt && Sp && Sp.l < 0 ? -1 : 1;
+    const toBody = Sp && (vt ? -ca * (T[0] * dir.x + T[1] * dir.y + T[2] * dir.z) - sa * (T[3] * dir.x + T[4] * dir.y + T[5] * dir.z) : dir.x * -ca * L + dir.y * -sa) > 0.7;
     const v = this.v, nrm = this.nrm.crossVectors(side, dir).normalize();
     for (let i = 0; i < nd; i++) {
       const g2 = (rand() + rand() - 1) * 0.55, sz = 0.02 + 0.025 * rand(), sz2 = 0.02 + 0.025 * rand();
@@ -550,7 +550,7 @@ void main() {
         const vx = -sp * Math.cos(fi) * Math.cos(psi), vy = -sp * Math.sin(fi);
         const lx = Sp.x + OUT.x * ca - OUT.y * sa, ly = Sp.y + OUT.x * sa + OUT.y * ca, lz = Sp.z + 0.03, wx = vx * ca - vy * sa, wy = vx * sa + vy * ca, wz = sp * Math.cos(fi) * Math.sin(psi);
         if (vt) this.add(T[0] * lx + T[3] * ly + T[6] * lz, T[1] * lx + T[4] * ly + T[7] * lz + this.T0, T[2] * lx + T[5] * ly + T[8] * lz, T[0] * wx + T[3] * wy + T[6] * wz, T[1] * wx + T[4] * wy + T[7] * wz, T[2] * wx + T[5] * wy + T[8] * wz, sz, sz2, 1e-4, rho, Ad * (0.6 + 0.8 * rand()), true);
-        else this.add(lx, ly, lz, wx, wy, wz, sz, sz2, 1e-4, rho, Ad * (0.6 + 0.8 * rand()), true);
+        else this.add(L < 0 ? 2 * Sp.x - lx : lx, ly, L < 0 ? 2 * Sp.z - lz : lz, L * wx, wy, L * wz, sz, sz2, 1e-4, rho, Ad * (0.6 + 0.8 * rand()), true);
       } else {
         v.copy(dir).addScaledVector(nrm, g2).addScaledVector(side, (rand() - 0.5) * 0.5).normalize().multiplyScalar(speed * (0.2 + 0.25 * rand()));
         const r = 0.01 * rand();
@@ -558,12 +558,13 @@ void main() {
       }
     }
   }
-  // env.log: { cy, r, z0, z1, zCut }; env.saw: { x, y, z, a } (posizione dei ramponi e inclinazione)
+  // env.log: { cy, r, z0, z1, zCut }; env.saw: { x, y, z, a, l } (posizione dei ramponi e inclinazione; l -1: chi taglia sta dall'altra parte del
+  // tronco coricato, con la barra verso le x negative)
   step(dt, env) {
     const log = env.log, saw = env.saw, ca = Math.cos(saw.a), sa = Math.sin(saw.a);
     this.pose = saw;
     this.vert = !!env.vertical;
-    const vt = this.vert, trunk = env.trunk, body = env.body && env.body.n ? env.body : null;
+    const vt = this.vert, trunk = env.trunk, body = env.body && env.body.n ? env.body : null, volta = !vt && saw.l < 0, sx = volta ? -saw.x : saw.x, sz = volta ? -saw.z : saw.z;
     // pianta: righe = assi del piano della barra (ex, ey, normale) nel mondo; origine sull'asse del fusto a quota T0
     if (vt) { const E = env.E; this.T = [E[0], E[2], -E[1], E[3], E[5], -E[4], E[6], E[8], -E[7]]; this.T0 = env.z; }
     const T = this.T, T0 = this.T0;
@@ -615,10 +616,12 @@ void main() {
         a = vx; b = vy; c = vz;
         vx = T[0] * a + T[1] * b + T[2] * c; vy = T[3] * a + T[4] * b + T[5] * c; vz = T[6] * a + T[7] * b + T[8] * c;
       }
+      // tagliando dall'altra parte del tronco la motosega è girata di mezzo giro: si gira anche il truciolo, e poi si torna indietro
+      const gir = volta && this.defl[i] < 2; if (gir) { ox = -ox; oz = -oz; x = -x; z = -z; vx = -vx; vz = -vz; }
       if (this.defl[i] < 2) {
-        const ax = ox - saw.x, ay = oy - saw.y, bx2 = x - saw.x, by2 = y - saw.y;
-        const Ax = ax * ca + ay * sa, Ay = -ax * sa + ay * ca, Az = oz - saw.z;
-        const Bx = bx2 * ca + by2 * sa, By = -bx2 * sa + by2 * ca, Bz = z - saw.z;
+        const ax = ox - sx, ay = oy - saw.y, bx2 = x - sx, by2 = y - saw.y;
+        const Ax = ax * ca + ay * sa, Ay = -ax * sa + ay * ca, Az = oz - sz;
+        const Bx = bx2 * ca + by2 * sa, By = -bx2 * sa + by2 * ca, Bz = z - sz;
         // scarta subito chi resta lontano dal corpo (scatola allargata)
         const far = (Ax < BODY.x0 && Bx < BODY.x0) || (Ax > BODY.x1 && Bx > BODY.x1) || (Ay > BODY.y1 && By > BODY.y1) || (Ay < BODY.y0 && By < BODY.y0) || (Az < BODY.z0 && Bz < BODY.z0) || (Az > BODY.z1 && Bz > BODY.z1);
         if (!far && !inBody(Ax, Ay, Az)) {
@@ -636,7 +639,7 @@ void main() {
               const sp2 = Math.sqrt(vx * vx + vy * vy + vz * vz) * (0.5 + 0.3 * rand()), fi = (15 + 25 * rand()) * Math.PI / 180, psi = ((rand() + rand() - 1) * 25 + 8) * Math.PI / 180;
               const lx = -sp2 * Math.cos(fi) * Math.cos(psi), ly = -sp2 * Math.sin(fi);
               const e1 = (rand() - 0.5) * 0.05, e2 = -0.02 * rand();
-              x = saw.x + (e1 + OUT.x) * ca - (e2 + OUT.y) * sa; y = saw.y + (e1 + OUT.x) * sa + (e2 + OUT.y) * ca; z = saw.z + 0.03 + (rand() - 0.5) * 0.03;
+              x = sx + (e1 + OUT.x) * ca - (e2 + OUT.y) * sa; y = saw.y + (e1 + OUT.x) * sa + (e2 + OUT.y) * ca; z = sz + 0.03 + (rand() - 0.5) * 0.03;
               vx = lx * ca - ly * sa; vy = lx * sa + ly * ca; vz = sp2 * Math.cos(fi) * Math.sin(psi);
               this.defl[i] = 2;
             } else {
@@ -655,12 +658,13 @@ void main() {
                 const sp2 = Math.sqrt(vx * vx + vy * vy + vz * vz);
                 vx = vx * 0.75 + (rand() - 0.5) * 0.3 * sp2; vy = vy * 0.75 + (rand() - 0.5) * 0.3 * sp2; vz = vz * 0.75 + (rand() - 0.5) * 0.3 * sp2;
               }
-              x = saw.x + px * ca - py * sa + wx * 2e-3; y = saw.y + px * sa + py * ca + wy * 2e-3; z = saw.z + pz + nz * 2e-3;
+              x = sx + px * ca - py * sa + wx * 2e-3; y = saw.y + px * sa + py * ca + wy * 2e-3; z = sz + pz + nz * 2e-3;
               this.defl[i]++;
             }
           }
         }
       }
+      if (gir) { x = -x; z = -z; vx = -vx; vz = -vz; }
       if (loc) {
         let a = x, b = y, c = z;
         x = T[0] * a + T[3] * b + T[6] * c; y = T[1] * a + T[4] * b + T[7] * c + T0; z = T[2] * a + T[5] * b + T[8] * c;
