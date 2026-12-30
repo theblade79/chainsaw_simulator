@@ -91,15 +91,17 @@ export class Avviamento {
       // al minimo o a gas bloccato a metà; a freddo borbotta
       c.passo(dt, null); c.ev.length = 0; c.w = Math.max(c.w, 90); const blip = this.ph === 'gas' ? ease(this.t / 0.16) * (1 - ease((this.t - 0.3) / 0.75)) : 0, base = c.leva === 'mezza' && this.ph === 'via' ? 4600 : 2800, to = mix(base, 8600, blip) * (1 + 0.05 * (1 - c.T) * Math.sin(this.t * 23) * Math.sin(this.t * 7.3)); this.ne += (to - this.ne) * (1 - Math.exp(-dt * (to > this.ne ? 11 : 5))); this.th = this.ph === 'gas' ? blip : c.leva === 'mezza' ? 0.4 : 0; this.voce = 1;
       if (this.ph === 'via' && (this.t > (c.leva === 'mezza' ? 6 : 1.6))) this.gas();
-      if (this.ph === 'gas' && this.t > (x.oper.on ? 1.0 : 1.1)) this.next('su');
-    } else if (this.ph === 'su') { c.passo(dt, null); c.ev.length = 0; this.ne += (2800 - this.ne) * (1 - Math.exp(-dt * 5)); this.th = 0; this.voce = 1; if (this.t > 0.75 && !this.uscita) { this.uscita = true; x.finito(); } } else if (this.ph === 'giu') { if (this.t > 0.95) this.next('mette'); } else if (this.ph === 'mette' && this.t > 0.6) this.next('pronto');
+      // scesa al minimo toglie il freno, sempre con la sinistra, e solo dopo la solleva
+      if (this.ph === 'gas' && this.t > 0.85 && x.freno.on() && !x.freno.fa()) x.freno.togli();
+      if (this.ph === 'gas' && this.t > (x.oper.on ? 1.0 : 1.1) && !x.freno.on() && !x.freno.fa()) this.next('su');
+    } else if (this.ph === 'su') { c.passo(dt, null); c.ev.length = 0; this.ne += (2800 - this.ne) * (1 - Math.exp(-dt * 5)); this.th = 0; this.voce = 1; if (this.t > 0.75 && !this.uscita) { this.uscita = true; x.finito(); } } else if (this.ph === 'giu') { if (this.t > 0.2 && !x.freno.on() && !x.freno.fa()) x.freno.metti(); if (this.t > 0.95) this.next('mette'); } else if (this.ph === 'mette' && this.t > 0.6) this.next('pronto');
     this.segna(); if (this.ph !== 'su') this.uscita = false; if (this.parla > 0 && (this.parla -= dt) <= 0) this.consiglio(true);
     // motosega: si inclina un poco sotto lo strappo, trema quando gira
     const lift = this.ph === 'giu' ? 1 - ease(this.t / 0.9) : this.ph === 'su' ? ease(this.t / 0.75) : 0; this.alza(lift, this.saw); const F = this.ph === 'pronto' ? c.F : 0; this.ka = (this.ka || 0) + (F / 320 - (this.ka || 0)) * Math.min(1, dt * 18);
     const j = this.ne > 700 ? 2.2e-4 * (1 + this.th) : 0, r = () => (Math.random() - 0.5) * 2 * j; this.saw.multiply(_m.makeRotationX(0.03 * this.ka)); if (j) this.saw.premultiply(_m.makeTranslation(r(), r(), r()));
   }
   // un colpetto di gas: la leva scatta su marcia
-  gas() { if (this.ph !== 'via') return; this.leva2('marcia'); this.next('gas'); this.x.tocco(60); this.say('Al minimo: la riprende in mano', 3); }
+  gas() { if (this.ph !== 'via') return; this.leva2('marcia'); this.next('gas'); this.x.tocco(60); this.say('Al minimo: toglie il freno e la riprende in mano', 4); }
   leva2(l) { this.c.leva = l; document.querySelectorAll('#avvLev button').forEach((b) => b.classList.toggle('on', b.dataset.l === l)); }
   // dove andrebbe messa la leva adesso: quel bottone ha il bordo arancione
   suggerita() { const c = this.c, l = c.leva; return c.ingolfato || l === 'stop' && c.T > 0.35 ? 'marcia' : c.T > 0.35 ? (l === 'chiusa' ? 'mezza' : l) : this.pop ? 'mezza' : 'chiusa'; }

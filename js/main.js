@@ -9,6 +9,7 @@ import { Sawdust, SHADE, chipPatch, corpoMoto } from './sawdust.js';
 import { Fumo } from './fumo.js';
 import { Avviamento } from './avviamento.js';
 import { SCINTILLA } from './cordino.js';
+import { Freno } from './freno.js';
 import { Crollo } from './crollo.js';
 import { noiseTile, VN_GLSL, VN_NZ, FBM_NZ, skyTurn } from './luce.js';
 import { TreeFall, section, sweep } from './fall.js';
@@ -435,7 +436,7 @@ function shaded(m, onSaw = false) {
     if (onSaw) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aoM; varying float vAoM;').replace('#include <begin_vertex>', '#include <begin_vertex>\n  vAoM = aoM;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>' + (onSaw ? '\nuniform float aoMK; varying float vAoM;' + LOGSH_GLSL : SAWSH_GLSL)).replace('#include <opaque_fragment>', `
   { vec3 wp0 = cameraPosition + inverseTransformDirection(-vViewPosition, viewMatrix) * length(vViewPosition), wn0 = inverseTransformDirection(normalize(vNormal) * (gl_FrontFacing ? 1.0 : 1.0), viewMatrix);
-    outgoingLight *= ${onSaw ? '(1.0 - aoMK * vAoM) * logShade' : 'sawShade'}(wp0, wn0); }
+    outgoingLight *= ${onSaw ? '(vAoM > 0.99 ? 0.08 : 1.0 - aoMK * vAoM) * logShade' : 'sawShade'}(wp0, wn0); }
 #include <opaque_fragment>`);
     if (VN_OLD.test(sh.fragmentShader)) { const q = sh.fragmentShader.includes('uniform sampler2D nz;'); sh.fragmentShader = sh.fragmentShader.replace(VN_OLD, q ? VN_NZ : VN_GLSL); if (!q) sh.uniforms.vnT = { value: noiseTile() }; }
   };
@@ -1031,9 +1032,9 @@ function operTick(dt, look) {
   barG.updateWorldMatrix(true, false);
   const J = flee ? null : tools.tick(dt, barG.matrixWorld), A = J || flee || !tree ? null : tools.lean(dt, LOG.vertical && tree.phase === 'su' && tree.help > 0 && rig.inLog(), rad, [tree.d0[0], -tree.d0[1]]);
   if (J && J.saw) { drawSaw(J.saw); barG.updateWorldMatrix(true, false); }
-  if (J && J.vert) oper.update(dt, barG, { vert: true, trunk: J.trunk, pose: J.pose, hands: J.hands, rigid: true, gaze: J.gaze, piedi: J.piedi, torci: J.torci, gas: rig.thEff || 0, cam: camera.position, look: camera.position });
-  else if (LOG.vertical) oper.update(dt, barG, { vert: true, trunk: { x: 0, z: 0, r: rad }, flee: !!flee, meta: meta(), pose: J ? J.pose : flee && flee.P, aim: J && J.aim, hands: J ? J.hands : flee ? flee.hands : A, rigid: !!(J && J.pose), gaze: J ? J.gaze : flee && flee.gaze, gas: rig.thEff || 0, cam: camera.position, look: flee || J ? camera.position : look });
-  else oper.update(dt, barG, { meta: meta(), pose: J && J.pose, hands: J && J.hands, gaze: J && J.gaze, r: pz ? rig.r : rad, wall: LOG.scene === 'cavalletto' ? -0.43 : -(pz ? rig.r : rad) - 0.06, gas: rig.thEff || 0, cam: camera.position, look });
+  if (J && J.vert) oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, vert: true, trunk: J.trunk, pose: J.pose, hands: J.hands, rigid: true, gaze: J.gaze, piedi: J.piedi, torci: J.torci, gas: rig.thEff || 0, cam: camera.position, look: camera.position });
+  else if (LOG.vertical) oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, vert: true, trunk: { x: 0, z: 0, r: rad }, flee: !!flee, meta: meta(), pose: J ? J.pose : flee && flee.P, aim: J && J.aim, hands: J ? J.hands : flee ? flee.hands : A, rigid: !!(J && J.pose), gaze: J ? J.gaze : flee && flee.gaze, gas: rig.thEff || 0, cam: camera.position, look: flee || J ? camera.position : look });
+  else oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, meta: meta(), pose: J && J.pose, hands: J && J.hands, gaze: J && J.gaze, r: pz ? rig.r : rad, wall: LOG.scene === 'cavalletto' ? -0.43 : -(pz ? rig.r : rad) - 0.06, gas: rig.thEff || 0, cam: camera.position, look });
   tools.after(flee && flee.tool, dt, camera.position); if (zeppe.length) zeppeTick(dt);
 }
 
@@ -1893,7 +1894,7 @@ function reset() {
   frameG.rotation.x = LOG.vertical ? -Math.PI / 2 : 0;
   LOG.cy = cy;
   zTarget = clamp2(zTarget, zMin(), zMax());
-  rig = new Saw(diameter, kind, profile(kind, rad), zTarget, rad * logShape.max + 0.004, rad * logShape.min - BARK[kind].ring - 0.004); rig.nodi = nodiDi; reachZ = null; if (!acceso) { rig.off = true; rig.ne = 0; }
+  rig = new Saw(diameter, kind, profile(kind, rad), zTarget, rad * logShape.max + 0.004, rad * logShape.min - BARK[kind].ring - 0.004); rig.nodi = nodiDi; reachZ = null; freno.poni(false); if (!acceso) { rig.off = true; rig.ne = 0; }
   // pianta: chi taglia parte dal lato psi = 0, barra parallela al fusto e accanto a lui
   tree = flee = shoveTh = camSpot = null; if (lav) lav.reset(); tools.clear(); clearZeppe(); camAuto = camHigh = 0; camWant = false; fallTime = 0;
   // Pendenza della pianta, dal menu PENDE (0 dritta, con fino a 1° a caso; 1 in avanti, cioè verso il lato da cui parte
@@ -2152,7 +2153,7 @@ async function startPz() {
   tree = camSpot = null; if (lav) lav.reset(); tools.clear(); clearZeppe(); camAuto = camHigh = 0; camWant = false; logOff = 0; slidePending = slide = null; crollo = null;
   LOG.start = 0.35 - (H - 0.2 - hE); LOG.end = 0.35; LOG.rAt = pzR; LOG.lying = () => false; LOG.supports = [pz.zC, 0.29];
   frameG.rotation.x = 0; fallG.matrix.identity(); fallG.matrixWorldNeedsUpdate = true;
-  zTarget = 0.35 + pz.foot - 1; rig = new Saw(2 * rad * 100, kind, pzProf(kind), zTarget, rad * logShape.max + 0.004, rad * logShape.min - BARK[kind].ring - 0.004); rig.nodi = nodiDi;
+  zTarget = 0.35 + pz.foot - 1; rig = new Saw(2 * rad * 100, kind, pzProf(kind), zTarget, rad * logShape.max + 0.004, rad * logShape.min - BARK[kind].ring - 0.004); rig.nodi = nodiDi; freno.poni(false);
   rig.setR(pzR(zTarget)); rig.y = rig.r + 0.09; cy = LOG.cy = pzAxis({ z0: LOG.start, z1: LOG.end }, zTarget);
   setLean(0, 0); psiTarget = 0; incTarget = 0; step3 = null; aTarget = 0; elapsed = 0; throttle = 0;
   maskAtlas(rig.N, rig.G);
@@ -2391,13 +2392,16 @@ function updateAudio(dt) {
   woodMix += ((rig.touch ? 1 : 0) - woodMix) * Math.min(1, dt * 8);
   const idle = 1 - ss(3800, 5500, n), wl = ss(0.25, 0.85, L), lug = (1 - ss(5600, 7200, nq)) * woodMix, rest = f * wl * (1 - lug);
   const w = [(1 - f) * idle, (1 - f) * (1 - idle), f * (1 - wl), rest * cutMix, rest * (1 - cutMix), f * wl * lug];
+  // Il minimo si sente: nel video vero ("$1,600 Chainsaw", fine di un taglio) sta 15 dB sotto il taglio e poi la registrazione lo alza ancora; qui
+  // stava 24 dB sotto e dal telefono sembrava che il motore si fosse spento. Sale in mezzo secondo, come fanno la videocamera e l'orecchio
+  const qm = w[0] > 0.5 ? 1 : 0; minG += (qm - minG) * Math.min(1, dt * (qm ? 2.2 : 14)); w[0] *= 10 ** (MINIMO * minG);
   if (bass) bass.gain.setTargetAtTime(9 * L * woodMix, actx.currentTime, 0.08);
   // andando al verricello la motosega resta a terra spenta; il motore del verricello è un piccolo quattro tempi
   sawV += ((lav && lav.win.away() ? 0 : 1) - sawV) * Math.min(1, dt * 3); engine.port.postMessage({ type: 'stato', rpm: n, w, rq: n * (1 + (q0 - 1) * ss(4000, 7000, n)), vol: sawV * MOTO[motoId].volume * (rig.off && !(avv.on && avv.voce > 0) ? rig.ne > 500 && !avv.on ? 0.6 : 0 : 1), k: MOTO[motoId].suono });
   const q = winM; q.on += (q.to - q.on) * Math.min(1, dt * 6); if (!q.node && q.to > 0 && audioData) { q.node = new AudioWorkletNode(actx, 'motore', { numberOfInputs: 0, outputChannelCount: [1] }); q.node.port.postMessage(audioData); const f = actx.createBiquadFilter(), g = actx.createGain(); f.type = 'lowpass'; f.frequency.value = 2100; g.gain.value = 0.6; q.node.connect(f).connect(g).connect(master); }
   if (q.node) { const r = Math.max(0, (q.on - 0.25) / 0.75); q.node.port.postMessage({ type: 'stato', rpm: 1750 + 1500 * r * (1 - 0.22 * q.load), w: [1 - 0.55 * r * q.load, 0, 0, 0, 0, 0.55 * r * q.load], vol: Math.min(1, q.on * 2.2) * (0.5 + 0.5 * r) }); }
 }
-const winM = { on: 0, to: 0, load: 0, node: null }; let sawV = 1, audioData = null;
+const winM = { on: 0, to: 0, load: 0, node: null }, MINIMO = 1; let sawV = 1, audioData = null, minG = 1; // MINIMO: 1 = +10 dB
 $('#audio').onclick = async () => {
   if (!actx) await startAudio();
   actx.resume();
@@ -2717,7 +2721,7 @@ let pulling = false;
 // ---- peso e motore che si vedono: l'appoggio sul legno (colpo, scossa) e il tremolio del motore. Dove il telefono non può
 // vibrare (iPhone) il tremolio e i bassi sono più forti, così lo sforzo si vede e si sente
 const noBuzz = typeof navigator.vibrate !== 'function' && navigator.maxTouchPoints > 0;
-let jolt = 0, joltT = 9, caught = false;
+let jolt = 0, joltT = 9, caught = false, finito = null, finitoAuto = false; // finito: secondi dal distacco, mentre il taglio automatico riporta su la motosega
 function touchDown() {
   if (!rig.hit) return;
   const v = rig.hit; rig.hit = 0;
@@ -3591,7 +3595,7 @@ function treeAuto(dt, u) {
   Object.assign(u, { aT: LOG.psi, jx: 0, jy: 0, soft: false });
   aTarget = 0;
   if (tree && tree.phase !== 'su') { if (rig.inLog() || lat < r + 0.15) { u.jy = 1; u.soft = true; } else stop(); return; }
-  if (tools.busy) { u.soft = true; return; } // sta battendo il cuneo: la motosega aspetta
+  if (tools.busy || rig.brake) { u.soft = true; if (rig.brake) Object.assign(u, { jx: 0, jy: 0, live: 0 }); return; } // sta battendo il cuneo o togliendo il freno: la motosega aspetta
   if (!step3 && !carryHome(dt, u, along, lat)) return;
   if (!step3) {
     const b = baseCut(), f = b && b.front(d);
@@ -3775,17 +3779,35 @@ function toolCut(fn) { const f = $('#fade'); f.classList.add('on'); setTimeout((
 // punto del fusto anche mentre è inclinato: q in avanti (verso la caduta), l lungo il fusto dal taglio
 const treePt = (q, l) => { const T = tree, p = T.at(q, l), d = T.d, o = T.org; return fromLog(o[0] + d[0] * p[0], o[1] + d[1] * p[0], p[1]); };
 let camSpot = null; // dove sta la telecamera mentre la pianta cade, se c'è chi tira col verricello
+// Freno della catena: lo inserisce chi usa la motosega (tasto FRENO, rig.brakeM) o un contraccolpo (la fisica). Lo toglie sempre la sinistra
 let brakeT = 0;
+const freno = new Freno({ moto: () => moto, id: () => motoId, oper, tocco: () => { if (!rig.off) haptics.tick(); }, suono: (k) => {
+  // clac della leva: plastica dura e nastro d'acciaio; a inserirlo è più secco e più forte
+  const m = k === 'metti' ? 1 : 0.7; noise(0.035, 'bandpass', 2500, 1.6, 0.8 * m, 0.012); noise(0.08, 'bandpass', 820, 2.6, 0.75 * m, 0.03); thud(0.3 * m);
+} });
 function freeBrake() {
-  rig.brake = false; rig.kmax = 0; rig.kicked = false; brakeT = 0; finger.gas = 0;
+  const colpo = !rig.brakeM; rig.brake = rig.brakeM = false; rig.kmax = 0; rig.kicked = false; brakeT = 0; finger.gas = 0;
   if (fingerHeld()) fingerCatch();
-  haptics.tick(); knock(); doneMsg = 'Freno della catena tolto: puoi riprendere'; status(doneMsg); hintHold = 2;
+  if (avv.on) return; doneMsg = colpo ? 'Freno della catena tolto: puoi riprendere' : 'Freno tolto: la catena \u00E8 libera'; status(doneMsg); hintHold = 2;
+}
+const frenoOccupato = () => freno.fa || avv.on || moving || woodOn || tools.busy || !!flee;
+function frenoTasto() {
+  if (frenoOccupato()) return; closePanels();
+  if (freno.on) { setGas(0); stop(); freno.togli(freeBrake); return; }
+  setGas(0); stop(); autoLift = false; finger.gas = 0; doneMsg = 'Mette il freno: il polso spinge in avanti il paramano'; status(doneMsg); hintHold = 1;
+  freno.metti(() => { rig.brake = rig.brakeM = true; brakeT = 0; });
+}
+$('#frenoC button').onclick = frenoTasto;
+function frenoTick(dt) {
+  if (rig.brake && !freno.on && !(freno.gesto === 'metti')) freno.scatta(); // contraccolpo: la leva va in avanti da sola
+  freno.tick(dt);
+  const t = freno.on ? 'inserito' : 'libero', b = $('#frenoC b'); if (b.textContent !== t) { b.textContent = t; $('#frenoC').classList.toggle('su', freno.on); }
 }
 cut.onclick = () => {
   if (avv.on) { if (avv.ph === 'via') avv.gas(); else avv.salta(); return; }
   if (!acceso && !moving && !(tree && tree.phase !== 'su')) return accendi();
   // freno catena: si sblocca tirando indietro la protezione, a gas rilasciato
-  if (rig.brake) { freeBrake(); setGas(0); return stop(); }
+  if (rig.brake) { setGas(0); if (!freno.fa) freno.togli(freeBrake); return stop(); }
   // barra pizzicata in un tronco: un cuneo battuto nel taglio, dall'alto, lo riapre
   // pianta: si batte il cuneo dietro la barra o, se non c'è posto, si spinge il fusto quel tanto che basta per uscire
   if (canPz()) return startPz();
@@ -3824,7 +3846,7 @@ cut.onclick = () => {
 lav = new Lavoro({
   tree: () => tree, tools, group: frameG, wedge: tools.cuneo, get KH() { return KH; }, fromLog, toPx: (v) => toPx(v), ppm: () => planePx().up, port: () => camera.aspect < 1, H: () => TREE.H,
   tree0: () => LOG.vertical && !pz && !woodOn && !moving && !vacant && !arm.on && !flee && !auto && (tree && (tree.poised || tree.lodged) || camAuto < 0.3 && (!tree || tree.phase === 'su')),
-  on: () => operOn, wedgeTime: () => canWedge(), ready: () => oper.on && oper.ready && oper.live, brake: () => rig.brake, stop: () => { setGas(0); stop(); }, panels: () => closePanels(), press: () => cut.onclick(),
+  on: () => operOn, wedgeTime: () => canWedge(), ready: () => oper.on && oper.ready && oper.live, brake: () => freno.fa || rig.brake && !rig.brakeM, stop: () => { setGas(0); stop(); }, panels: () => closePanels(), press: () => cut.onclick(),
   // orlo del fusto all'angolo a, e quanto sporge la corteccia
   rimR: (a, z) => rad * radiusAt(a, z), relief: () => 0.4 * BARK[kind].relief,
   chain: () => rig.v || 0, bar: () => tree && rig.slot === tree.cut && rig.inLog() ? rig.W : null, barKey: () => tree && rig.slot === tree.cut && rig.inLog() ? [rig.x, rig.y, rig.a].map((v) => v.toFixed(3)).join() : '',
@@ -4260,10 +4282,11 @@ function avvSuono(k, v = 1, dopo = 0) {
     avvAudio.b.frequency.setTargetAtTime(700 + 800 * Math.min(3, v), actx.currentTime, 0.02); avvAudio.g.gain.setTargetAtTime(Math.min(0.075, 0.028 * v), actx.currentTime, 0.02);
   }
 }
-avv = new Avviamento({ tools, oper, scene, barG, moto: () => moto, scheda: () => MOTO[motoId], arm: () => ARM, posto: avvPosto, toPx: (v) => toPx(v), status: (t) => { status(t); hintHold = 0; }, suono: avvSuono, tocco: (ms) => haptics.colpo(ms), fumo, finito: () => avvFine() });
+avv = new Avviamento({ tools, oper, scene, barG, moto: () => moto, scheda: () => MOTO[motoId], arm: () => ARM, posto: avvPosto, toPx: (v) => toPx(v), status: (t) => { status(t); hintHold = 0; }, suono: avvSuono, tocco: (ms) => haptics.colpo(ms), fumo, finito: () => avvFine(),
+  freno: { on: () => freno.on, fa: () => freno.fa, metti: () => freno.metti(() => { rig.brake = rig.brakeM = true; }), togli: () => freno.togli(freeBrake) } });
 tools.avvio = avv;
 // motore acceso subito, senza cordino
-function accendiSubito() { acceso = true; if (rig) { rig.off = false; rig.ne = SAW.nIdle; } fumo.film = Math.max(fumo.film, 0.03); }
+function accendiSubito() { acceso = true; if (rig) { rig.off = false; rig.ne = SAW.nIdle; if (rig.brakeM) { rig.brake = rig.brakeM = false; freno.poni(false); } } fumo.film = Math.max(fumo.film, 0.03); }
 function accendi() {
   if (acceso || avv.on || motoBusy) return; if (pz || arm.on || woodOn || moving || !moto.maniglia) return accendiSubito();
   setGas(0); stop(); closePanels(); toolCut(() => { if (acceso || moving || avv.on) return; tools.drop(); finger.id = finger.tip = finger.T = null; Object.assign(avvV, { y: yaw, p: pitch, z: zoom, x: panX, h: panY }); avv.apri(clamp2(1 - fumo.cold, 0, 1)); drawSaw(avv.saw); barG.updateWorldMatrix(true, false); if (oper.on && oper.live) { tools.job = { kind: 'avvia', ph: 'avvia', t: 0 }; oper.place(avv.corpo(0).pose); } });
@@ -4408,7 +4431,9 @@ function tipGrab(e, s) {
 function fingerDrop() { finger.id = null; finger.T = null; holdHere(); if (finger.lift) liftFrom(); }
 function tipDrop() { finger.tip = null; if (finger.id != null) fingerAnchor(); }
 // taglio finito: chi taglia si aspetta il vuoto e trattiene la motosega. Riparte da lì, senza rincorrere il dito che premeva
-function fingerCatch() { if (finger.id != null) fingerAnchor(); if (finger.tip) tipAnchor(); holdHere(); finger.gas = 0; finger.block = 0; }
+// gas: per quanto resta aperto, se il dito è ancora giù. A taglio finito il motore, senza più legno, sale di giri: chi taglia lascia il
+// grilletto dopo sei decimi, poi scende da solo al minimo. Prima si chiudeva nell'istante del distacco e il rumore cadeva di colpo
+function fingerCatch(gas = 0) { if (finger.id != null) fingerAnchor(); if (finger.tip) tipAnchor(); holdHere(); finger.gas = acceso ? gas : 0; finger.block = 0; }
 // tasto in basso a destra tenuto premuto: il dito alza, abbassa e inclina invece di spostare. Funziona anche trascinando
 // il tasto stesso, con un dito solo
 function liftFrom() { const l = finger.lift, f = finger.id != null; l.x = f ? finger.x : l.bx; l.y = f ? finger.y : l.by; l.z = zTarget; l.inc = incTarget; l.a = rig.a - (LOG.psi || 0); l.at = null; l.my = false; holdHere(); }
@@ -4616,7 +4641,7 @@ let psiV = 0, camY = 0, last = performance.now(), ready = false, camFix = null, 
 let winT = 0;
 function frame(now) { requestAnimationFrame(frame); winT = performance.now(); step(now); }
 function step(now) {
-  if (!ready) return;
+  if (!ready || now <= last) return;
   watchSpeed(now - last); fluid(now - last);
   const dt = Math.min(0.1, (now - last) / 1e3);
   last = now;
@@ -4751,9 +4776,10 @@ function step(now) {
   else finger.gas = finger.on && F1 && pz ? Math.max(0, finger.gas - dt) : 0;
   // lo stesso coi joystick: con la catena già in moto nel legno il destro da solo tiene il gas (prima, lasciato il sinistro per girare la punta, si chiudeva)
   const keepR = R.id != null && throttle > 0.3 && (rig.touch || rig.contactBody || rig.deep());
-  const holding = !tools.busy && ((held2 && (!fingerHeld() || finger.gas > 0)) || (!fingerHeld() && finger.gas > 0) || keepR || kx || ky || ta || auto || autoLift);
+  const holding = !tools.busy && !freno.fa && !rig.brakeM && ((held2 && (!fingerHeld() || finger.gas > 0)) || (!fingerHeld() && finger.gas > 0) || keepR || kx || ky || ta || auto || (autoLift || finitoAuto && finito != null) && (finito == null || finito < 0.6));
+  if (finito != null && (finito += dt) > 0.6 && !autoLift) finito = null;
   if ((holding || (arm.on && arm.gas)) && !pz && document.querySelector('#drawer.open,.chip.open,#sensp:not([hidden])')) closePanels();
-  throttle += clamp2((holding || (arm.on && arm.gas) ? 1 : 0) - throttle, -dt * 8, dt * 8);
+  throttle += clamp2((holding || (arm.on && arm.gas && !freno.fa && !rig.brakeM) ? 1 : 0) - throttle, -dt * 8, dt * 8);
   u.th = throttle;
   if (arm.on) armTick(dt, u);
   // taglio della pianta spingendo solo di lato: la catena tira i ramponi contro il fusto e il taglio si fermerebbe lì;
@@ -4820,7 +4846,7 @@ function step(now) {
   elapsed = rig.time;
   if (broke) {
     caught = !fingerHeld();
-    fingerCatch();
+    fingerCatch(0.6); finito = 0; finitoAuto = auto;
     if (pz) pz.cutLen = pzLen(rig.slot.z);
     if (auto && LOG.scene !== 'terra') autoLift = true;
     stop();
@@ -4851,16 +4877,17 @@ function step(now) {
   updateKerfs(dt);
   if (LOG.vertical) { notchTick(dt); treeTick(dt); if (stumps.length) stumpTick(dt); } lav.tick(dt); gara.tick(dt); for (let i = lav.win.rush(); i > 1; i--) { treeTick(dt); lav.win.tick(dt); } if (LOG.vertical) { if (bosco) { bosco.tick(Math.min(dt, 0.05)); scoutTick(); } }
   if (pz) { pzTick(dt); bosco.tick(Math.min(dt, 0.05)); }
-  stepSlide(dt);
+  stepSlide(dt); frenoTick(dt);
   // taglio automatico: se di punta parte lo stesso un contraccolpo, si sblocca il freno, si esce e si rientra
-  if (rig.brake && auto && (step3 === 'punta' || step3 === 'punta2') && autoRetry < 3) {
-    autoRetry++; rig.brake = false; rig.kmax = 0; rig.kicked = false; step3 = step3 === 'punta' ? 'arretra' : 'altro';
+  const riprova = rig.brake && !rig.brakeM && auto && (step3 === 'punta' || step3 === 'punta2') && autoRetry < 3;
+  if (riprova && brakeT > 0.5 && Math.abs(rig.kd) < 0.03 && !freno.fa) freno.togli(() => {
+    rig.brake = false; rig.kmax = 0; rig.kicked = false; brakeT = 0; if (!auto) return; autoRetry++; step3 = step3 === 'punta' ? 'arretra' : 'altro';
     doneMsg = 'Contraccolpo entrando di punta: sblocco il freno, esco e rientro con la parte bassa del puntale'; status(doneMsg); hintHold = 3;
-  }
-  if (rig.brake || rig.stuck && !tools.busy) auto = false;
+  });
+  if (rig.brake && !riprova || rig.stuck && !tools.busy) auto = false;
   // Contraccolpo passato: chi taglia riprende la motosega, tira indietro la protezione e la catena può ripartire. Prima il freno
   // restava inserito finché non si toccava il tasto e sembrava che la motosega non ripartisse più
-  if (rig.brake) { brakeT += dt; if (brakeT > 1.3 && Math.abs(rig.kd) < 0.03) freeBrake(); } else brakeT = 0;
+  if (rig.brake) { brakeT += dt; if (!rig.brakeM && !riprova && brakeT > 0.7 && Math.abs(rig.kd) < 0.03 && !freno.fa) freno.togli(freeBrake); } else brakeT = 0;
   if (cut.textContent !== label()) { cut.textContent = label(); cut.classList.toggle('active', auto); }
   cut.hidden = gara.on && !auto && label() === 'Taglio auto';
   cut.classList.toggle('sec', avv.on && avv.ph !== 'via');
@@ -4874,7 +4901,10 @@ function step(now) {
   else if (viewSay) { status(viewSay[0]); if ((viewSay[1] -= dt) <= 0) viewSay = null; }
   else if (!acceso && !woodOn && !tools.busy && !lav.open && (throttle > 0.15 || fingerHeld() && rig.touch)) status('Motore spento: tocca Accendi e tira il cordino');
   else if (!acceso && !woodOn && !tools.busy && !lav.open) { if (hintHold > 0) hintHold -= dt; else status('Motore spento: tocca Accendi per metterla in moto'); }
-  else if (rig.brake) status('Contraccolpo: la punta \u00E8 scattata in su di ' + Math.round(rig.kmax * 180 / Math.PI) + '\u00B0 \u00B7 Freno della catena inserito: lo tolgo e riparti', true);
+  else if (freno.gesto === 'togli' && freno.on && rig.brakeM) status('Riprende il paramano con le dita e lo tira verso il manico');
+  else if (freno.gesto === 'metti' && !freno.on) status('Mette il freno: il polso spinge in avanti il paramano');
+  else if (rig.brakeM && !tools.busy && !lav.open) status(held2 || tilt || arm.on && arm.gas ? 'Freno inserito: la catena \u00E8 bloccata. Tocca ' + (arm.on ? 'Sblocca freno' : 'FRENO per toglierlo') : 'Freno della catena inserito \u00B7 tocca ' + (arm.on ? 'Sblocca freno' : 'FRENO per toglierlo'));
+  else if (rig.brake && !rig.brakeM) status('Contraccolpo: la punta \u00E8 scattata in su di ' + Math.round(rig.kmax * 180 / Math.PI) + '\u00B0 \u00B7 Freno della catena inserito: lo tolgo e riparti', true);
   else if (tools.busy) status(toolHint());
   else if (lav.open) status(lav.hint());
   else if (tree && tree.phase === 'su' && tree.help > 0 && rig.inLog()) status('Pianta sollevata: tira fuori la motosega, joystick sinistro ' + outWord());
@@ -4967,7 +4997,7 @@ function step(now) {
   {
     const c = Math.cos(F.th), s2 = Math.sin(F.th);
     // al minimo: sotto i ~4.200 giri la frizione non trascina la catena; sopra, taglio se la barra tocca il legno
-    const hs = rig.brake || rig.off && !(avv.on && avv.voce > 0 && rig.ne > 1500) ? -1 : rig.ne < 4200 ? 0 : rig.touch ? 2 : 1;
+    const hs = rig.off && !(avv.on && avv.voce > 0 && rig.ne > 1500) ? -2 : rig.brake ? -1 : rig.ne < 4200 ? 0 : rig.touch ? 2 : 1;
     haptics.update(dt, rig.ne, rig.Te || 0, hs, F.ox + GRIP[0].x * c - GRIP[0].y * s2, F.oy + GRIP[0].x * s2 + GRIP[0].y * c, now);
     // freno inserito: dopo il colpo la mano non sente più niente, così si capisce che la catena è ferma
     if (rig.brake && brakeT > 0.2) haptics.aBody = 0;
@@ -5097,7 +5127,7 @@ window.__view = (y2, p2, z2) => { yaw = y2; pitch = p2; zoom = z2; camFix = null
 // per le prove: telecamera ferma in un punto, che guarda un altro punto
 window.__camera = () => camera;
 window.__gy = () => gyro.fwd;
-window.__hap = () => haptics;
+window.__hap = () => haptics; window.__freno = freno;
 window.__sx = () => screenX();
 window.__cam = (...v) => { camFix = v.length ? v : null; };
 window.__dust = dust; window.__zT = () => LOG.vertical ? axisHeight() : zTarget; window.__inc = () => incTarget; window.__gov = () => [frameMs, dens, densTop, dust.load, slowGpu]; window.__fing = finger; window.__grip = gripPx; window.__barPx = (x) => toPx(sawPt(barPt(x), fV[0])); window.__plPx = (x, y) => { const g = GRIP[1], c = Math.cos(rig.a), q = Math.sin(rig.a), X = x + g.x * c - g.y * q, Y = y + g.x * q + g.y * c; return toPx(LOG.vertical ? planeWorld(X, Y, g.z, fV[0]) : fV[0].set(X, cy + Y, rig.z + g.z)); }; window.__ppm = () => planePx().up;

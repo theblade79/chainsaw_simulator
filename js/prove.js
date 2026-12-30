@@ -104,7 +104,7 @@ export class Prove {
     if (!this.p || this.caricando) return; const x = this.x, T = x.tree(), rig = x.rig();
     if (this.st === 'brief' && rig.cuts.some((c) => c.p > 0.002)) this.go(); if (this.mir && !this.free) this.aim(false); if (this.mir) { const e = this.off(this.dir()), a = Math.abs(e), t = !x.guide() ? 'Porta la riga sul paletto' : a < 0.6 ? 'In mira' : 'La riga è ' + (a < 9.95 ? it(a, 1) : Math.round(a)) + '° troppo a ' + (e > 0 ? 'destra' : 'sinistra'), m = $('#miraT'); if (m.textContent !== t) { m.textContent = t; m.className = a < 1.6 && x.guide() ? 'ok' : ''; } }
     if (this.st === 'via') {
-      this.t += dt; this.clock(); if (rig.brake && !this.was.brake) this.colpi++; if (rig.stuck && !this.was.stuck) this.strette++; this.was.brake = rig.brake; this.was.stuck = rig.stuck;
+      this.t += dt; this.clock(); if (rig.brake && !rig.brakeM && !this.was.brake) this.colpi++; if (rig.stuck && !this.was.stuck) this.strette++; this.was.brake = rig.brake; this.was.stuck = rig.stuck;
       if (T && T.phase !== 'su' && !this.snap) this.shot(T); if (T && T.lodged) this.legata = true;
       if (T && T.phase === 'fermo' && (!T.lodged || this.forbid('verricello'))) { if ((this.endT += dt) > 1.8) this.finish(T); } else this.endT = 0;
     }

@@ -37,7 +37,7 @@ const aa = (ax, ang, out = new Q()) => out.setFromAxisAngle(ax, ang);
 export class Operatore {
   constructor(scene) {
     this.scene = scene; this.ready = false; this.on = false; this.group = new THREE.Group(); this.group.visible = false; scene.add(this.group);
-    this.u = { aoW: { value: new THREE.Vector4(0, 0, 1, 0) }, fade: { value: 1 }, near: { value: 1 }, gas: { value: 0 }, open: { value: 0 }, clip: { value: 0 }, capo: { value: 1 }, arti: { value: 0 } };
+    this.u = { aoW: { value: new THREE.Vector4(0, 0, 1, 0) }, fade: { value: 1 }, near: { value: 1 }, gas: { value: 0 }, open: { value: 0 }, unc: { value: 0 }, clip: { value: 0 }, capo: { value: 1 }, arti: { value: 0 } };
     this.p = new Float64Array(NP); this.v = new Float64Array(NP); this.t = new Float64Array(NP); this.time = 0; this.live = false; this.gas = 0; this.still = 0;
     this.feet = { L: { x: 0, z: 0, d: 0, s: 1, fx: 0, fz: 0, fd: 0, T: 0.3, up: 0 }, R: { x: 0, z: 0, d: 0, s: 1, fx: 0, fz: 0, fd: 0, T: 0.3, up: 0 } };
     this.dirs = {}; this.dt = 0; this.adj = { L: new THREE.Matrix4(), R: new THREE.Matrix4() }; this.C = new THREE.Matrix4(); this.base = [0, 0.076]; this.R = {}; this.H = {}; for (const k of B) { this.R[k] = new Q(); this.H[k] = new V(); }
@@ -82,14 +82,14 @@ export class Operatore {
     this.skel = new THREE.Skeleton(this.bones, B.map(() => new THREE.Matrix4()));
     const T = await Promise.all([tex('tex/op_giacca_col.jpg', true), tex('tex/op_giacca_nor.jpg'), tex('tex/op_testa_col.jpg', true), tex('tex/op_testa_nor.jpg'), tex('tex/op_casco_col.jpg', true), tex('tex/op_casco_nor.jpg'), tex('tex/op_rete.png', true), tex('tex/op_guanto_col.jpg', true), tex('tex/op_guanto_nor.jpg')]);
     const mat = (o, ny = -1, k) => this.material(o, ny, k), M = {
-      corpo: mat({ map: T[0], normalMap: T[1], roughness: 1 }), testa: mat({ map: T[2], normalMap: T[3], roughness: 0.62 }, -1, 3), casco: mat({ map: T[4], normalMap: T[5], roughness: 0.5 }, -1, 3),
+      corpo: mat({ map: T[0], normalMap: T[1], roughness: 1, side: THREE.DoubleSide }), testa: mat({ map: T[2], normalMap: T[3], roughness: 0.62 }, -1, 3), casco: mat({ map: T[4], normalMap: T[5], roughness: 0.5 }, -1, 3),
       rete: mat({ map: T[6], transparent: true, side: THREE.DoubleSide, roughness: 0.8, depthWrite: false }, -1, 3), guantoL: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, 2), guantoR2: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, true), guantoR: mat({ map: T[7], normalMap: T[8], roughness: 0.86 }, 1, true) };
     for (const e of H.maglie) {
       const g = new THREE.BufferGeometry(), at = (d2, T2, k, nrm = false) => new THREE.BufferAttribute(A(d2, T2), k, nrm);
       g.setAttribute('position', at(e.pos, Float32Array, 3)); g.setAttribute('normal', at(e.nor, Int8Array, 4, true)); g.setAttribute('uv', at(e.uv, Uint16Array, 2, true));
       g.setAttribute('skinIndex', at(e.si, Uint8Array, 4)); g.setAttribute('skinWeight', at(e.sw, Uint8Array, 4, true)); g.setAttribute('ao4', at(e.ao, Uint8Array, 4, true)); g.setIndex(at(e.ix, Uint16Array, 1));
       g.setAttribute('dl', e.dl ? at(e.dl, Float32Array, 3) : new THREE.BufferAttribute(new Float32Array(e.n * 3), 3));
-      if (e.ap) { g.setAttribute('ap', at(e.ap, Int16Array, 4, true)); g.setAttribute('an', at(e.an, Int8Array, 4, true)); } // mano aperta
+      if (e.ap) { g.setAttribute('ap', at(e.ap, Int16Array, 4, true)); g.setAttribute('an', at(e.an, Int8Array, 4, true)); g.setAttribute('up', at(e.up, Int16Array, 4, true)); g.setAttribute('un', at(e.un, Int8Array, 4, true)); } // mano aperta, e a uncino sul paramano
       const m = new THREE.SkinnedMesh(g, M[e.nome]); m.name = 'operatore ' + e.nome; m.frustumCulled = false; m.castShadow = true; m.matrixAutoUpdate = false;
       m.bind(this.skel, new THREE.Matrix4()); if (e.nome === 'rete') m.renderOrder = 5;
       this.group.add(m); (this.mesh || (this.mesh = {}))[e.nome] = m;
@@ -98,7 +98,7 @@ export class Operatore {
         const q = g.clone(), P = q.attributes.position, N = q.attributes.normal, I = q.attributes.skinIndex, X = q.index.array, sw = { [IB['L Hand']]: IB['R Hand'], [IB['L Fore']]: IB['R Fore'] };
         for (let i = 0; i < P.count; i++) { P.setX(i, -P.getX(i)); N.array[4 * i] = -N.array[4 * i]; for (let j = 0; j < 4; j++) { const v = I.array[4 * i + j]; if (sw[v] != null) I.array[4 * i + j] = sw[v]; } }
         for (let i = 0; i < X.length; i += 3) { const v = X[i]; X[i] = X[i + 1]; X[i + 1] = v; }
-        q.deleteAttribute('ap'); q.deleteAttribute('an'); const t = new THREE.SkinnedMesh(q, M.guantoR2); t.name = 'operatore guantoR2'; t.frustumCulled = false; t.castShadow = true; t.matrixAutoUpdate = false; t.bind(this.skel, new THREE.Matrix4()); t.visible = false; this.group.add(t); this.mesh.guantoR2 = t;
+        for (const k of ['ap', 'an', 'up', 'un']) q.deleteAttribute(k); const t = new THREE.SkinnedMesh(q, M.guantoR2); t.name = 'operatore guantoR2'; t.frustumCulled = false; t.castShadow = true; t.matrixAutoUpdate = false; t.bind(this.skel, new THREE.Matrix4()); t.visible = false; this.group.add(t); this.mesh.guantoR2 = t;
       }
     }
     this.colpo = H.colpo; this.pose = H.pose || {}; for (const q of Object.values(this.pose)) q.M = new THREE.Matrix4().set(...q.T, 0, 0, 0, 1);
@@ -110,14 +110,14 @@ export class Operatore {
     const m = new THREE.MeshStandardMaterial(Object.assign({ metalness: 0 }, o)), u = this.u;
     if (o.normalMap) m.normalScale.set(1, ny);
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { aoW: u.aoW, fadeU: mani === 3 ? u.capo : mani ? u.near : u.fade, clipU: u.clip, artiU: u.arti, gasU: u.gas, openU: u.open });
+      Object.assign(sh.uniforms, { aoW: u.aoW, fadeU: mani === 3 ? u.capo : mani ? u.near : u.fade, clipU: u.clip, artiU: u.arti, gasU: u.gas, openU: u.open, uncU: u.unc });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 ao4; attribute vec3 dl; uniform vec4 aoW; uniform float gasU; varying float vAo4, vArto;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vAo4 = dot(ao4, aoW); vArto = ' + (mani ? '1.0' : 'smoothstep(0.25, 0.4, abs(position.x))') + '; transformed += dl * (1.0 - gasU);' + (mani === 2 ? ' transformed += ap.xyz * 0.25 * openU;' : ''));
-      if (mani === 2) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 ap; attribute vec4 an; uniform float openU;').replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  objectNormal = normalize(objectNormal + an.xyz * 2.0 * openU);');
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vAo4 = dot(ao4, aoW); vArto = ' + (mani ? '1.0' : 'smoothstep(0.25, 0.4, abs(position.x))') + '; transformed += dl * (1.0 - gasU);' + (mani === 2 ? ' transformed += ap.xyz * 0.25 * openU + up.xyz * 0.25 * uncU;' : ''));
+      if (mani === 2) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 ap; attribute vec4 an; attribute vec4 up; attribute vec4 un; uniform float openU, uncU;').replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  objectNormal = normalize(objectNormal + an.xyz * 2.0 * openU + un.xyz * 2.0 * uncU);');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float fadeU, clipU, artiU; varying float vAo4, vArto;')
         // quando la telecamera gli finisce addosso o dietro sparisce a puntini, senza ordinare le trasparenze
-        .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n  // in prima persona sparisce solo quello che sta addosso alla vista: restano avambracci e mani\n  float vicino = clipU * mix(1.0, 0.55, vArto), fk = clipU > 0.0 ? min(fadeU, smoothstep(0.88 * vicino, vicino, length(vViewPosition))) : fadeU;\n  fk *= mix(1.0, vArto, artiU); // con la pianta in piedi si vedono solo le braccia\n  if (fk < 0.995 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > fk) discard;')
-        .replace('#include <opaque_fragment>', 'outgoingLight *= vAo4;\n#include <opaque_fragment>');
+        .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n  // in prima persona sparisce solo quello che sta addosso alla vista: restano avambracci e mani\n  float vicino = clipU * mix(1.0, 0.55, vArto), fk = clipU > 0.0 ? min(fadeU, smoothstep(0.88 * vicino, vicino, length(vViewPosition))) : fadeU;\n  fk *= mix(1.0, vArto, artiU); // con la pianta in piedi si vedono solo le braccia\n  ' + (mani ? '' : 'if (!gl_FrontFacing && vArto < 0.5) discard; // dall\'interno si vedono solo le maniche: col polso piegato la manica si apre\n  ') + 'if (fk < 0.995 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > fk) discard;')
+        .replace('#include <opaque_fragment>', 'outgoingLight *= vAo4;' + (mani ? '' : ' if (!gl_FrontFacing) outgoingLight *= 0.22;') + '\n#include <opaque_fragment>');
     };
     m.customProgramCacheKey = () => 'operatore' + (+mani);
     return m;
@@ -343,6 +343,14 @@ export class Operatore {
         g.q = A.q && B.q ? A.q.clone().slerp(B.q, k) : (A.q || B.q || sega.q).clone();
       }
     }
+    // Freno della catena: la sinistra gira attorno al tubo e spinge il paramano, o ci passa sopra le dita e lo riprende (freno.js). f: giro attorno al
+    // tubo in più della presa (ro, gradi), rotazione residua (e) e spostamento (s) nel sistema della motosega, dita a uncino (w) o aperte (o)
+    const F = env.freno && !(env.hands && env.hands.L) ? env.freno(p[ROLL]) : null; if (F) {
+      const g = G.L, r = this.rest.L, B = this.adj.L, c = new V().copy(r.centro).applyMatrix4(B), ax = _a.copy(r.asse).transformDirection(B).clone(), l = Math.hypot(...F.e), R0 = aa(ax, F.ro * RD); if (l > 1e-7) R0.multiply(aa(_b.set(F.e[0] / l, F.e[1] / l, F.e[2] / l), l));
+      g.W0 = g.W.clone(); g.W = _c.copy(r.W).applyMatrix4(B).sub(c).applyQuaternion(R0).add(c).add(_b.set(...F.s)).clone().applyMatrix4(M);
+      g.q = new Q().setFromRotationMatrix(_m.extractRotation(M)).multiply(R0).multiply(new Q().setFromRotationMatrix(_m.extractRotation(B))).multiply(r.Rh); g.fr = F; open = F.o;
+    }
+    this.u.unc.value = F ? F.w : 0; if (F) this.u.open.value = F.o; else
     this.u.open.value += (open - this.u.open.value) * (this.dt ? Math.min(1, dt * 14) : 1);
     if (this.mesh.guantoR2) { const t = G.R.r === this.rest.R2; this.mesh.guantoR2.visible = t; this.mesh.guantoR.visible = !t; }
     this.wrist = { L: G.L.W, R: G.R.W }; this.wq = { L: G.L.q, R: G.R.q };
@@ -365,7 +373,7 @@ export class Operatore {
           S0[s] = spalla(cl); let to = 0; if (!env.pose && !G[s].out && this.dt && qa) { const D = _a.subVectors(G[s].W, S0[s]), manca = D.length() - reach + 0.03; if (manca > 0) { const t = Math.sin(Math.acos(clamp(_c.subVectors(S0[s], C).normalize().dot(D.normalize()), -1, 1))); to = Math.min(22, manca / (this.lc * Math.max(0.35, t)) / RD); } }
           pr[s] = this.dt ? pr[s] + clamp((to - pr[s]) * (1 - Math.exp(-dt / 0.035)), -160 * dt, 260 * dt) : 0;
         }
-        Sh[s] = spalla(cl + pr[s]); const e = _b.subVectors(G[s].W, Sh[s]); let l = e.length() - reach; if (env.pose && G[s].out) l = l + mv > 0 ? 0.05 * (1 - Math.exp(-(l + mv) / 0.05)) - mv : 0;
+        Sh[s] = spalla(cl + pr[s]); const e = _b.subVectors(G[s].W0 || G[s].W, Sh[s]); let l = e.length() - reach; if (env.pose && G[s].out) l = l + mv > 0 ? 0.05 * (1 - Math.exp(-(l + mv) / 0.05)) - mv : 0;
         if (l > far) { far = l; dir = e.clone().normalize(); }
       }
       if (!dir || far < 1e-5) break; mv += far;
@@ -375,19 +383,19 @@ export class Operatore {
     }
     this.low = low;
     {
-      const B = this.bra || (this.bra = [{ e: new V(), k: 1, c: 0, q: 0, s: 1 }, { e: new V(), k: 0, c: 0, q: 0, s: 1 }, { e: new V(), k: -1, c: 0, q: 0 }]), o = this.sp, n = { L: S0.L.add(dg), R: S0.R.add(dg), P: P.clone(), l: G.L.W.clone(), r: G.R.W.clone() };
-      ['L', 'R'].forEach((s, i) => { const e = B[i].e.subVectors(G[s].W, Sh[s]), l = e.length(); e.divideScalar(l || 1); const vs = o && this.dt ? _a.subVectors(n[s], o[s]).sub(dg).divideScalar(this.dt).dot(e) : 0, w = i ? 'r' : 'l', vw = o && this.dt ? _b.subVectors(n[w], o[w]).divideScalar(this.dt).dot(e) : 0, left = Math.max(0, reach - l) + (env.pose || G[s].out ? 0 : (22 - pr[s]) * RD * this.lc * 0.85); B[i].c = vs + left / 0.08; B[i].q = vw - vs - left / 0.12; B[i].s = left; });
+      const B = this.bra || (this.bra = [{ e: new V(), k: 1, c: 0, q: 0, s: 1 }, { e: new V(), k: 0, c: 0, q: 0, s: 1 }, { e: new V(), k: -1, c: 0, q: 0 }]), o = this.sp, n = { L: S0.L.add(dg), R: S0.R.add(dg), P: P.clone(), l: (G.L.W0 || G.L.W).clone(), r: G.R.W.clone() };
+      ['L', 'R'].forEach((s, i) => { const e = B[i].e.subVectors(G[s].W0 || G[s].W, Sh[s]), l = e.length(); e.divideScalar(l || 1); const vs = o && this.dt ? _a.subVectors(n[s], o[s]).sub(dg).divideScalar(this.dt).dot(e) : 0, w = i ? 'r' : 'l', vw = o && this.dt ? _b.subVectors(n[w], o[w]).divideScalar(this.dt).dot(e) : 0, left = Math.max(0, reach - l) + (env.pose || G[s].out ? 0 : (22 - pr[s]) * RD * this.lc * 0.85); B[i].c = vs + left / 0.08; B[i].q = vw - vs - left / 0.12; B[i].s = left; });
       // verso di sé: fino a 13 cm si piegano i gomiti, poi deve arretrare anche lui
       const D = env.meta && env.meta.d, near = (p[PX] - t[PX] + (D ? D.x : 0)) * front.x + (p[PZ] - t[PZ] + (D ? D.z : 0)) * front.z; B[2].e.copy(front).negate(); B[2].c = (o && this.dt ? -_a.subVectors(n.P, o.P).divideScalar(this.dt).dot(front) : 0) + Math.max(0, 0.13 - near) / 0.06; this.sp = n;
     }
     // dove il braccio non arriva la mano si ferma prima, e quello che sta portando con lei
-    for (const s of 'LR') if (G[s].out) { const e = _b.subVectors(G[s].W, Sh[s]), l = e.length(); if (l > reach) { e.multiplyScalar((reach - l) / l); G[s].W.add(e); const h = env.hands[s], t = h.k < 0.5 ? h.a : h.b; if (t && t.T && t.mine) { t.T.elements[12] += e.x; t.T.elements[13] += e.y; t.T.elements[14] += e.z; } } }
+    for (const s of 'LR') if (G[s].out || G[s].fr) { const e = _b.subVectors(G[s].W, Sh[s]), l = e.length(); if (l > reach) { e.multiplyScalar((reach - l) / l); G[s].W.add(e); if (G[s].fr) continue; const h = env.hands[s], t = h.k < 0.5 ? h.a : h.b; if (t && t.T && t.mine) { t.T.elements[12] += e.x; t.T.elements[13] += e.y; t.T.elements[14] += e.z; } } }
     for (const s of 'LR') {
-      const r = G[s].r, g = G[s], f = this.arm(s, Sh[s], g.W, p[s === 'L' ? EL : ER], R.Spine2, front), lat = new V(0, 0, -r.sg).applyQuaternion(g.q);
+      const r = G[s].r, g = G[s], f = this.arm(s, Sh[s], g.W, p[s === 'L' ? EL : ER] + (g.fr ? g.fr.el : 0), R.Spine2, front), lat = new V(0, 0, -r.sg).applyQuaternion(g.q);
       // mano libera: dritta con l'avambraccio, pollice in avanti
       if (g.free) { const y = _x.copy(f).negate().clone(), z = _y.copy(front).multiplyScalar(-r.sg).addScaledVector(y, r.sg * front.dot(y)).normalize().clone(), x = new V().crossVectors(y, z), q = new Q().setFromRotationMatrix(_m.makeBasis(x, y, z)); g.q.slerp(q, g.free); lat.set(0, 0, -r.sg).applyQuaternion(g.q); }
       lat.addScaledVector(f, -lat.dot(f)).normalize();
-      if (g.out) { const a = _q.copy(g.q).multiply(_iq.copy(r.Rh).invert()); g.A.compose(_a.copy(r.W).applyQuaternion(a).negate().add(g.W), a, one); }
+      if (g.out || g.fr) { const a = _q.copy(g.q).multiply(_iq.copy(r.Rh).invert()); g.A.compose(_a.copy(r.W).applyQuaternion(a).negate().add(g.W), a, one); }
       // la manica si torce: ferma al gomito, vicino al polso segue la mano
       const tw = r.t0.clone().applyQuaternion(R[s + ' Forearm']), an = Math.atan2(_a.crossVectors(tw, lat).dot(f), tw.dot(lat)); R[s + ' ForeTwist'].multiplyQuaternions(aa(f, an * 0.85), R[s + ' Forearm']); H[s + ' ForeTwist'].copy(H[s + ' Forearm']);
       this.bones[IB[s + ' Hand']].matrixWorld.copy(g.A);

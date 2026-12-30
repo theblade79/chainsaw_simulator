@@ -57,10 +57,12 @@ export class Haptics {
     this.next = 0;
   }
   silence() { if (this.ok) navigator.vibrate(0); this.next = 0; }
-  // ne giri/min, Te coppia del motore (N m), state 0 al minimo, 1 gas fuori dal legno, 2 taglio; hx hy posizione
+  // ne giri/min, Te coppia del motore (N m), state 0 al minimo, 1 gas fuori dal legno, 2 taglio, -1 freno inserito, -2 motore spento
+  // (niente vibrazione, nemmeno per i movimenti: prima bastava muoverla in aria per sentirla ronzare); hx hy posizione
   // dell'impugnatura posteriore (m), now in ms
   update(dt, ne, Te, state, hx, hy, now) {
     if (dt <= 0) return;
+    if (state === -2) { this.p = [hx, hy]; this.v = null; this.level = this.aBody = this.duty = 0; if (this.on && this.sent > 0 && now >= this.next) navigator.vibrate(0); if (now >= this.next) this.sent = 0; return; }
     if (this.p) {
       const vx = (hx - this.p[0]) / dt, vy = (hy - this.p[1]) / dt;
       if (this.v) {

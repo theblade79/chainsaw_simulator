@@ -56,12 +56,18 @@ export class Motosega {
     this.id = id; const m = this.m = MOTO[id], d = this.d = DATI[id], gen = ++this.gen;
     for (const c of [...this.G.children]) if (!this.fissi.includes(c)) { this.G.remove(c); c.traverse((q) => { if (q.geometry) q.geometry.dispose(); if (q.isInstancedMesh) q.dispose(); }); }
     if (this.barMat) { this.barMat.map.dispose(); this.barMat.dispose(); this.barMat = null; }
-    this.corpo = this.maniglia = null; this.G.rotation.z = 0; this.G.position.y = d.Y0;
+    this.corpo = this.maniglia = this.paramano = null; this.G.rotation.z = 0; this.G.position.y = d.Y0;
     this.P = percorso(id); this.dls = 2 * m.fis.pitch; this.ndl = m.fis.links; this.giro = this.ndl * this.dls; this.k = this.P.tot / this.giro;
     this.barra(); this.catena(); this.vano(); if (m.ramponi) this.ramponi();
     this.G.traverse((q) => { if (q.isMesh && q !== this.fascia) q.castShadow = true; });
-    return this.pronta = this.scarica(id).then((g) => { if (gen !== this.gen) return; for (const [k, n] of [['corpo', g.corpo], ['maniglia', g.maniglia]]) { const q = this[k] = new THREE.Mesh(n, g.mat); q.castShadow = true; q.name = 'motosega ' + k; this.G.add(q); } if (this.quando) this.quando(); });
+    return this.pronta = this.scarica(id).then((g) => { if (gen !== this.gen) return; for (const [k, n] of [['corpo', g.corpo], ['maniglia', g.maniglia]]) { const q = this[k] = new THREE.Mesh(n, g.mat); q.castShadow = true; q.name = 'motosega ' + k; this.G.add(q); }
+      // il paramano è la leva del freno: gira attorno al suo perno (freno, 0 libero - 1 inserito)
+      const q = new THREE.Mesh(g.paramano, g.mat), c = this.paramano = new THREE.Group(); q.castShadow = true; q.name = 'motosega paramano'; q.position.set(-g.perno[0], -g.perno[1], 0); c.position.set(g.perno[0], g.perno[1], 0); c.add(q); this.G.add(c); this.corsa = g.corsa * Math.PI / 180; this.freno(this.leva || 0);
+      if (this.quando) this.quando(); });
   }
+
+  // posizione del paramano: 0 verso il manico (catena libera), 1 in avanti (freno inserito, com'è nelle scansioni)
+  freno(k) { this.leva = k; if (this.paramano) this.paramano.rotation.z = this.corsa * (1 - k); }
 
   // punto e angolo della catena a s metri lungo il giro
   at(s, out) {
@@ -157,7 +163,7 @@ export class Motosega {
           .replace('#include <normal_fragment_maps>', 'vec3 mapN = vec3(nrT.xy * 2.0 - 1.0, 0.0); mapN.z = sqrt(max(0.0, 1.0 - dot(mapN.xy, mapN.xy))); normal = normalize(tbn * mapN);');
       };
       mat.customProgramCacheKey = () => 'motosega';
-      return { corpo: geo(0, h.corpo), maniglia: geo(h.corpo, h.nf - h.corpo), mat: this.shaded(mat, true) };
+      return { corpo: geo(0, h.corpo), maniglia: geo(h.corpo, h.man), paramano: geo(h.corpo + h.man, h.nf - h.corpo - h.man), perno: h.perno, corsa: h.corsa, mat: this.shaded(mat, true) };
     });
     // in memoria ne restano due al massimo: ognuna pesa una cinquantina di MB nella scheda grafica
     for (const [k, q] of this.usate) if (this.usate.size > 1 && k !== id) { this.usate.delete(k); q.then((g) => { g.mat.map.dispose(); g.mat.normalMap.dispose(); g.mat.dispose(); }).catch(() => {}); break; }
