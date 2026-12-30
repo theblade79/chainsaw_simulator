@@ -108,12 +108,13 @@ export class Motosega {
     };
     // il fianco del dente si apre verso l'esterno salendo, fino a metà solco allo spigolo
     const flare = (g, side) => { const a = g.attributes.position, y0 = 2.5 * fy; for (let i = 0; i < a.count; i++) { const y = a.getY(i) * 1e3; if (y > y0) a.setZ(i, a.getZ(i) + side * Math.min(1, (y - y0) / (TY - y0)) * (KZ - Gg / 2 - TH) / 1e3); } g.computeVertexNormals(); return g; };
-    const { catena, denti } = this.materiali, z = Gg / 2;
+    const { catena, denti } = this.materiali, z = Gg / 2, nd = Math.floor(this.ndl / 2), dente = (k, r) => k % 4 === r && k < 2 * nd;
     this.parti = [
-      // maglie laterali a metà fra due motrici; catena a corredo pieno: ogni coppia ha un dente e una maglia di collegamento
-      [extrude(drive, Gg, -z), 1, 0, catena, 0], [merge([extrude(tie, TH, z, 8), ...rivets(z + TH, 1)]), 2, 1, catena, 0.5], [merge([extrude(tie, TH, -z - TH, 8), ...rivets(-z - TH, -1)]), 2, 0, catena, 0.5],
-      [merge([flare(extrude(cut, TH, z), 1), top(1), ...rivets(z + TH, 1)]), 2, 0, denti, 0.5], [merge([flare(extrude(cut, TH, -z - TH), -1), top(-1), ...rivets(-z - TH, -1)]), 2, 1, denti, 0.5]
-    ].map(([g, every, off, mat, half]) => { const q = new THREE.InstancedMesh(g, mat, Math.ceil(this.ndl / every)); q.userData = { every, off, half }; q.frustumCulled = false; this.G.add(q); return q; });
+      // maglie laterali a metà fra due motrici. Catena piena: un dente ogni due motrici, uno a destra e il prossimo a sinistra (filo.js conta allo stesso modo);
+      // dove da quella parte non c'è un dente c'è una maglia di collegamento
+      [extrude(drive, Gg, -z), () => true, catena, 0], [merge([extrude(tie, TH, z, 8), ...rivets(z + TH, 1)]), (k) => !dente(k, 0), catena, 0.5], [merge([extrude(tie, TH, -z - TH, 8), ...rivets(-z - TH, -1)]), (k) => !dente(k, 2), catena, 0.5],
+      [merge([flare(extrude(cut, TH, z), 1), top(1), ...rivets(z + TH, 1)]), (k) => dente(k, 0), denti, 0.5], [merge([flare(extrude(cut, TH, -z - TH), -1), top(-1), ...rivets(-z - TH, -1)]), (k) => dente(k, 2), denti, 0.5]
+    ].map(([g, si, mat, half]) => { const K = []; for (let k = 0; k < this.ndl; k++) if (si(k)) K.push(k); const q = new THREE.InstancedMesh(g, mat, K.length); q.userData = { K, half }; q.frustumCulled = false; this.G.add(q); return q; });
     // catena veloce: come la vede una videocamera (otturatore 1/120 s) è una fascia sfocata: media nel tempo delle maglie
     const N = 300, pos = [], uv = [], idx = [], o = {}, hh = [-2.8e-3 * fy, 7.2e-3 * fy];
     for (let i = 0; i <= N; i++) { this.at(this.giro * i / N * (1 - 1e-7), o); const nx = -Math.sin(o.a), ny = Math.cos(o.a); for (const k of [0, 1]) for (const zz of [F.kerf / 2, -F.kerf / 2]) { pos.push(o.x + nx * hh[k], o.y + ny * hh[k], zz); uv.push(i / N, k); } }
@@ -125,10 +126,10 @@ export class Motosega {
 
   // fase: metri di catena passati; sfoc: 0 maglie nitide, 1 fascia sfocata
   gira(fase, sfoc) {
-    const { dls, ndl, dummy, cp } = this;
+    const { dls, dummy, cp } = this;
     for (const m of this.parti) {
-      const { every, off, half } = m.userData; let n = 0; m.visible = sfoc < 0.98; if (!m.visible) continue;
-      for (let k = 0; k < ndl; k++) { if (every === 2 && (k % 2) !== off) continue; this.at((k + half) * dls + fase, cp); dummy.position.set(cp.x, cp.y, 0); dummy.rotation.set(0, 0, cp.a); dummy.updateMatrix(); m.setMatrixAt(n++, dummy.matrix); }
+      const { K, half } = m.userData; let n = 0; m.visible = sfoc < 0.98; if (!m.visible) continue;
+      for (const k of K) { this.at((k + half) * dls + fase, cp); dummy.position.set(cp.x, cp.y, 0); dummy.rotation.set(0, 0, cp.a); dummy.updateMatrix(); m.setMatrixAt(n++, dummy.matrix); }
       m.count = n; m.instanceMatrix.needsUpdate = true;
     }
     this.materiali.catena.opacity = this.materiali.denti.opacity = 1 - sfoc; this.sfoca.opacity = sfoc; this.fascia.visible = sfoc > 0.004;
@@ -180,6 +181,6 @@ function merge(list) {
 // continue; più su ci sono solo denti e limitatori, in cima solo gli spigoli dei denti
 function blurTex() {
   const c = document.createElement('canvas'); c.width = 4; c.height = 64; const g = c.getContext('2d'), im = g.createImageData(4, 64);
-  for (let j = 0; j < 64; j++) { const y = j / 63 * 10 - 2.8, v = Math.round(255 * (y < 2.7 ? 1 : y < 5.6 ? 0.6 : y < 6.75 ? 0.3 : 0)); for (let i = 0; i < 4; i++) { const k = (j * 4 + i) * 4; im.data[k] = im.data[k + 1] = im.data[k + 2] = v; im.data[k + 3] = 255; } }
+  for (let j = 0; j < 64; j++) { const y = j / 63 * 10 - 2.8, v = Math.round(255 * (y < 2.7 ? 1 : y < 5.6 ? 0.32 : y < 6.75 ? 0.17 : 0)); for (let i = 0; i < 4; i++) { const k = (j * 4 + i) * 4; im.data[k] = im.data[k + 1] = im.data[k + 2] = v; im.data[k + 3] = 255; } }
   g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.flipY = false; return t;
 }

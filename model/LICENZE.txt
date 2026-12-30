@@ -14,7 +14,7 @@ Licenza Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/b
 Usata col permesso dell'autore, chiesto dal proprietario di questo progetto. Non è sotto licenza libera: per riusarla va chiesto all'autore.
 Colori, sporco, ramponi, barra e catena sono aggiunti; il paramano è separato dal corpo.
 
-=== Operatore (model/operatore.json e le trame tex/op_*) ===
+=== Operatore (model/operatore.json, model/mani_lima.bin e le trame tex/op_*) ===
 
 === Corpo, testa, casco e visiera: Microsoft Rocketbox Avatar Library ===
 https://github.com/microsoft/Microsoft-Rocketbox (modificati: giacca e pantaloni ricolorati, maglie riassemblate, ossa ridotte)

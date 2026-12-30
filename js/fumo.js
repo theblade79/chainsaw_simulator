@@ -112,5 +112,11 @@ export class Fumo {
     if (n) { o.x = this.q.x; o.y = this.q.y; o.z = this.q.z; const k = o.dx * n[0] + o.dy * n[1] + o.dz * n[2]; if (k < 0) { o.dx -= k * n[0]; o.dy -= k * n[1]; o.dz -= k * n[2]; const l = Math.hypot(o.dx, o.dy, o.dz); if (l > 0.05) { o.dx /= l; o.dy /= l; o.dz /= l; } o.K *= 1 - 0.55 * Math.min(1, -k); } }
     const L = Math.hypot(o.vx, o.vy, o.vz) * SHUT; o.tau = Math.min(1.6, o.m / (0.33 * Math.PI * o.r * o.r + 1.1 * o.r * L));
   }
+  // legno che si scalda sotto una catena senza filo: fumo chiaro e lento, che esce dal solco. p: da dove, d: verso della catena, m: copertura (m²)
+  legno(p, d, m, fuori) {
+    this.ml = (this.ml || 0) + m; if (this.ml < 1.2e-4) return; if (this.L.length >= N) this.L.shift();
+    const j = () => (Math.random() - 0.5) * 0.7, x = 0.5 * d.x + j(), y = 0.45 + 0.4 * d.y + 0.4 * Math.random(), z = 0.5 * d.z + j(), l = Math.hypot(x, y, z);
+    this.L.push({ x: p.x, y: p.y, z: p.z, dx: x / l, dy: y / l, dz: z / l, X: 0.03, K: 0.02 + 0.03 * Math.random(), m: this.ml, t: 0, r: 0.012, u: 0, sd: Math.random(), hot: 0.7, wv: 0.7 + 0.6 * Math.random(), vx: 0, vy: 0, vz: 0 }); this.ml = 0;
+  }
   via() { this.L.length = 0; this.m = 0; this.mesh.geometry.instanceCount = 0; this.mesh.visible = false; }
 }

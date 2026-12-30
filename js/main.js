@@ -27,6 +27,8 @@ import { Lavoro } from './lavoro.js';
 import { Prove } from './prove.js';
 import { Tiro } from './tiro.js';
 import { Prova } from './prova.js';
+import { Affilatura } from './affila.js';
+import { Filo, R0 as FILO0 } from './filo.js';
 import { carattere, pronta, forma, collare, monconi, disegna, libera, altezza, spessoreMuschio, conCorteccia, newCarU, contorno, durezza, metti, dado, CAR_PARS, CAR_BASE, CAR_NODO, CAR_SOPRA, CAR_SPEC, carNorm, fotoU, setAniso as carAniso } from './carattere.js';
 import { legnoU, LEGNO_GLSL, LEGNO_VERT, LEGNO_MAIN, LEGNO_SPEC, fascioGeo, strappo, load as legnoTex, setAniso, PESI } from './legno.js';
 
@@ -40,7 +42,7 @@ let motoId = 'media';
 try { const v = localStorage.getItem('taglio3d.motosega'); if (MOTO[v]) motoId = v; } catch { /* niente memoria */ }
 setSaw(MOTO[motoId], DATI[motoId], percorso(motoId));
 // accensione: a mano col cordino, o motore sempre acceso (menu). acceso: il motore gira
-let accMano = true, acceso = false, avv = null; const avvV = { y: 0, p: 0, z: 1 };
+let accMano = true, acceso = false, avv = null, aff = null; const avvV = { y: 0, p: 0, z: 1 };
 try { accMano = localStorage.getItem('taglio3d.accensione') !== 'auto'; } catch { /* niente memoria */ } acceso = !accMano;
 // misure della pagina. Non innerWidth/innerHeight: su alcuni telefoni, dopo un cambio di forma dello schermo (rotazione,
 // finestra ridotta), restano quelle di una pagina più larga del vero e i comandi finiscono fuori posto
@@ -1204,7 +1206,7 @@ function crolloTick(dt) {
   let dy = moto ? era - fr.y : 0; const su = rad - SAW.barH - 0.006; if (!a && rig.y < rad - 0.03 && rig.x > -rad - SAW.noseX - SAW.noseR && rig.x < rad && rig.y + dy > su) dy = Math.min(dy, su - rig.y);
   if (Math.abs(dy) > 1e-6) { rig.y += dy; if (rig.q && dy < 0 && rig.q[1] > 0) rig.q[1] = 0; if (!arm.on) rig.A = null; rig.place(rig.frame()); }
   // sotto le parti sedute c'è subito il terreno
-  if (rig.soil && rig.v > 6) { C.suolo = (C.suolo || 0) + dt; if (C.suolo > 0.35 && hintHold <= 0) { doneMsg = 'Attento: la catena tocca terra e perde il filo'; status(doneMsg); hintHold = 3; } } else C.suolo = 0;
+  if (rig.soil && rig.v > 6) { C.suolo = (C.suolo || 0) + dt; if (C.suolo > 0.35 && hintHold <= 0) { doneMsg = 'La catena tocca terra e perde il filo: \u00E8 al ' + filoPc() + '%'; status(doneMsg); hintHold = 3; } } else C.suolo = 0;
   if (C.fermo && C.poi != null && !rig.inLog() && !rig.touch && !fingerHeld()) { const p = C.poi; C.poi = null; setDepth(p); }
 }
 // tratto che si ribalta (sporgeva più di metà oltre il tronchetto): da qui in poi rotola come gli altri pezzi, con la velocità che aveva
@@ -2028,7 +2030,7 @@ function pzTick(dt) {
   if (barOut()) rig.setR(pzR(clamp2(rig.z, LOG.start, LOG.end)));
   pzPlace(dt);
   pzLimb();
-  if (rig.soil && rig.v > 6) { pz.soil += dt; if (pz.soil > 0.35 && hintHold <= 0) { doneMsg = 'Attento: la catena tocca terra e perde il filo. Fermati prima e finisci il taglio dall\u2019alto'; status(doneMsg); hintHold = 3; } }
+  if (rig.soil && rig.v > 6) { pz.soil += dt; if (pz.soil > 0.35 && hintHold <= 0) { doneMsg = 'La catena tocca terra e perde il filo (' + filoPc() + '%): fermati prima e finisci dall\u2019alto'; status(doneMsg); hintHold = 3; } }
   else pz.soil = Math.max(0, pz.soil - dt);
   // dopo un taglio finito ci si sposta di un altro pezzo uguale, appena la barra è fuori
   if (pz.next != null && (pz.wait -= dt) < 0 && barOut() && rig.y > rig.r + 0.01) {
@@ -2286,8 +2288,39 @@ function keepOut() {
   // taglio inclinato troppo basso: la barra arriva a terra prima di finire
   soilT = LOG.vertical && rig.phi && first.what === 'terra' && throttle > 0.3 ? Math.min(60, soilT + 4) : Math.max(0, soilT - 1);
   if (soilT > 40) warn('La motosega tocca terra: con questa inclinazione alza ALTEZZA o riduci l\u2019angolo', 1.5);
+  if (first.what === 'terra' && rig.v > 1) { suoloL = 0; for (const w of rig.W) if (planeWorld(w.x, w.y, 0, sprayExit).y < 0.004) suoloL += 0.004; }
   solidWas = hit.pen;
   if (hit.pen < 0.004) solidPrev = poseOf();
+}
+
+// ---------------------------------------------------------------- filo della catena (filo.js): ogni motosega ha il suo, ricordato sul telefono
+const fili = {}; let denti = null, usura = 1, filoV = -1, filoT = 0, filoDetto = 0, suoloL = 0, suoloT = 0, suoloS = 0;
+try { usura = localStorage.getItem('taglio3d.usura') === 'veloce' ? 10 : 1; } catch { /* niente memoria */ }
+function filoDi(id) {
+  if (!fili[id]) { let d = null; try { d = JSON.parse(localStorage.getItem('taglio3d.filo.' + id)); } catch { /* niente memoria */ } fili[id] = new Filo(MOTO[id].fis, d); fili[id].salvato = fili[id].v; }
+  return fili[id];
+}
+function filoSalva() { filoT = 0; for (const id in fili) { const f = fili[id]; if (f.salvato === f.v) continue; f.salvato = f.v; try { localStorage.setItem('taglio3d.filo.' + id, JSON.stringify(f.scrive())); } catch { /* niente memoria */ } } }
+addEventListener('pagehide', filoSalva); document.addEventListener('visibilitychange', () => { if (document.hidden) filoSalva(); });
+const filoPc = () => Math.round(100 * denti.stato().filo);
+// a ogni immagine, dopo la fisica: quanto si è consumata in questo tratto e che cosa ne vede la fisica
+function filoTick(dt) {
+  if (denti !== fili[motoId] || !denti) { denti = filoDi(motoId); filoV = -1; }
+  if (!window.__catenaFerma) {
+    let vol = 0; for (const o of rig.chips.values()) vol += o.vol;
+    if (vol > 0) denti.legno(vol / SAW.kerf, species[kind].rho12, 1 + (species[kind].nodo - 1) * (rig.knotV || 0), usura);
+    // con la pianta in piedi: il tratto di catena che sfiora il terreno
+    let terra = rig.soil ? rig.soilL : 0; if (LOG.vertical && suoloL > 0 && rig.v > 1) terra = suoloL; suoloL = 0;
+    if (terra > 0 && rig.v > 6) { suoloT += dt; if ((suoloS -= dt) <= 0) { suoloS = 0.07; noise(0.11, 'bandpass', 500 + 500 * Math.random(), 0.8, 0.16 + 0.12 * Math.random(), 0.05); } if (suoloT > 0.3 && !pz && !crollo) { suoloT = -2.5; warn('La catena tocca terra e perde il filo: \u00E8 al ' + filoPc() + '%', 2.5); } } else suoloT = 0;
+    if (terra > 0 && rig.v > 1 && denti.terra(rig.v * dt, terra)) { noise(0.06, 'bandpass', 5400, 7, 0.5, 0.02); noise(0.03, 'highpass', 6500, 0.8, 0.25, 0.01, 0.01); haptics.colpo(70); warn('Sasso! La catena ha perso il filo: \u00E8 al ' + filoPc() + '%', 3); }
+  }
+  if (denti.v !== filoV) { filoV = denti.v; denti.fisica(SAW); dust.filo = denti.stato().filo; }
+  if ((filoT += dt) > 5) filoSalva();
+  // detto una volta ogni tanto, mentre taglia
+  filoDetto = Math.max(0, filoDetto - dt); if (rig.contact && filoDetto <= 0 && hintHold <= 0) {
+    const S = denti.stato(); if (S.filo < 0.62) { filoDetto = 14; if (aff) aff.prepara().catch(() => {}); warn('Catena consumata (' + filoPc() + '%): fa polvere invece di trucioli e va piano \u00B7 tocca \u00ABfilo\u00BB in alto per affilarla', 3.5); }
+    else if (Math.abs(S.tira) > 0.3) { filoDetto = 14; warn('Il taglio tira a ' + (S.tira > 0 ? 'destra' : 'sinistra') + ': i denti dall\u2019altra parte hanno meno filo', 3.5); }
+  }
 }
 
 // ---------------------------------------------------------------- segatura (fisica e resa in sawdust.js)
@@ -2309,6 +2342,12 @@ function spray(dt) {
     if (LOG.vertical) { planeWorld(w.x, w.y, 0, sprayExit); planeDir(w.tx, w.ty, 0, sprayDir); planeDir(0, 0, 1, sprayUp); }
     else { onLog(w.x, w.y, 0, sprayExit); sprayDir.set(w.tx, w.ty * fr.c, w.ty * fr.s); sprayAx.set(0, -fr.s, fr.c); }
     dust.emit(o.vol, o.d / Math.max(o.vol, 1e-12), species[kind].rho, sprayExit, sprayDir, rig.v, LOG.vertical ? sprayUp : sprayAx, dt);
+  }
+  // catena senza filo: il legno strisciato si scalda e fuma
+  if (rig.striscia > 450 && rig.contact) {
+    // un po' esce coi trucioli, un po' sale dal solco, lungo la barra
+    if (!LOG.vertical && !pz && Math.random() < 0.45) { const x = (Math.random() - 0.5) * 1.3 * rad; onLog(x, cy + Math.sqrt(rad * rad - x * x), 0, sprayExit); sprayDir.set(0, 1, 0); }
+    fumo.legno(sprayExit, sprayDir, 6e-2 * (rig.striscia - 450) / 1e3 * dt);
   }
   rig.chips.clear();
 }
@@ -2479,7 +2518,7 @@ function sensState() {
   const d = Math.round(gyro.fwd * 180 / Math.PI);
   el.textContent = 'telefono ' + (d > 0 ? 'in avanti ' + d + '\u00B0' : d < 0 ? 'indietro ' + -d + '\u00B0' : 'dritto') + ' \u00B7 punta ' + (rig.a >= 0 ? '+' : '') + Math.round(rig.a * 180 / Math.PI) + '\u00B0';
 }
-$('#menuB').onclick = () => { if (arm.on) return stopArm(); const p = $('#sensp'); closePanels('menu'); p.hidden = !p.hidden; sensUI(); accUi(); };
+$('#menuB').onclick = () => { if (arm.on) return stopArm(); const p = $('#sensp'); closePanels('menu'); p.hidden = !p.hidden; sensUI(); accUi(); catUi(); };
 const operUi = () => { $('#operOn').textContent = operOn ? 'S\u00EC' : 'No'; $('#operOn').classList.toggle('on', operOn); };
 operUi();
 $('#operOn').onclick = () => { operOn = !operOn; try { localStorage.setItem('taglio3d.operatore', operOn ? 'si' : 'no'); } catch { /* niente memoria */ } operUi(); if (operOn) loadOper(); };
@@ -3908,7 +3947,7 @@ function closePanels(but) {
   document.querySelectorAll('.chip.open').forEach((c) => c !== but && c.classList.remove('open'));
 }
 function tabText() { $('#tab').textContent = SPECIE[kind] + ' ' + diameter; }
-$('#tab').onclick = () => { closePanels('drawer'); $('#drawer').classList.add('open'); preMoto(); };
+$('#tab').onclick = () => { closePanels('drawer'); catUi(); $('#drawer').classList.add('open'); preMoto(); };
 {
   // la linguetta si tira anche col dito: in su apre, in giù chiude
   let y0 = null;
@@ -3934,6 +3973,7 @@ $('#scene').onclick = () => {
   reset();
 };
 onkeydown = (e) => {
+  if (aff && aff.on) { if (e.code === 'Escape') affEsce(); return; }
   if (e.target.tagName === 'SELECT' && e.code !== 'Space') return;
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) cut.onclick(); }
   if (e.code.startsWith('Arrow')) e.preventDefault();
@@ -3989,6 +4029,7 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
   let grab = null;
   vp.onpointerdown = (e) => {
     vp.setPointerCapture(e.pointerId);
+    if (aff.on) { aff.giu(e); e.preventDefault(); return; }
     if (avv.giu(e, pts.size)) { closePanels(); e.preventDefault(); return; } // cordino d'avviamento
     if (lav.down(e)) { e.preventDefault(); return; } // un attrezzo in mano: il dito è suo
     if (onSaw(e)) { fingerGrab(e); closePanels(); e.preventDefault(); return; }
@@ -4006,6 +4047,7 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
   };
   vp.oncontextmenu = (e) => e.preventDefault();
   vp.onpointermove = (e) => {
+    if (aff.on) { for (const q of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) aff.muovi(q); aff.muovi(e); return; }
     if (avv.muovi(e)) { if (avv.dito) { pts.delete(e.pointerId); two = null; } else { const p = pts.get(e.pointerId); if (p) { p.x = e.clientX; p.y = e.clientY; } } return; } // uno strappo cominciato lontano dalla manopola non gira la visuale
     if (lav.move(e)) return;
     if (grab && grab.id === e.pointerId) { if (Math.hypot(e.clientX - grab.x, e.clientY - grab.y) > 24) { grab = null; pullWedge('dito'); } return; }
@@ -4029,6 +4071,7 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
     }
   };
   vp.onpointerup = vp.onpointercancel = vp.onlostpointercapture = (e) => {
+    if (aff.on) { aff.alza(e); return; }
     if (avv.su(e)) return;
     if (lav.up(e)) return;
     if (grab && grab.id === e.pointerId) { grab = null; if (e.type === 'pointerup') pullWedge('dito'); return; }
@@ -4037,11 +4080,11 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
     if (!pts.delete(e.pointerId)) return;
     two = pts.size === 2 ? pair() : null;
   };
-  vp.onwheel = (e) => { e.preventDefault(); zoom = clamp2(zoom * Math.exp(e.deltaY * 1e-3), 0.45, 1.8); };
+  vp.onwheel = (e) => { e.preventDefault(); if (aff.on) return aff.rotella(e.deltaY); zoom = clamp2(zoom * Math.exp(e.deltaY * 1e-3), 0.45, 1.8); };
 }
 function onResize() {
   readSize();
-  renderer.setPixelRatio(Math.min(devicePixelRatio, sharp ? (mobile ? 2.6 : 2.5) : DENS[dens]));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, aff && aff.on ? affDen : sharp ? (mobile ? 2.6 : 2.5) : DENS[dens]));
   renderer.setSize(vw(), vh(), false);
   camera.aspect = vw() / vh();
   // obiettivo da telefono: campo orizzontale di almeno 60° anche in verticale
@@ -4056,7 +4099,7 @@ function onResize() {
     camera.clearViewOffset();
     fitDist = vh() < 520 ? 1.85 : 2.1;
   }
-  camera.updateProjectionMatrix();
+  camera.updateProjectionMatrix(); if (aff) aff.ridim();
 }
 let fitDist = 2.1, pivotV = 0.09;
 // Prospettiva. Le viste sono pensate col campo largo di qui sopra (tangente di mezzo campo t), che da un metro e mezzo ingrossa ciò che è
@@ -4289,6 +4332,37 @@ function avvSuono(k, v = 1, dopo = 0) {
 avv = new Avviamento({ tools, oper, scene, barG, moto: () => moto, scheda: () => MOTO[motoId], posto: avvPosto, toPx: (v) => toPx(v), status: (t) => { status(t); hintHold = 0; }, suono: avvSuono, tocco: (ms) => haptics.colpo(ms), fumo, finito: () => avvFine(),
   freno: { on: () => freno.on, fa: () => freno.fa, metti: () => freno.metti(() => { rig.brake = rig.brakeM = true; }), togli: () => freno.togli(freeBrake) } });
 tools.avvio = avv;
+// ---- affilare la catena (affila.js): si apre sopra tutto il resto, che intanto sta fermo
+let affAudio = null, affPrima = false, affApre = false, affDen = mobile ? 2.3 : 2, affMs = 16, affT = 0;
+function affSuono(k, v = 1) {
+  if (!audible || !actx) return;
+  if (k === 'tocca') noise(0.02, 'bandpass', 3400, 5, 0.1, 0.008); else if (k === 'maglia') { noise(0.02, 'bandpass', 2500, 5, 0.16, 0.008); noise(0.03, 'bandpass', 900, 3, 0.1, 0.012); } else if (k === 'fatto') noise(0.05, 'bandpass', 5200, 12, 0.12, 0.03);
+  else if (k === 'lima') { // raschio: fruscio acceso e spento dai denti della lima che passano (quasi due per mm), con la barra che risuona
+    if (!affAudio) { if (v < 0.03) return; noise(0.001, 'lowpass', 100, 1, 0.0001, 0.001); const n = actx.createBufferSource(), am = actx.createGain(), o = actx.createOscillator(), og = actx.createGain(), b = actx.createBiquadFilter(), c = actx.createBiquadFilter(), cg = actx.createGain(), g = actx.createGain(); n.buffer = noiseB; n.loop = true; am.gain.value = 0.55; o.type = 'sawtooth'; o.frequency.value = 400; og.gain.value = 0.45; o.connect(og).connect(am.gain); b.type = 'bandpass'; b.Q.value = 0.7; c.type = 'bandpass'; c.frequency.value = 1180; c.Q.value = 9; cg.gain.value = 0.9; g.gain.value = 0; n.connect(am); am.connect(b).connect(g); am.connect(c).connect(cg).connect(g); g.connect(master); n.start(); o.start(); affAudio = { o, b, g }; }
+    const t = actx.currentTime; affAudio.o.frequency.setTargetAtTime(120 + 1500 * v, t, 0.02); affAudio.b.frequency.setTargetAtTime(2100 + 2600 * Math.min(1.2, v), t, 0.02); affAudio.g.gain.setTargetAtTime(v > 0.02 ? 0.13 + 0.3 * Math.min(1, v) : 0, t, v > 0.02 ? 0.012 : 0.03);
+  }
+}
+aff = new Affilatura({ renderer, ambiente: () => ({ luce: scene.environment, giro: scene.environmentRotation.y }), ver, tex: (u, c) => { const t = tex(u, c); t.flipY = false; return t; }, scheda: () => MOTO[motoId], id: () => motoId, filo: () => filoDi(motoId), status: (t, w) => status(t, w), suono: affSuono, tocco: (ms) => haptics.colpo(ms), cambio: (fn) => toolCut(fn), misura: () => [vw(), vh()], nitido: () => onResize(), salva: () => filoSalva(),
+  pannello: { riga: $('#affG'), dove: $('#affT b'), quanto: $('#affT em'), tacche: $('#affR'), auto: $('#affAuto'), fine: $('#affEsci') } });
+const affNo = () => avv.on ? 'Prima finisci di accendere la motosega' : woodOn ? 'Torna alla motosega, poi affili la catena' : flee || moving || tree && !['su', 'fermo'].includes(tree.phase) ? 'Aspetta che la pianta sia ferma' : freno.fa || tools.busy || auto ? 'Finisci quello che stai facendo, poi affili la catena' : rig.inLog() ? 'Togli la barra dal legno, poi affili la catena' : '';
+function affila() {
+  if (aff.on || affApre || !rig) return; closePanels(); if (arm.on) stopArm(); const no = affNo(); if (no) { doneMsg = no; status(no); hintHold = 3; return; }
+  affApre = true; affDen = clamp2(renderer.getPixelRatio() * 1.25, 1.4, mobile ? 2.3 : 2); affMs = 20; affT = 0; affPrima = acceso; stop(); setGas(0); if (acceso) { acceso = false; rig.off = true; avvSuono('leva'); } finger.id = finger.tip = finger.T = null; doneMsg = 'Motore spento: stringe la barra nella morsa e prende la lima'; status(doneMsg); hintHold = 4;
+  { const f = filoDi(motoId); if (f.stato().corto < 4) { f.nuova(); doneMsg = 'Denti sotto i 4 mm: quella catena \u00E8 finita, monta la nuova'; status(doneMsg); } }
+  aff.scalda().then(() => toolCut(() => { affApre = false; aff.apri(); })).catch(() => { affApre = false; if (affPrima) accendiSubito(); doneMsg = 'La lima non si \u00E8 caricata: controlla la rete e riprova'; status(doneMsg); hintHold = 4; });
+}
+function affEsce() {
+  if (!aff.on) return; toolCut(() => { if (!aff.on) return; aff.chiudi(); filoSalva(); filoV = -1; filoDetto = 6; if (affPrima) accendiSubito(); const S = denti.stato(), [d, l] = S.lati, fatto = [d - aff.lati0[0], l - aff.lati0[1]], a = d > l, solo = Math.abs(d - l) > 0.08 && Math.min(...fatto) < 0.04 && Math.max(...fatto) > 0.04; doneMsg = 'Filo della catena al ' + Math.round(100 * S.filo) + '%' + (solo ? ', ma hai affilato solo il lato ' + (a ? 'destro' : 'sinistro') : '') + (Math.abs(d - l) > 0.08 ? ': il taglio tirer\u00E0 a ' + (a ? 'destra' : 'sinistra') : ''); status(doneMsg); hintHold = 4; });
+}
+$('#affAuto').onclick = () => aff.auto(); $('#affEsci').onclick = affEsce; $('#affB').onclick = affila; $('#stats .fl').onclick = () => { if (!aff.on) affila(); };
+$('#usuB').onclick = () => { usura = usura > 1 ? 1 : 10; try { localStorage.setItem('taglio3d.usura', usura > 1 ? 'veloce' : 'vera'); } catch { /* niente memoria */ } catUi(); };
+$('#usaB').onclick = () => { filoDi(motoId).consuma(); closePanels(); filoV = -1; doneMsg = 'Catena consumata, filo al ' + Math.round(100 * filoDi(motoId).stato().filo) + '%: prova a tagliare, poi affilala'; status(doneMsg); hintHold = 5; };
+function catUi() { $('#usuB').textContent = usura > 1 ? '10 volte' : 'Vero'; $('#usuB').classList.toggle('on', usura > 1); const f = rig ? Math.round(100 * filoDi(motoId).stato().filo) : 100; $('#affB i').textContent = 'filo al ' + f + '%'; }
+function affFrame(dt) {
+  // se le immagini sono meno di 32 al secondo per un secondo e mezzo, si disegna con meno punti
+  affMs += (dt * 1e3 - affMs) * 0.06; affT = affMs > 31 && dt < 0.1 ? affT + dt : 0; if (affT > 1.5 && affDen > 1.25) { affT = 0; affMs = 24; affDen = Math.max(1.25, affDen * 0.8); onResize(); }
+  aff.tick(dt); rig.ne = Math.max(0, rig.ne - dt * (900 + 3.2 * rig.ne)); updateAudio(dt); if (aff.on) aff.disegna();
+}
 // motore acceso subito, senza cordino
 function accendiSubito() { acceso = true; if (rig) { rig.off = false; rig.ne = SAW.nIdle; if (rig.brakeM) { rig.brake = rig.brakeM = false; freno.poni(false); } } fumo.film = Math.max(fumo.film, 0.03); }
 function accendi() {
@@ -4648,6 +4722,7 @@ let winT = 0;
 function frame(now) { requestAnimationFrame(frame); winT = performance.now(); step(now); }
 function step(now) {
   if (!ready || now <= last) return;
+  if (aff.on) { const q = Math.min(0.1, (now - last) / 1e3); last = now; affFrame(q); return; }
   watchSpeed(now - last); fluid(now - last);
   const dt = Math.min(0.1, (now - last) / 1e3);
   last = now;
@@ -4965,6 +5040,7 @@ function step(now) {
   const pc = slot ? slot.p : 0;
   $('#bar').value = pc;
   $('#pct').textContent = Math.floor(pc * 100) + '%';
+  if (denti) { const f = filoPc(), e = $('#filoN'); if (e.dataset.v !== '' + f) { e.dataset.v = f; e.textContent = f; e.style.color = f > 84 ? '' : f > 60 ? '#ffb453' : '#ff785a'; } }
   }
   crolloTick(dt);
   fall += dt;
@@ -4982,7 +5058,7 @@ function step(now) {
       pc2.group.quaternion.set(b.q[0], b.q[1], b.q[2], b.q[3]);
     }
   }
-  if (rig.chips.size) spray(dt);
+  filoTick(dt); if (rig.chips.size) spray(dt);
   touchDown(); nodoTick(dt); trembling(dt);
   // motosega: sistema dei ramponi più la rotazione del contraccolpo attorno all'impugnatura posteriore
   const F = rig.frame();
@@ -5142,7 +5218,7 @@ Promise.all([loadSpecies(0), loadSpecies(saved.kind || 0), moto.pronta]).then(()
   if (scene.environment) go(); else { const t = setInterval(() => { if (scene.environment) { clearInterval(t); go(); } }, 50); }
 });
 requestAnimationFrame(frame);
-window.__lav = () => lav; window.__gara = () => gara;
+window.__catena = () => denti; window.__aff = () => aff; window.__affila = () => affila(); window.__lav = () => lav; window.__gara = () => gara;
 window.__view = (y2, p2, z2) => { yaw = y2; pitch = p2; zoom = z2; camFix = null; };
 // per le prove: telecamera ferma in un punto, che guarda un altro punto
 window.__camera = () => camera;

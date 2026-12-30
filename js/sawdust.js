@@ -488,11 +488,12 @@ void main() {
   // video "$1,600 Chainsaw": bianco e coprente all'uscita, poi scaglie riconoscibili una per una. Con spinta leggera più fine
   emit(vol, d0, rho, exit, dir, speed, side, dt) {
     if (vol <= 0) return;
-    const k = Math.min(1, d0 / 0.03), sc = 0.35 + 0.23 * k, me = 0.32;
+    // catena consumata (filo da 1 a 0): schiaccia e gratta invece di piallare, niente scaglie e tanta polvere
+    const k = Math.min(1, d0 / 0.03), q = this.filo ?? 1, sc = (0.35 + 0.23 * k) * q * q, me = 0.32 * (0.35 + 0.65 * q);
     this.part(0, vol * (1 - sc - me), 0.05, rho, exit, dir, speed, side, dt);
     this.part(1, vol * me, 0.12, rho, exit, dir, speed, side, dt);
     this.part(2, vol * sc, 0.17 + 0.05 * k, rho, exit, dir, speed, side, dt);
-    this.fine(vol * 0.4, d0, rho, exit, dir, speed, side);
+    this.fine(vol * 0.4 * (1 + 3 * (1 - q)), d0, rho, exit, dir, speed, side);
   }
   // kd: 0 fine, 1 trucioli medi, 2 scaglie; dm: spessore medio (mm)
   part(kd, vol, dm, rho, exit, dir, speed, side, dt) {

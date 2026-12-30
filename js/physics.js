@@ -10,7 +10,9 @@ export var GRAV = 9.81;
 // catena con tamburo (kg m²); Kcl: frizione centrifuga, coppia trasmissibile = Kcl·(ω² − ω_innesto²); forza sulla catena = F0 + kCH·forza di taglio:
 // attriti di barra e catena (Otto e Parmigiani 2015); fr: attrito del motore rispetto a un 70 cm³; nAuto: giri a cui chi taglia tiene il motore a orecchio (taglio
 // automatico); nMan: lo stesso quando si preme a fondo col dito o col joystick, appena sopra la potenza massima: il motore si sente sotto sforzo ma non cala
-export var SAW = { dOL: 0.5, kCH: 1.11 };
+// zE, cE, kF, tira: catena consumata (filo.js). Spinta e attrito in più per metro di barra nel legno (N/m), resistenza del truciolo, quanto tira da un lato
+// zT: spinta in più perché una catena che tira da un lato striscia contro la parete del solco, sempre di più scendendo (stima)
+export var SAW = { dOL: 0.5, kCH: 1.11, zE: 0, cE: 0, kF: 1, tira: 0, zT: 0 };
 // Curva di coppia a pieno gas: parabola larga fino alla coppia massima, poi scende sempre più ripida fino al punto di massima potenza (dove la coppia cala
 // quasi quanto crescono i giri) e un po' oltre. Al massimo a vuoto (misurato con barra e catena) resta proprio la coppia che serve a trascinare la catena in
 // aria, F0·rs: lì la miscela del getto del massimo diventa grassa e il motore salta degli scoppi. La forma è quella della prova DLG 4612 della Stihl 044
@@ -82,15 +84,18 @@ for (const sp of species) {
   sp.slope = SAW.kSlope * Math.min(1, species[0].k / sp.k);
 }
 // spinta e forza di taglio per metro di contatto (N/m) per lo spessore di truciolo d (mm)
+// Con lo spigolo consumato serve in più zE solo per entrare: sotto quella spinta i denti strisciano (d quasi zero) e fanno attrito in proporzione
 export function cutLaw(sp, d) {
-  if (d <= SAW.dOL) return { fz: sp.c1 * sp.a * d, fc: sp.c1 * d };
-  return { fz: sp.c1 * (sp.a * SAW.dOL + sp.a2 * (d - SAW.dOL)), fc: sp.c1 * (SAW.dOL + sp.r2 * (d - SAW.dOL)) };
+  const c = sp.c1 * SAW.kF, e = Math.min(1, d / 1e-3);
+  const z = SAW.zE + SAW.zT, k = SAW.cE + 0.5 * SAW.zT;
+  if (d <= SAW.dOL) return { fz: c * sp.a * d + z * e, fc: c * d + k * e };
+  return { fz: c * (sp.a * SAW.dOL + sp.a2 * (d - SAW.dOL)) + z, fc: c * (SAW.dOL + sp.r2 * (d - SAW.dOL)) + k };
 }
 // spinta totale per una lunghezza di contatto L con un solo spessore di truciolo (prove e taglio automatico)
 export function cutForces(sp, Fz, L) {
   if (Fz <= 0 || L <= 0) return { d: 0, Fc: 0 };
-  const FOL = sp.c1 * sp.a * SAW.dOL * L;
-  let d = Fz <= FOL ? Fz / (sp.c1 * sp.a * L) : SAW.dOL + (Fz - FOL) / (sp.c1 * sp.a2 * L);
+  const c = sp.c1 * SAW.kF, FOL = c * sp.a * SAW.dOL * L, F = Math.max(0, Fz - (SAW.zE + SAW.zT) * L);
+  let d = F <= FOL ? F / (c * sp.a * L) : SAW.dOL + (F - FOL) / (c * sp.a2 * L);
   d = Math.min(d, SAW.dMax);
   return { d, Fc: cutLaw(sp, d).fc * L };
 }
@@ -767,6 +772,7 @@ export class Saw {
     let q = solve3(A0.slice(), [Fx, Fy, Tq]);
     this.touch = n > 0;
     if (!n) return q;
+    const smusso = run && SAW.zE + SAW.zT > 0;
     for (let it = 0; it < 6; it++) {
       const A = A0.slice();
       let changed = false;
@@ -774,7 +780,8 @@ export class Saw {
         const w = W[i], p = SAMPLES[i];
         if (!w.con) continue;
         const rx = w.x - F.ox, ry = w.y - F.oy, jn2 = -w.nx * ry + w.ny * rx;
-        const un = w.nx * q[0] + w.ny * q[1] + jn2 * q[2];
+        // con lo spigolo consumato la spinta non cresce più in proporzione alla velocità: si parte dalla velocità del passo prima e si ripete un po' di più
+        const un0 = w.nx * q[0] + w.ny * q[1] + jn2 * q[2], un = smusso && it === 0 && w.un > 0 ? w.un : un0;
         const act = it === 0 || un > 1e-6;
         if (act !== w.act) changed = true;
         w.act = act;
@@ -794,7 +801,7 @@ export class Saw {
         }
       }
       q = solve3(A, [Fx, Fy, Tq]);
-      if (it > 0 && !changed) break;
+      if (it > (smusso ? 3 : 0) && !changed) break;
     }
     // limitatori di profondità: oltre il loro spessore il legno non entra più veloce, la spinta in più li fa strisciare
     let ratio = 1;
@@ -1248,14 +1255,17 @@ export class Saw {
     this.bodyT = this.contactBody ? 0.35 : Math.max(0, (this.bodyT || 0) - dt);
     F = this.frame();
     this.place(F);
-    let low = 1e9;
-    for (const w of this.W) low = Math.min(low, w.y);
+    let low = 1e9, lowB = 1e9;
+    for (const w of this.W) lowB = Math.min(lowB, w.y);
     for (const [bx, by] of [[SAW.box[0], SAW.box[2]], [SAW.box[1], SAW.box[2]]]) low = Math.min(low, F.oy + bx * F.s + by * F.c);
     // il terreno nel piano di taglio (solo per il tronco orizzontale: per la pianta in piedi il terreno è sotto il piano)
-    const ground = LOG.dig ? -LOG.cy - LOG.dig : -LOG.cy + 0.012;
-    this.soil = LOG.dig > 0 && low < -LOG.cy;
-    this.low = !LOG.vertical && low < ground + 1.5e-3; // posata a terra
-    if (!LOG.vertical && low < ground) { this.y += ground - low; this.q[1] = Math.max(0, this.q[1]); F = this.frame(); this.place(F); }
+    // il corpo macchina ci poggia; la catena invece ci entra di 2 cm (e perde il filo)
+    const ground = LOG.dig ? -LOG.cy - LOG.dig : -LOG.cy + 0.012, giuB = -LOG.cy - 0.02 - lowB, giu = Math.max(ground - low, giuB);
+    this.soil = !LOG.vertical && lowB < -LOG.cy;
+    this.soilL = 0; if (this.soil && this.v > 1) for (let i = 0; i < this.W.length; i++) if (this.W[i].y < -LOG.cy) this.soilL += SAMPLES[i].w; // metri di barra nella terra
+    SAW.zT = SAW.tira && this.slot && !this.slot.sep ? 110 * Math.abs(SAW.tira) * Math.min(1, this.slot.p) : 0;
+    this.low = !LOG.vertical && giu > -1.5e-3; // posata a terra
+    if (!LOG.vertical && giu > 0) { this.y += giu; this.q[1] = Math.max(0, this.q[1]); F = this.frame(); this.place(F); }
     // con la catena ferma la barra non entra nel legno intero, ma si può sempre tirare fuori: si annulla solo un
     // movimento che aumenta il legno intero sotto la barra
     if (!run && this.overlap(F) > this.lastOverlap + 2) {
@@ -1302,13 +1312,13 @@ export class Saw {
       if (this.slot && !this.slot.sep) removed = this.slot.fill(this.poly(F), this.a, this.clk = (this.clk || 0) + dt);
     }
     // forze di taglio sulla catena e trucioli (volume, spessore, punto in cui la catena esce dal legno)
-    let Fc = 0, Fn = 0, vol = 0, vn = 0, dsum = 0, Lsum = 0;
+    let Fc = 0, Fn = 0, vol = 0, vn = 0, dsum = 0, Lsum = 0, Fr = 0;
     const sp = this.sp, K = 1e3 * SAW.s / veff, W = this.W;
     if (run) for (let i = 0; i < W.length; i++) {
       const w = W[i];
       if (!w.act || w.un <= 0) continue;
       const d = K * w.un, f = cutLaw(sp, d), L = SAMPLES[i].w;
-      Fc += f.fc * L * w.h; Fn += f.fc * L * (w.h - 1);
+      Fc += f.fc * L * w.h; Fn += f.fc * L * (w.h - 1); Fr += (SAW.cE + 0.5 * SAW.zT) * Math.min(1, d / 1e-3) * L * w.h;
       Lsum += L;
       const dv = w.un * L * SAW.kerf * dt;
       vol += dv; if (w.h > 1.2) vn += dv;
@@ -1321,7 +1331,7 @@ export class Saw {
       o.d += dv * d;
       this.chips.set(e, o);
     }
-    this.Fc = Fc;
+    this.Fc = Fc; this.striscia = Fr * this.v; // W persi dallo spigolo consumato che striscia sul legno: lo scaldano finché fuma
     // parte dello sforzo dovuta ai nodi, e parte dei trucioli che viene da lì
     this.knot = Fc > 0 ? Fn / Fc : 0; this.knotV = vol > 0 ? vn / vol : 0;
     if (this.slot && Lsum > 0) this.slot.adv += 1e3 * vol / (SAW.kerf * Lsum);
