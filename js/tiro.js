@@ -27,7 +27,7 @@ export class Tiro {
 
   // ---------------------------------------------------------------- comincia e passa da una fase all'altra
   // w.modo: 'monta' tutto da capo, 'va' è già montato e ci torna
-  start(w) { this.make(); this.w = w; this.tools.job.look = this.look; this.hp = [0, 0.5 * TRATTO]; this.hb = [-1, -1]; if (w.modo === 'monta') { this.laid = false; this.up = false; this.band = null; this.go(w.S1); this.next('vaPianta'); } else { this.go(w.E); this.next('vaVerr'); } }
+  start(w) { this.make(); this.w = w; this.tools.job.look = this.look; this.hp = [0, 0.5 * TRATTO]; this.hb = [-1, -1]; if (w.modo === 'monta') { this.laid = false; this.up = false; this.band = null; this.go(w.S1); this.next('vaPianta'); } else { this.go(w.E); this.next('vaVerr'); } if (this.tools.job.salta) { this.tools.job.salta = false; this.skip(); } }
   next(ph) {
     const O = this.oper, h = this.tools.hands, snap = {}; for (const q of 'LR') snap[q] = h && h[q] && O.wrist && O.wq ? { W: O.wrist[q].clone(), q: O.wq[q].clone() } : null;
     this.s = { ph, t: 0, q0: Float64Array.from(this.tools.pose), snap, gm: this.g.win.matrix.clone() };
@@ -74,7 +74,9 @@ export class Tiro {
 
   // ---------------------------------------------------------------- a ogni immagine
   tick(dt, J, M, H) {
-    const S = this.s, T = this.tools; if (!S) return 1; S.t += dt; J.sega = J.Mr; J.hand = null; T.belt(T.axeM); this.to(H, 'L', T.hang('L')); this.to(H, 'R', T.hang('R')); this[S.ph](dt, J, H, S.t); return 1;
+    const S = this.s, T = this.tools; if (!S) return 1; S.t += dt; J.sega = J.Mr; J.hand = null; T.appesa(); H.L = H.R = null; this[S.ph](dt, J, H, S.t);
+    // le mani che la fase non usa pendono, attaccate al corpo dov'è adesso
+    if (this.s) for (const s of 'LR') if (!H[s]) this.to(H, s, T.hang(s)); return 1;
   }
   lookAt(p, dt, k = 6) { this.look.lerp(p, this.s.t < 0.02 && !this.look.lengthSq() ? 1 : 1 - Math.exp(-dt * k)); }
 
@@ -113,7 +115,7 @@ export class Tiro {
   }
   // maniglia nella destra, braccio disteso; fune nella sinistra, tenuta in fuori
   carry() {
-    const O = this.oper, P = this.tools.pose, y = P[YAW], f = fw(y), l = lf(y), A = O.feet.L, B = O.feet.R, sw = clamp((A.x - B.x) * f.x + (A.z - B.z) * f.z, -0.6, 0.6), SR = O.H['R UpperArm'], SL = O.H['L UpperArm'];
+    const O = this.oper, P = this.tools.pose, y = P[YAW], f = fw(y), l = lf(y), sw = -(this.tools.don || 0), SR = this.tools.punto('R UpperArm'), SL = this.tools.punto('L UpperArm');
     const WR = SR.clone().addScaledVector(l, -0.13).addScaledVector(f, 0.03 + 0.12 * sw).add(new V(0, -0.535, 0)), T = alongM(new V(), new V(f.x, 0.02 - 0.05 * sw, f.z), UP, new M4()), ro = this.tools.above(), g = O.grip('R2', T, 0, ro, {}); setPos(T, WR.clone().sub(g.W));
     const WL = SL.clone().addScaledVector(l, 0.24).addScaledVector(f, 0.24 - 0.05 * sw).add(new V(0, -0.36 + 0.015 * sw, 0)), u = new V(0, 1, 0).addScaledVector(f, 0.25).normalize(), TL = alongM(new V(), u, f, new M4()); if (this.roS == null) this.roS = this.roll('L', setPos(TL.clone(), WL), 0, P); const gl = O.grip('L', TL, 0, this.roS, {}); setPos(TL, WL.clone().sub(gl.W));
     const m = this.winAt(T, new M4()); this.hand = new V().setFromMatrixPosition(TL); return { R: { T, h: 0, ro, mine: true }, L: { T: TL, h: 0, ro: this.roS }, m };
@@ -190,7 +192,8 @@ export class Tiro {
   guarda(dt) { const S = this.s; this.mixP(S.q0, Object.assign(Float64Array.from(FERMO), { [PX]: S.q0[PX], [PZ]: S.q0[PZ], [YAW]: S.q0[YAW] }), ease(S.t / 0.5)); this.lookAt(this.w.top(), dt, 5); }
 
   // salta avanti: è già tutto montato, o è già tornato alla motosega
-  skip() { const S = this.s; if (!S || S.cut) return; if (S.ph === 'torna1') return this.cut(() => { this.end(); this.tools.back(); }); this.cut(() => this.now()); }
+  // (premuto mentre posa ancora la motosega: vale appena si incammina)
+  skip() { const S = this.s, J = this.tools.job; if (!S && J && J.ph === 'posa') J.salta = true; if (!S || S.cut) return; if (S.ph === 'torna1') return this.cut(() => { this.end(); this.tools.back(); }); this.cut(() => this.now()); }
   // è già al verricello, con la coda in mano
   now() { this.layPole(); this.jump(); const P = this.tools.pose; P.set(FERMO); P[PX] = this.w.E.x; P[PZ] = this.w.E.z; P[YAW] = this.w.E.yaw; this.oper.place(P); this.tools.hands = null; this.tools.out = { pose: P }; this.next('tira'); this.s.snap = {}; }
   // tutto al suo posto senza passaggi

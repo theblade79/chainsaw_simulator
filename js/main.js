@@ -1,6 +1,6 @@
 // Taglio 3D — tappa 1: ambiente da foto, tronco con materiali scansionati, barra e catena vere, fisica in metri.
 import * as THREE from 'three';
-import { GroundedSkybox } from 'three/addons/objects/GroundedSkybox.js';
+import { fondale } from './fondale.js';
 import { clearBody, planeBasis, inVoid, SAW, species, KH, LOG, Saw, SCENES, setScene, setSaw, segMass, segmentAt } from './physics.js';
 import { Motosega, MOTO, ORDINE, percorso } from './motosega.js';
 import { DATI } from './moto-dati.js';
@@ -122,7 +122,7 @@ const PHOTO_H = 1.7;
 const bgTex = tex(renderer.capabilities.maxTextureSize >= 8192 && !mobile ? 'tex/bg6k.jpg' : 'tex/bg4k.jpg', true, false);
 bgTex.generateMipmaps = false;
 bgTex.minFilter = THREE.LinearFilter;
-const sky = new GroundedSkybox(bgTex, PHOTO_H, 80, 96);
+const sky = new THREE.Mesh(fondale(PHOTO_H), new THREE.MeshBasicMaterial({ map: bgTex, side: THREE.DoubleSide }));
 sky.position.y = PHOTO_H - 0.005;
 sky.material.toneMapped = false;
 // pianta in piedi: il terreno è vero (bosco.js) e la foto fa solo da sfondo lontano, su una sfera semplice: gli alberi
@@ -1032,8 +1032,8 @@ function operTick(dt, look) {
   const J = flee ? null : tools.tick(dt, barG.matrixWorld), A = J || flee || !tree ? null : tools.lean(dt, LOG.vertical && tree.phase === 'su' && tree.help > 0 && rig.inLog(), rad, [tree.d0[0], -tree.d0[1]]);
   if (J && J.saw) { drawSaw(J.saw); barG.updateWorldMatrix(true, false); }
   if (J && J.vert) oper.update(dt, barG, { vert: true, trunk: J.trunk, pose: J.pose, hands: J.hands, rigid: true, gaze: J.gaze, piedi: J.piedi, torci: J.torci, gas: rig.thEff || 0, cam: camera.position, look: camera.position });
-  else if (LOG.vertical) oper.update(dt, barG, { vert: true, trunk: { x: 0, z: 0, r: rad }, flee: !!flee, pose: J ? J.pose : flee && flee.P, aim: J && J.aim, hands: J ? J.hands : flee ? flee.hands : A, rigid: !!(J && J.pose), gaze: J ? J.gaze : flee && flee.gaze, gas: rig.thEff || 0, cam: camera.position, look: flee || J ? camera.position : look });
-  else oper.update(dt, barG, { pose: J && J.pose, hands: J && J.hands, gaze: J && J.gaze, r: pz ? rig.r : rad, wall: LOG.scene === 'cavalletto' ? -0.43 : -(pz ? rig.r : rad) - 0.06, gas: rig.thEff || 0, cam: camera.position, look });
+  else if (LOG.vertical) oper.update(dt, barG, { vert: true, trunk: { x: 0, z: 0, r: rad }, flee: !!flee, meta: meta(), pose: J ? J.pose : flee && flee.P, aim: J && J.aim, hands: J ? J.hands : flee ? flee.hands : A, rigid: !!(J && J.pose), gaze: J ? J.gaze : flee && flee.gaze, gas: rig.thEff || 0, cam: camera.position, look: flee || J ? camera.position : look });
+  else oper.update(dt, barG, { meta: meta(), pose: J && J.pose, hands: J && J.hands, gaze: J && J.gaze, r: pz ? rig.r : rad, wall: LOG.scene === 'cavalletto' ? -0.43 : -(pz ? rig.r : rad) - 0.06, gas: rig.thEff || 0, cam: camera.position, look });
   tools.after(flee && flee.tool, dt, camera.position); if (zeppe.length) zeppeTick(dt);
 }
 
@@ -1063,7 +1063,7 @@ const cut = $('#cut'), hint = $('#hint'), tip = hint.textContent;
 let incWas = false; // l'angolo lo comanda il telefono
 let hintKey = '', hintT = 0, hintWarn = false, hintLive = false;
 // gli stessi consigli, detti con le dita
-const fingerSay = (m) => /^Joystick sinistro/.test(m) ? 'Un dito sull\u2019impugnatura muove la motosega \u00B7 un altro sulla barra gira la punta \u00B7 appoggia e premi per tagliare' + (LOG.vertical ? ' \u00B7 TIENI: altezza e angolo' : '')
+const fingerSay = (m) => /^Joystick sinistro/.test(m) ? 'Un dito sull\u2019impugnatura muove la motosega \u00B7 un altro sulla barra gira la punta \u00B7 appoggia e premi per tagliare: il gas resta al massimo finch\u00E9 tieni il dito' + (LOG.vertical ? ' \u00B7 TIENI: altezza e angolo' : '')
   : /^Catena ferma: dai gas/.test(m) ? 'Appoggiata: premi col dito oltre il legno e il taglio parte'
   : /^Barra nel taglio, catena ferma/.test(m) ? m.replace(/^Barra nel taglio, catena ferma \u00B7 Per uscire joystick sinistro/, 'Barra nel taglio: premi per continuare \u00B7 per uscire tirala')
   : /^Rami tagliati/.test(m) ? m.replace('col gas aperto spostati', 'spostati')
@@ -3631,7 +3631,7 @@ function treeAuto(dt, u) {
       step3 = Q.risky && !window.__rozzo ? 'arretra' : longTree() ? 'angolo' : 'dietro';
       return;
     }
-    psiTarget = LOG.psi + clamp2(e, -1.3 * dt, 1.3 * dt);
+    psiTarget = LOG.psi + clamp2(e, -0.6, 0.6);
     const deg = Math.round(((psiTarget * 180 / Math.PI) % 360 + 360) % 360);
     $('#psi').value = deg; $('#sideLbl').textContent = deg + '\u00B0';
   } else if (step3 === 'dietro') {
@@ -3649,7 +3649,7 @@ function treeAuto(dt, u) {
     if (step3 !== autoSaid) { autoSaid = step3; if (step3 === 'angolo') { doneMsg = tree && tree.strapA ? 'La punta non arriva in fondo: taglio il resto del lembo girato di 45\u00B0' : 'La barra \u00E8 pi\u00F9 corta del diametro: prima taglio il lato lontano, girato di 45\u00B0'; status(doneMsg); hintHold = 3; } }
     if (Math.abs(e) > 0.01) {
       if (!out()) return;
-      psiTarget = LOG.psi + clamp2(e, -1.3 * dt, 1.3 * dt);
+      psiTarget = LOG.psi + clamp2(e, -0.6, 0.6);
       const deg = Math.round(((psiTarget * 180 / Math.PI) % 360 + 360) % 360);
       $('#psi').value = deg; $('#sideLbl').textContent = deg + '\u00B0';
       return;
@@ -3699,7 +3699,7 @@ function treeAuto(dt, u) {
       if (rig.inLog()) u.jx = -1;
       else if (Math.abs(e) > 0.01) {
         if (lat < r + 0.025) { u.jy = 1; u.soft = true; return; }
-        psiTarget = LOG.psi + clamp2(e, -1.3 * dt, 1.3 * dt);
+        psiTarget = LOG.psi + clamp2(e, -0.6, 0.6);
         const deg = Math.round(((psiTarget * 180 / Math.PI) % 360 + 360) % 360);
         $('#psi').value = deg; $('#sideLbl').textContent = deg + '\u00B0';
       } else if (along > x0 + 0.01) { if (lat < r + 0.02) u.jy = 1; else u.jx = clamp2((x0 - along) * 6, -1, 1); }
@@ -4019,13 +4019,13 @@ function onResize() {
   renderer.setSize(vw(), vh(), false);
   camera.aspect = vw() / vh();
   // obiettivo da telefono: campo orizzontale di almeno 60° anche in verticale
-  camera.fov = camera.aspect >= 1 ? 45 : 2 * Math.atan(Math.tan(26 * Math.PI / 180) / camera.aspect) * 180 / Math.PI;
+  LENTE.t = camera.aspect >= 1 ? Math.tan(Math.PI / 8) : Math.tan(26 * Math.PI / 180) / camera.aspect; LENTE.k = 0; lente(1);
   // in verticale il centro dell'inquadratura va a metà fra la riga in alto e i joystick, e la distanza si sceglie perché la
   // scena ci stia (dalle gambe del cavalletto alla motosega sopra il tronco: ~1,2 m)
   if (camera.aspect < 1) {
     const top = 78, bottom = vh() - 118, frac = Math.max(0.25, (bottom - top) / vh());
     camera.setViewOffset(vw(), vh(), 0, vh() / 2 - (top + bottom) / 2, vw(), vh());
-    fitDist = Math.max(1.15, 0.62 / (Math.tan(camera.fov * Math.PI / 360) * frac));
+    fitDist = Math.max(1.15, 0.62 / (LENTE.t * frac));
   } else {
     camera.clearViewOffset();
     fitDist = vh() < 520 ? 1.85 : 2.1;
@@ -4033,6 +4033,20 @@ function onResize() {
   camera.updateProjectionMatrix();
 }
 let fitDist = 2.1, pivotV = 0.09;
+// Prospettiva. Le viste sono pensate col campo largo di qui sopra (tangente di mezzo campo t), che da un metro e mezzo ingrossa ciò che è
+// vicino: la testa di chi taglia veniva un terzo più grande dei piedi. Per ultimo la telecamera arretra di k volte dal punto che guarda e
+// l'obiettivo si stringe di altrettanto: lì l'inquadratura resta uguale, ma le proporzioni sono quelle viste da 3 metri, come in un video.
+// Con la pianta in piedi meno, perché si veda il bosco dietro. In prima persona, camminando nel bosco, mentre la pianta cade, col verricello e
+// col telefono in mano resta il campo largo (k = 1). Numeri: tangente di mezzo campo voluta, telefono in verticale e in orizzontale
+const LENTE = { t: 1, k: 0, coricato: [0.48, 0.31], pianta: [0.68, 0.345] };
+const smo = (x) => x * x * (3 - 2 * x);
+function lente(k) { if (Math.abs(k - LENTE.k) < 1e-5) return; LENTE.k = k; camera.fov = 2 * Math.atan(LENTE.t / k) * 180 / Math.PI; camera.updateProjectionMatrix(); }
+function arretra(center, w) {
+  const K = window.__KV || clamp2(LENTE.t / LENTE[LOG.vertical ? 'pianta' : 'coricato'][camera.aspect < 1 ? 0 : 1], 1, 1.95), p = camera.position; let k = 1 + (K - 1) * w;
+  // radura: non oltre il bordo del terreno, dove la foto sale in verticale
+  if (!LOG.vertical && !pz) while (k > 1.02 && Math.hypot(center.x + (p.x - center.x) * k, center.z + (p.z - center.z) * k) > 4.9) k = 1 + (k - 1) * 0.94 - 0.002;
+  k = Math.max(1, k); lente(k); if (k > 1) { p.sub(center).multiplyScalar(k).add(center); p.y = Math.max(0.15, p.y); camera.lookAt(center); }
+}
 // Nitidezza: punti disegnati per punto della pagina. Automatica: si parte da 1,6 sul telefono (1,3 con le schede grafiche più
 // lente, 1,75 sul computer); se per 4 s le immagini arrivano tutte in tempo si sale. Se rallentano (meno di ~42 al secondo)
 // prima si disegnano meno trucioli in volo, a parità di volume, poi si scende di un livello (l'ultimo solo sotto le 30), e a un
@@ -4328,14 +4342,37 @@ function onBar(e) {
   return d < clamp2(0.13 * planePx().up, 46, 64) ? clamp2(BAR_A + (BAR_B - BAR_A) * t, 0.16, BAR_B) : 0;
 }
 // distanza della barra dalla corteccia; un ramo da tagliare a portata di barra (fusto a terra)
-function woodGap() { let d = 9; for (const w of rig.W) d = Math.min(d, rig.radial(w.x, w.y) - rig.r); return d; }
-// il dito spinge verso il legno? Alzandola in fretta dal tronco il dito è avanti lo stesso, ma non si sta premendo: niente gas
+// dove la si vuole portare: quanto manca alla motosega, nel mondo (d) e come angolo (a). Nel legno niente: lì comanda il taglio
+const metaV = { d: new THREE.Vector3(), a: 0 }, vuole = [0, 0]; // vuole: velocità chiesta col joystick (o quella che ha), nel piano della barra
+function meta() {
+  const m = metaV, T = finger.T; m.d.set(0, 0, 0); m.a = 0; if (tools.job || flee || arm.on || moving || !rig) return null;
+  if (T && (fingerHeld() || finger.lift) && !rig.touch && !rig.contactBody) { const x = T[0] - rig.x, y = T[1] - rig.y; if (LOG.vertical) planeDir(x, y, 0, m.d); else m.d.set(x, y, 0); m.a = clamp2(finger.aT - rig.a, -1, 1); }
+  else if (!rig.touch && !rig.contactBody) { const x = vuole[0] * 0.22, y = vuole[1] * 0.22; if (LOG.vertical) planeDir(x, y, 0, m.d); else m.d.set(x, y, 0); }
+  if (!rig.inLog()) { const z = clamp2((LOG.vertical ? axisHeight() : zTarget) - rig.z, -0.6, 0.6); if (LOG.vertical) m.d.y += z; else m.d.z += z; }
+  return m;
+}
+// Le braccia sono lunghe quello che sono: oltre, la motosega va solo alla velocità di chi la porta. Vincoli sulla velocità nel piano della barra
+const braL = [];
+function bracci() {
+  if (!oper.on || !oper.live || !oper.bra || tools.job || flee || arm.on || moving || (avv && avv.on)) return null;
+  const X = LOG.vertical ? planeDir(1, 0, 0, fA[0]) : fA[0].set(1, 0, 0), Y = LOG.vertical ? planeDir(0, 1, 0, fA[1]) : fA[1].set(0, 1, 0), c = Math.cos(rig.a), s = Math.sin(rig.a); braL.length = 0;
+  for (const b of oper.bra) { const x = b.e.dot(X), y = b.e.dot(Y), g = b.k < 0 ? null : GRIP[b.k]; braL.push({ x, y, s: b.k < 0 ? 1 : b.s, z: LOG.vertical ? b.e.y : b.e.z, m: g ? -x * (g.x * s + g.y * c) + y * (g.x * c - g.y * s) : 0, c: Math.max(0, b.c) }); }
+  return braL;
+}
+let gapAt = null;
+function woodGap() { let d = 9; for (const w of rig.W) { const e = rig.radial(w.x, w.y) - rig.r; if (e < d) { d = e; gapAt = w; } } return d; }
+// la barra va incontro al legno di punta (entro 60 gradi)? Vale per il punto più vicino trovato qui sopra
+// la barra si sta avvicinando al legno perché la si gira (TIENI o secondo dito), non perché la si sposta: chi gira la punta sul legno vuole tagliare
+// (solo se la gira lui: spostandola in fretta la punta oscilla da sé di un grado o due, e bastava quello ad aprire il gas)
+function turnsIn(v) { const w = gapAt, l = w ? Math.hypot(w.x, w.y) || 1 : 1; return !!w && (w.x * (w.y - rig.y) - w.y * (w.x - rig.x)) / l * rig.q[2] > 0.5 * v; }
+function tipFirst() { const w = gapAt, g = rig.a + SAW.axis; return !!w && -(Math.cos(g) * w.x + Math.sin(g) * w.y) > 0.5 * Math.hypot(w.x, w.y) && w.nx * Math.cos(g) + w.ny * Math.sin(g) > 0.5; }
+// il dito spinge verso il legno? Contano i punti che toccano, con lo spostamento e la rotazione che il dito vorrebbe. Alzandola in fretta dal
+// tronco il dito è avanti lo stesso, ma non si sta premendo: niente gas
 function pushIn() {
-  if (!finger.T || rig.deep()) return true;
-  let d = 9, n = null;
-  for (const w of rig.W) { const e = rig.radial(w.x, w.y); if (e < d) { d = e; n = w; } }
-  const X = finger.T[0] - rig.x, Y = finger.T[1] - rig.y;
-  return !n || -(X * n.x + Y * n.y) > 0.15 * Math.hypot(X, Y) * Math.hypot(n.x, n.y);
+  const T = finger.T; if (!T) return true;
+  const X = T[0] - rig.x, Y = T[1] - rig.y, a = Math.sin(finger.aT - rig.a), F = rig.frame();
+  for (const w of rig.W) if (w.con) { const dx = X - (w.y - F.oy) * a, dy = Y + (w.x - F.ox) * a, n = dx * w.nx + dy * w.ny; if (n > 0.004 && n > 0.15 * Math.hypot(dx, dy)) return true; }
+  return rig.contactBody && rig.bn ? -(X * rig.bn[0] + Y * rig.bn[1]) > 0.3 * Math.hypot(X, Y) : false;
 }
 function limbNear() {
   if (!pz) return false;
@@ -4354,8 +4391,9 @@ function fingerAnchor() { const o = gripPx(); finger.ox = finger.x - o[0]; finge
 function tipAnchor() { const q = finger.tip, o = toPx(sawPt(barPt(q.s), fV[0])); q.ox = q.x - o[0]; q.oy = q.y - o[1]; q.flat = flatView(planePx()); q.b0 = sawXY(barPt(q.s)); q.x0 = q.x; q.y0 = q.y; }
 function holdHere() { finger.hold = sawXY(GRIP[1]); }
 function fingerGrab(e) {
+  if (!finger.tip && !finger.lift) finger.gas = 0; // se la tengono già l'altro dito o il tasto il gas resta com'è
   finger.id = e.pointerId; finger.x = e.clientX; finger.y = e.clientY;
-  fingerAnchor(); finger.gas = 0; finger.gap = 0;
+  fingerAnchor(); finger.gap = 0;
   if (finger.lift) liftFrom();
   if (auto) stop();
   camWant = false; haptics.tick();
@@ -4438,15 +4476,18 @@ function fingerTick(dt, inWood) {
   const mid = rig.st || 0;
   aWant = psi + clamp2(aWant - psi, mid - ARC, mid + ARC);
   const err = aWant - rig.a, turn = two || !!(l && l.my && !LOG.vertical);
+  // A orecchio: spingendo e facendo leva insieme il motore si sedeva a 5.000 giri e la catena si fermava, come se mancasse il gas. Chi
+  // taglia lo sente e alleggerisce finché il motore torna vicino alla potenza massima
+  f.ear = clamp2((f.ear ?? 1) + (free || throttle < 0.95 ? 2 : clamp2(2.5 * (rig.ne - 0.9 * SAW.nP) / SAW.nBand, -2.5, 1.5)) * dt, 0.25, 1);
   if (turn) {
     // tutta la leva a ~9° di scarto (una cinquantina di pixel alla punta, come la spinta)
-    if (!free) { f.tilt = clamp2(err / 0.15, -1, 1); if (Math.abs(f.tilt) < 0.08) f.tilt = 0; }
+    if (!free) { f.tilt = clamp2(err / 0.15, -1, 1); if (Math.abs(f.tilt) < 0.08) f.tilt = 0; f.tilt *= f.ear; }
     else if (two) f.pry = clamp2(err / 0.22, -1, 1);
   }
   if (free && turn) aTarget = aWant - psi;
   // quanto le dita sono oltre: misurato sul bersaglio di prima, quindi solo quello che il legno non lascia fare
   f.block = f.T ? Math.hypot(f.T[0] - rig.x, f.T[1] - rig.y) * J.up : 0;
-  if (f.T && two) f.block = Math.max(f.block, Math.abs(Math.sin(f.aT - rig.a)) * f.arm * J.up);
+  if (f.T && turn) f.block = Math.max(f.block, Math.abs(Math.sin(f.aT - rig.a)) * (two ? f.arm : SAW.noseX - g.x) * J.up);
   // origine della motosega (ramponi) perché l'impugnatura stia in G con la barra già girata
   const a1 = free ? rig.a + clamp2((free ? aWant : rig.a) - rig.a, -9 * dt, 9 * dt) : rig.a, c = Math.cos(a1), s = Math.sin(a1);
   const T = [G[0] - (g.x * c - g.y * s), G[1] - (g.x * s + g.y * c)], P = f.T || [rig.x, rig.y], pa = f.T ? f.aT : rig.a;
@@ -4459,7 +4500,7 @@ function fingerTick(dt, inWood) {
   // cuneo quasi staccato e catena ferma: girare la barra col secondo dito fa leva e lo butta fuori. Il gas resta chiuso, a meno
   // di spingere forte
   if (two && LOG.vertical && free && wedgeLoose()) { f.pry = clamp2((rig.a - f.tip.a0) / 0.14, -1, 1); f.block = Math.max(0, d * J.up - 26); }
-  return { x: d > 1e-6 ? x / d : 0, y: d > 1e-6 ? y / d : 0, m: Math.min(1, d * J.up / 50), trk: { x0: P[0], y0: P[1], x1: T[0], y1: T[1], vx: (T[0] - P[0]) / dt, vy: (T[1] - P[1]) / dt, a0: Math.abs(aWant - pa) < 0.6 ? pa : rig.a, a1: aWant, w: Math.abs(aWant - pa) < 0.6 ? (aWant - pa) / dt : 0, two, turn, s: 1 } };
+  return { x: d > 1e-6 ? x / d : 0, y: d > 1e-6 ? y / d : 0, m: Math.min(1, d * J.up / 50) * f.ear, trk: { x0: P[0], y0: P[1], x1: T[0], y1: T[1], vx: (T[0] - P[0]) / dt, vy: (T[1] - P[1]) / dt, a0: Math.abs(aWant - pa) < 0.6 ? pa : rig.a, a1: aWant, w: Math.abs(aWant - pa) < 0.6 ? (aWant - pa) / dt : 0, two, turn, s: 1 } };
 }
 // Lasciata, la motosega non resta sospesa a mezz'aria: chi taglia la appoggia sul tronco, come alla fine del video "$1,600
 // Chainsaw". Sopra il legno scende dritta; se è di lato o è rimasta sotto ce la riporta girandogli attorno; per spostarsi lungo il
@@ -4469,7 +4510,7 @@ function parkTick(dt) {
   if (LOG.vertical || auto || autoLift || rig.stuck || rig.brake || keys.size) { f.park = f.wait = f.path = 0; f.still = null; f.T = null; return null; }
   f.T = null;
   const r = rig.r, top = r + 0.06, home = -r - rig.gapX, a = aTarget, stay = () => {
-    f.park = 0; if (!f.still) f.still = [rig.x, rig.y];
+    f.park = 0; f.pv = null; if (!f.still) f.still = [rig.x, rig.y];
     return { x: 0, y: 0, m: 0, trk: { x0: f.still[0], y0: f.still[1], x1: f.still[0], y1: f.still[1], vx: 0, vy: 0, a0: a, a1: a, w: 0, s: 1 } };
   };
   if ((f.wait += dt) < 0.2 || slide) return stay();
@@ -4501,10 +4542,10 @@ function parkTick(dt) {
     else vy = -0.6;
   }
   f.still = null;
-  f.park = Math.min(0.9, f.park + 3 * dt);
-  // arrivando dove deve girare rallenta, così non lo supera
-  const v = f.path === 3 ? Math.min(f.park, 0.08 + 6 * Math.abs(rig.x - home)) : f.park;
-  vx *= v; vy *= v;
+  f.park = Math.min(0.7, f.park + 2 * dt);
+  // arrivando dove deve girare rallenta, così non lo supera; agli angoli del giro la velocità cambia direzione con 5 m/s², non di colpo
+  const v = f.path === 3 ? Math.min(f.park, 0.08 + 5 * Math.abs(rig.x - home)) : f.park, pv = f.pv || (f.pv = [0, 0]);
+  { const dx = vx * v - pv[0], dy = vy * v - pv[1], d = Math.hypot(dx, dy), k = d > 5 * dt ? 5 * dt / d : 1; pv[0] += dx * k; pv[1] += dy * k; vx = pv[0]; vy = pv[1]; }
   return { x: 0, y: 0, m: 0, trk: { x0: rig.x, y0: rig.y, x1: rig.x + vx * dt, y1: rig.y + vy * dt, vx, vy, a0: a, a1: a, w: 0, s: 1 } };
 }
 function setFinger(on, say) {
@@ -4571,7 +4612,7 @@ function farCam(dt, center) {
   const n = farC, t = LOG.vertical ? lav.win.cam() : null, h = Math.min(dt, 0.05); if (t) { if (n.k < 0.02 || n.jump) { n.p.copy(t.p); n.l.copy(t.l); } else { const e = 1 - Math.exp(-dt * 3.4); n.p.lerp(t.p, e); n.l.lerp(t.l, e); } if (n.jump) { n.k = 1; n.vk = 0; } if (camWant) camSpot = { cp: n.p, look: n.l }; } else if (n.jump) n.k = n.vk = 0; n.jump = false;
   n.vk += (((t ? 1 : 0) - n.k) * 9 - n.vk * 6) * h; n.k = clamp2(n.k + n.vk * h, 0, 1); if (!t && n.k < 0.003) { n.k = n.vk = 0; return; } const k = n.k * n.k * (3 - 2 * n.k); camera.position.lerp(n.p, k); camera.lookAt(center.lerp(n.l, k));
 }
-let camY = 0, last = performance.now(), ready = false, camFix = null, hudT = 9, slipT = 0, bodyStopT = 0;
+let psiV = 0, camY = 0, last = performance.now(), ready = false, camFix = null, hudT = 9, slipT = 0, bodyStopT = 0;
 let winT = 0;
 function frame(now) { requestAnimationFrame(frame); winT = performance.now(); step(now); }
 function step(now) {
@@ -4653,6 +4694,7 @@ function step(now) {
   }
   // pianta: chi taglia si sposta attorno al fusto (cursore LATO) solo con la barra fuori dal legno; la motosega gira
   // con lui attorno all'asse
+  if (Math.abs(psiTarget - LOG.psi) <= 1e-4) psiV = 0;
   if (LOG.vertical && Math.abs(psiTarget - LOG.psi) > 1e-4) {
     if (rig.inLog()) {
       psiTarget = LOG.psi;
@@ -4661,8 +4703,9 @@ function step(now) {
       status('Togli la barra dal fusto per spostarti attorno');
       hintHold = 2.5;
     } else {
-      // chi taglia gira attorno al fusto camminando: al massimo 86 gradi al secondo
-      const all = Math.atan2(Math.sin(psiTarget - LOG.psi), Math.cos(psiTarget - LOG.psi)), lim = oper.on ? 1.5 * dt : 9, far = Math.abs(all) > lim, d = far ? lim * Math.sign(all) : all, c = Math.cos(d), sn = Math.sin(d), x0 = rig.x;
+      // chi taglia gira attorno al fusto camminando di lato: al massimo 60 gradi al secondo (circa 1 m/s)
+      const all = Math.atan2(Math.sin(psiTarget - LOG.psi), Math.cos(psiTarget - LOG.psi)), A = Math.abs(all); psiV = oper.on ? psiV + clamp2(Math.sign(all) * Math.min(1.05, 9 * A, Math.sqrt(5.6 * A)) - psiV, -3.5 * dt, 3.5 * dt) : 0;
+      const far = oper.on && A > 3e-3 && Math.abs(psiV * dt) < A, d = far ? psiV * dt : all, c = Math.cos(d), sn = Math.sin(d), x0 = rig.x;
       rig.x = x0 * c - rig.y * sn; rig.y = x0 * sn + rig.y * c; rig.a += d;
       if (rig.A) rig.A = [rig.A[0] * c - rig.A[1] * sn, rig.A[0] * sn + rig.A[1] * c];
       if (rig.aTgt != null) rig.aTgt += d;
@@ -4679,6 +4722,12 @@ function step(now) {
   // Taglio appena finito col joystick ancora giù: chi taglia si aspetta il vuoto e trattiene la motosega, non la lascia
   // piombare a terra. Si riprende a scendere rilasciando il joystick
   if (F1 && F1.trk && !auto && !arm.on) u.trk = F1.trk;
+  u.bra = bracci();
+  {
+    // joystick: la velocità chiesta; da sola (si posa, taglio automatico): quella che ha
+    const s0 = (LOG.psi || 0) + rig.st, m = u.trk || u.live == null ? 0 : u.live, ca = Math.cos(rig.a), sa = Math.sin(rig.a), pv = u.trk && finger.pv, q = rig.q || [0, 0];
+    vuole[0] = pv ? pv[0] : m ? m * (u.jx * ca - u.jy * Math.sin(s0)) / Math.max(1e-6, Math.hypot(u.jx, u.jy)) : q[0]; vuole[1] = pv ? pv[1] : m ? m * (u.jx * sa + u.jy * Math.cos(s0)) / Math.max(1e-6, Math.hypot(u.jx, u.jy)) : q[1];
+  }
   u.bore = !auto && !autoLift && !arm.on;
   if (LOG.vertical && !auto && !arm.on && Math.hypot(rig.x, rig.y) > rad + 1.2) {
     // col joystick lo stesso limite: verso l'esterno non va oltre
@@ -4690,15 +4739,19 @@ function step(now) {
   if (caught && !LOG.vertical) { u.live *= 0.3; if (rig.y < -rig.r - 0.12) { u.jy = 0; u.jx = 0; u.live = 0; } }
   // gas: in aria il motore sta al minimo, come nel video ("$1,600 Chainsaw": tolta dal legno scende subito a ~2.800 giri). Si apre
   // premendo contro il legno o arrivandoci deciso (oltre 0,25 m/s, negli ultimi 7 cm); piano la si appoggia a catena ferma
-  // e si vede dove taglierà. Resta aperto ancora un attimo quando si smette di premere
-  if (fingerHeld() && F1) {
-    const onWood = rig.touch || rig.contactBody || rig.deep(), gap = woodGap(), press = onWood && finger.block > 9 && pushIn();
-    const arrive = !onWood && !rig.slot && !finger.lift && gap < 0.07 && finger.gap - gap > 0.25 * dt;
+  // e si vede dove taglierà. Di punta, o girando la barra verso il legno, è già a pieni giri a 5 cm: la punta non si appoggia a catena ferma. Una volta aperto resta
+  // al massimo finché un dito (o TIENI) tiene la motosega e la barra tocca il legno, in qualunque direzione la si muova; fuori dal legno
+  // si chiude dopo 0,4 s. Prima si chiudeva appena il dito smetteva di premere: girando piano la punta o entrando di punta il gas andava e veniva
+  if ((fingerHeld() || finger.lift) && F1) {
+    const onWood = rig.touch || rig.contactBody || rig.deep(), gap = woodGap(), press = onWood && finger.block > 9 && pushIn(), v = (finger.gap - gap) / dt;
+    const arrive = !onWood && (!rig.slot && !finger.lift && gap < 0.07 && v > 0.25 || gap < 0.05 && v > 0.015 && v < 9 && (tipFirst() || (finger.lift || finger.tip) && turnsIn(v)));
     finger.gap = gap;
-    finger.gas = press || arrive || limbNear() ? 0.4 : Math.max(0, finger.gas - dt);
+    finger.gas = press || arrive || limbNear() || (onWood && finger.gas > 0) ? 0.4 : Math.max(0, finger.gas - dt);
   } else if (F1 && pz && Math.abs(zTarget - rig.z) > 0.002 && limbNear()) finger.gas = 0.4; // col cursore lungo il fusto: i rami che incontra li taglia
   else finger.gas = finger.on && F1 && pz ? Math.max(0, finger.gas - dt) : 0;
-  const holding = !tools.busy && ((held2 && (!fingerHeld() || finger.gas > 0)) || (!fingerHeld() && finger.gas > 0) || kx || ky || ta || auto || autoLift);
+  // lo stesso coi joystick: con la catena già in moto nel legno il destro da solo tiene il gas (prima, lasciato il sinistro per girare la punta, si chiudeva)
+  const keepR = R.id != null && throttle > 0.3 && (rig.touch || rig.contactBody || rig.deep());
+  const holding = !tools.busy && ((held2 && (!fingerHeld() || finger.gas > 0)) || (!fingerHeld() && finger.gas > 0) || keepR || kx || ky || ta || auto || autoLift);
   if ((holding || (arm.on && arm.gas)) && !pz && document.querySelector('#drawer.open,.chip.open,#sensp:not([hidden])')) closePanels();
   throttle += clamp2((holding || (arm.on && arm.gas) ? 1 : 0) - throttle, -dt * 8, dt * 8);
   u.th = throttle;
@@ -4835,7 +4888,7 @@ function step(now) {
   else if (!flee && rig.touch && rig.v < 1 && !rig.brake && throttle < 0.3) status('Catena ferma: dai gas prima di appoggiare la barra');
   else if (bodyStopT > 0.5) status('Il corpo della motosega poggia sul ' + (LOG.vertical ? 'fusto' : 'tronco') + ': tirala un po\u2019 indietro, poi premi');
   else if (slipT > 0.4 && (rig.slip || (rig.touch && rig.v < 1))) status('Catena ferma: la frizione slitta \u00B7 Spingi meno');
-  else if ((tilt < 0 || (gyroTilt && aTarget < relA - 0.03)) && rig.touch && !rig.contactBody && !rig.bog) status('Per fare leva appoggia i ramponi al tronco: joystick sinistro in avanti');
+  else if ((tilt < 0 || (gyroTilt && aTarget < relA - 0.03)) && rig.touch && !rig.contactBody && !rig.bog && !(finger.on && Math.abs(rig.q[2]) > 0.015)) status('Per fare leva appoggia i ramponi al tronco: joystick sinistro in avanti');
   else if (rig.bore && rig.bore.t > 0.25) status('Taglio di punta: spingi solo in avanti, altezza e angolo li tengo io' + (rig.bore.s > 0.02 ? ' \u00B7 dentro ' + Math.round(rig.bore.s * 100) + ' cm' : ''));
   else if (rig.nose && rig.push > 45 && !rig.contactBody && !(auto && step3 === 'verso')) status('Il quarto superiore del puntale morde con ' + Math.round(rig.push / 5) * 5 + ' N: rischio di contraccolpo \u00B7 Di punta spingi poco (sotto i 40 N); meglio entrare con la parte bassa del puntale, punta un po\u2019 in su');
   else if (stallT > 0.8 && rig.bodyX != null && rig.bodyX > -0.035) status('I ramponi poggiano sul tronco e reggono la spinta: ' + (LOG.vertical ? 'per proseguire fai leva (joystick destro) o spingi solo di lato' : 'per scendere fai leva (joystick destro in gi\u00F9) o smetti di spingere in avanti'));
@@ -4929,7 +4982,7 @@ function step(now) {
   // in verticale il centro sale verso il tronco e verso il corpo macchina, così la motosega resta nella fascia libera
   const center = new THREE.Vector3((port ? -0.12 : 0.05) * (1 - near) + (port ? 0.5 : 0.25) * lg + (finger.on ? -0.19 : rig.x) * 0.2 * near, (port ? camY - 0.06 : LOG.scene === 'terra' || pz ? camY - 0.08 : camY - (vh() < 520 ? 0.06 : 0.32)) * (1 - near) + (camY + rad * 0.4) * near, pz ? rig.z + 0.05 * (1 - near) : (rig.z * 0.5 + 0.12) * (1 - near) + rig.z * near);
   // con l'operatore la vista si allarga per farlo stare tutto, senza togliere il taglio dal centro
-  if (ov) { center.x += (LOG.scene === 'cavalletto' ? 0 : 0.1) * ov * (1 - near); center.y += (LOG.scene === 'cavalletto' ? 0.15 : pz ? 0.36 : 0.26) * ov * (1 - near); }
+  if (ov) { center.x += (LOG.scene === 'cavalletto' ? 0 : 0.1) * ov * (1 - near); center.y += ((LOG.scene === 'cavalletto' ? 0.15 : pz ? 0.36 : 0.26) + (port ? (LOG.scene === 'cavalletto' ? 0.28 : 0.08) * (finger.on ? 1 : 0.5) : 0.1)) * ov * (1 - near); }
   // spostamento dal pad: lungo la destra e l'alto della telecamera
   center.x += panX * Math.cos(yaw) - panY * Math.sin(pitch) * Math.sin(yaw);
   center.y += panY * Math.cos(pitch);
@@ -4952,7 +5005,7 @@ function step(now) {
       zv = finger.zc;
     } else { const wp = planeWorld(rig.x, rig.y, 0, new THREE.Vector3()); mx = wp.x * 0.55 - 0.2 * ov * Math.cos(ps); my = -wp.z * 0.55 - 0.2 * ov * Math.sin(ps); finger.zc = null; }
     // il centro sta sotto la motosega, così il taglio cade nella fascia libera fra i dati in alto e i joystick
-    center.set(mx, zv - (port ? 0.14 : 0.2 - 0.1 * ov) * (1 - near) + 0.05 * near, -my);
+    center.set(mx, zv - (port ? 0.14 - (finger.on ? 0.2 : 0.06) * ov : 0.2 - 0.1 * ov) * (1 - near) + 0.05 * near, -my);
     center.x += panX * Math.cos(yaw) - panY * Math.sin(pitch) * Math.sin(yaw);
     center.y += panY * Math.cos(pitch);
     yawC = Math.atan2(-Math.cos(ps), Math.sin(ps)) + (yaw - views[0][0]) + 0.55;
@@ -5005,9 +5058,10 @@ function step(now) {
   woodCam(dt, center);
   if (avv.on) {
     const v = avv.vista(port), y = v.yaw + yaw - avvV.y, p = clamp2(v.pitch + pitch - avvV.p, 0.03, 1.3), d = v.dist * zoom / avvV.z; center.copy(v.c); center.x += (panX - avvV.x) * Math.cos(y); center.y += panY - avvV.h; center.z -= (panX - avvV.x) * Math.sin(y);
-    camera.position.set(d * Math.cos(p) * Math.sin(y), d * Math.sin(p), d * Math.cos(p) * Math.cos(y)).add(center); camera.position.y = Math.max(0.12, camera.position.y); camera.lookAt(center); if (!port) { const off = 0.23 * camera.aspect * 2 * Math.tan(camera.fov * Math.PI / 360) * d; camera.translateX(off); center.add(fV[1].set(1, 0, 0).applyQuaternion(camera.quaternion).multiplyScalar(off)); } camera.updateMatrixWorld(); // in orizzontale sta a sinistra: a destra c'è la leva
+    camera.position.set(d * Math.cos(p) * Math.sin(y), d * Math.sin(p), d * Math.cos(p) * Math.cos(y)).add(center); camera.position.y = Math.max(0.12, camera.position.y); camera.lookAt(center); if (!port) { const off = 0.23 * camera.aspect * 2 * LENTE.t * d; camera.translateX(off); center.add(fV[1].set(1, 0, 0).applyQuaternion(camera.quaternion).multiplyScalar(off)); } camera.updateMatrixWorld(); // in orizzontale sta a sinistra: a destra c'è la leva
   }
   lineTick(dt);
+  arretra(center, camFix || arm.on ? 0 : (avv.on ? 0.6 : 1) * (1 - persV) * (1 - smo(woodK)) * (1 - smo(camAuto)) * (1 - smo(clamp2(farC.k, 0, 1))));
   if (camFix) { camera.position.fromArray(camFix, 0); camera.lookAt(camFix[3], camFix[4], camFix[5]); }
   if (bosco && (LOG.vertical || pz)) { bosco.unblock(camera.position, center); bosco.near(camera.position); if (!pz) woodTags(); }
   fingerRing();

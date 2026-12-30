@@ -1,13 +1,13 @@
 // Ritirata: appena la pianta parte chi taglia tira fuori la motosega e se ne va di sbieco, a 45 gradi dietro la direzione di caduta,
 // voltandosi a guardarla; a 6 m dal ceppo si gira e aspetta che sia a terra. Angolo, distanza e "cammina svelto, non voltarle le spalle"
-// sono le regole dell'OSHA (45 gradi all'indietro, 20 piedi = 6,1 m). Velocità: a metà fra il passo comodo e quello più svelto di un uomo
-// di 40 anni (1,46 e 2,53 m/s, Bohannon 1997). Tempo di reazione e accelerazione sono stime. Qui si calcola dove stanno corpo e motosega istante per istante: il corpo
+// sono le regole dell'OSHA (45 gradi all'indietro, 20 piedi = 6,1 m). Velocità: fra il passo comodo e quello più svelto di un uomo
+// di 40 anni (1,46 e 2,53 m/s, Bohannon 1997), più vicina al primo: a 2 m/s sembrava scappare di corsa. Tempo di reazione e accelerazione sono stime. Qui si calcola dove stanno corpo e motosega istante per istante: il corpo
 // conduce, la motosega passa dalla posizione di taglio a quella in cui la si porta camminando (data.carry: braccia quasi a riposo, barra
 // di traverso davanti alle cosce).
 // Se stava battendo il cuneo la motosega resta dov'è: scappa con l'accetta nella destra e l'altro braccio libero
 import * as THREE from 'three';
 
-export const RIT = { react: 0.35, pull: 0.45, far: 6.1, v: 2.0, acc: 3.2, dec: 1.8, step: 0.42 };
+export const RIT = { react: 0.35, pull: 0.45, far: 6.1, v: 1.8, acc: 3.2, dec: 1.8, step: 0.42 };
 const RD = Math.PI / 180, clamp = (x, a, b) => Math.min(b, Math.max(a, x)), ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const wrapD = (d) => Math.atan2(Math.sin(d * RD), Math.cos(d * RD)) / RD;
 const PX = 0, PZ = 1, YAW = 3, TWIST = 6;

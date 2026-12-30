@@ -10,6 +10,9 @@ const V = THREE.Vector3, Q = THREE.Quaternion, M4 = THREE.Matrix4, one = new V(1
 export const RD = Math.PI / 180, UP = new V(0, 1, 0);
 export const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }, mix = (a, b, t) => a + (b - a) * t;
 // cammino: parte e si ferma nel primo e nell'ultimo quarto, in mezzo va a passo costante
+// Posare la motosega, andare al taglio, prendere l'accetta, tornare: si fa con calma. I tempi delle fasi erano da corsa (1,55 m/s in media, mani a oltre
+// 4 m/s): così il passo è di ~1 m/s e le mani si muovono come quelle di chi lavora. I colpi restano quelli misurati sul video
+const CALMA = { posa: 0.62, va: 0.62, mette: 0.7, prende: 0.62, torna: 0.62, riprende: 0.62, svelto: 0.6 };
 const walkK = (u) => { u = clamp(u, 0, 1); const a = 0.25, v = 1 / (1 - a); return u < a ? v * u * u / (2 * a) : u > 1 - a ? 1 - v * (1 - u) ** 2 / (2 * a) : v * (u - a / 2); };
 export const wrapD = (d) => Math.atan2(Math.sin(d * RD), Math.cos(d * RD)) / RD;
 const [PX, PZ, PH, YAW, LEAN, SIDE, TWIST, ROLL, EL, ER, CL, CR, LA, LF, RA, RF] = [...Array(16).keys()];
@@ -92,11 +95,20 @@ export class Attrezzi {
     this.win = null; this.scene = scene; // verricello: si costruisce la prima volta che serve
   }
   get busy() { return !!this.job; }
+  appesa() { this.cinta = true; this.belt(this.axeM); } // si rimette a posto quando il corpo è arrivato (after)
   head() { return new V(AXE.head, 0, 0).applyMatrix4(this.axeM); } // testa dell'accetta
+
+  // Spalle, bacino e piedi si conoscono com'erano nell'ultimo fotogramma. Mani libere, cintura e attrezzi portati vanno messi dove
+  // saranno in quello che si sta preparando: indietro di un fotogramma non si nota se sono tutti uguali, ma il telefono ne fa di lunghi
+  // e di corti e le mani tremavano (2-3 cm camminando). cp: postura di adesso; undefined: si legge lo scheletro com'è
+  punto(k, o = null) { const O = this.oper, v = O.H[k].clone(); if (o) v.add(o); return this.cp === undefined ? v : O.avanti(v, this.cp, this.fdt); }
+  verso() { const O = this.oper; if (this.cp === undefined || !O.pH) return O.R.Pelvis; const a = (this.cp ? this.cp[YAW] : O.p[YAW] + O.v[YAW] * this.fdt) - O.pH[2]; return new Q().setFromAxisAngle(UP, a * RD).multiply(O.R.Pelvis); }
+  // dondolio delle braccia coi passi: distanza fra i piedi nel verso in cui si va, appena in ritardo
+  dondola(dt) { const O = this.oper, y = O.p[YAW] * RD, A = O.feet.L, B = O.feet.R, d = clamp((B.x - A.x) * Math.sin(y) + (B.z - A.z) * Math.cos(y), -0.6, 0.6); this.don = this.don == null ? d : this.don + (d - this.don) * (1 - Math.exp(-dt / 0.07)); }
 
   // accetta appesa alla cintura, dietro il fianco destro: testa in alto, manico giù. In ginocchio il manico poggia a terra e si inclina
   belt(out = new M4()) {
-    const o = this.oper, q = o.R.Pelvis, r = new V(-0.165, 0.045, -0.075).applyQuaternion(q).add(o.H.Pelvis), back = new V(-0.25, 0, -1).applyQuaternion(q).setY(0).normalize();
+    const q = this.verso(), r = this.punto('Pelvis', new V(-0.165, 0.045, -0.075).applyQuaternion(this.oper.R.Pelvis)), back = new V(-0.25, 0, -1).applyQuaternion(q).setY(0).normalize();
     const c = clamp((r.y - 0.03) / AXE.head, 0.15, 0.985), u = back.multiplyScalar(-Math.sqrt(1 - c * c)).setY(c); // dal fondo del manico alla testa
     return alongM(r.clone().addScaledVector(u, -AXE.head), u, new V(0, 0, 1).applyQuaternion(q).setY(0).normalize(), out);
   }
@@ -201,7 +213,7 @@ export class Attrezzi {
   }
   // Cuneo portato dalla tasca sul fianco sinistro (k = 0) al taglio (k = 1): in tasca ha già il verso con cui lo infilerà
   carry(a, tip, k) {
-    const O = this.oper, h = this.hold(a, tip); if (k >= 1) return h; const W = new V(0.225, 0.02, 0.05).applyQuaternion(O.R.Pelvis).add(O.H.Pelvis), g = O.grip('L', h.T, 0, h.ro, {}), T0 = h.T.clone(), e = T0.elements; e[12] += W.x - g.W.x; e[13] += W.y - g.W.y; e[14] += W.z - g.W.z;
+    const O = this.oper, h = this.hold(a, tip); if (k >= 1) return h; const W = this.punto('Pelvis', new V(0.225, 0.02, 0.05).applyQuaternion(O.R.Pelvis)), g = O.grip('L', h.T, 0, h.ro, {}), T0 = h.T.clone(), e = T0.elements; e[12] += W.x - g.W.x; e[13] += W.y - g.W.y; e[14] += W.z - g.W.z;
     return { T: lerpM(T0, h.T, k, new M4(), 0.05), h: 0, ro: h.ro };
   }
   // Una fase del lavoro guidato col dito: go cammina da una postura a un'altra, blow(f) mette postura e accetta alla fase f del colpo, H
@@ -217,12 +229,12 @@ export class Attrezzi {
     };
     const lim = (x, m) => clamp(x, -m, m);
     // rimette l'accetta alla cintura in u secondi, poi la destra pende libera
-    const away = (u) => { const f = J.rh0; if (!f) { this.belt(T); H.R = { a: was('R'), b: this.hang('R'), k: ease(t / 0.3) }; return; } J.roB += wrapD(this.roll('R', this.belt(), near) - J.roB) * Math.min(1, dt * 12); const a = ease(t / u), h = this.shift(this.along(J.T0, J.q0, P, new M4()), f.h, this.belt(), near, a, T), g = { ...tube(h, f.ro + wrapD(J.roB - f.ro) * a), mine: t < u }; H.R = t < u ? { a: g, b: null, k: 0 } : { a: g, b: this.hang('R'), k: ease((t - u) / 0.32) }; };
+    const away = (u) => { const f = J.rh0; if (!f) { this.appesa(); H.R = { a: was('R'), b: this.hang('R'), k: ease(t / 0.3) }; return; } J.roB += wrapD(this.roll('R', this.belt(), near) - J.roB) * Math.min(1, dt * 12); const a = ease(t / u), h = this.shift(this.along(J.T0, J.q0, P, new M4()), f.h, this.belt(), near, a, T), g = { ...tube(h, f.ro + wrapD(J.roB - f.ro) * a), mine: t < u }; H.R = t < u ? { a: g, b: null, k: 0 } : { a: g, b: this.hang('R'), k: ease((t - u) / 0.32) }; };
     // corpo attorno al fusto, all'angolo J.a, con l'accetta alla cintura; in ginocchio, per spostarsi si tira su
     const stand = () => {
       if (Math.abs(wr(J.a - J.qa)) > 0.002) { const c = o.rim(J.a); J.qa = J.a; this.crouch(c.W, c.D, J.q1); }
       J.up = clamp(J.up + (Math.abs(J.va) > 0.45 ? 4 : -4) * dt, 0, 1); P.set(J.q1); if (P[PH] < 0.76) { P[PH] += (0.76 - P[PH]) * ease(J.up); if (P[LEAN] > 48) P[LEAN] += (48 - P[LEAN]) * ease(J.up); }
-      this.belt(T); H.R = { a: this.hang('R'), b: null, k: 0 }; J.rh = null;
+      this.appesa(); H.R = { a: this.hang('R'), b: null, k: 0 }; J.rh = null;
     };
     // il cuneo segue il dito; finché basta allungare il braccio il corpo non si muove, poi gli va dietro a passo svelto. gap: quanto deve
     // allungarsi (m), contando anche il cuneo che si gira
@@ -312,8 +324,8 @@ export class Attrezzi {
     if (this.job) return false; const D = new V(0, -1, 0); this.job = { kind: 'zeppa', ph: 'zeppa', o, S: { W: o.W, D, sx: 1 }, Mr: null, t: 0, P2: new V(), put: 0, hits: 0, roL: null }; this.hands = null; return true;
   }
   logTick(dt, J, M) {
-    const O = this.oper, o = J.o, t = (J.t += dt), T = this.axeM, H = { L: null, R: null }, y = O.p[YAW] * RD, f = new V(Math.sin(y), 0, Math.cos(y)), r = new V(-Math.cos(y), 0, Math.sin(y)), UPN = new V(0, -1, 0);
-    // tempi: prende (0-0,45) posa il cuneo (0,45-0,85), colpi a 1,25 e 1,80, rimette a posto (fino a 2,6)
+    const O = this.oper, o = J.o, t = (J.t += dt * 0.7), T = this.axeM, H = { L: null, R: null }, y = O.p[YAW] * RD, f = new V(Math.sin(y), 0, Math.cos(y)), r = new V(-Math.cos(y), 0, Math.sin(y)), UPN = new V(0, -1, 0);
+    // tempi (in decimi più lenti, vedi 0,7): prende (0-0,45) posa il cuneo (0,45-0,85), colpi a 1,25 e 1,80, rimette a posto (fino a 2,6)
     const K = [1.25, 1.8], tail = (d) => o.W.clone().add(new V(0, CUNEO.L - d, 0)), last = K[1];
     for (let i = 0; i < 2; i++) if (J.hits === i && t >= K[i]) { J.hits++; o.hit(i); }
     if (J.put === 0 && t > 0.82) { J.put = 1; o.place(); }
@@ -353,12 +365,12 @@ export class Attrezzi {
   }
   // mano libera che pende lungo il corpo e dondola coi passi (il braccio va avanti col piede dell'altro lato)
   hang(s) {
-    const O = this.oper, y = O.p[YAW] * RD, f = new V(Math.sin(y), 0, Math.cos(y)), l = new V(Math.cos(y), 0, -Math.sin(y)), g = s === 'L' ? 1 : -1, A = O.feet.L, B = O.feet.R, sw = clamp(((B.x - A.x) * f.x + (B.z - A.z) * f.z) * g, -0.6, 0.6) * 0.3;
-    const W = O.H[s + ' UpperArm'].clone().addScaledVector(l, 0.07 * g).addScaledVector(f, 0.09 + sw).add(new V(0, -0.5 + 0.12 * sw * sw, 0)); if (W.y < 0.1) W.y = 0.1; return { W };
+    const O = this.oper, y = (this.cp ? this.cp[YAW] : O.p[YAW] + (this.cp === null ? O.v[YAW] * this.fdt : 0)) * RD, f = new V(Math.sin(y), 0, Math.cos(y)), l = new V(Math.cos(y), 0, -Math.sin(y)), g = s === 'L' ? 1 : -1, sw = (this.don || 0) * g * 0.3;
+    const W = this.punto(s + ' UpperArm').addScaledVector(l, 0.07 * g).addScaledVector(f, 0.09 + sw).add(new V(0, -0.5 + 0.12 * sw * sw, 0)); if (W.y < 0.1) W.y = 0.1; return { W };
   }
 
   // giro della mano attorno al manico più naturale: quello col polso più vicino alla spalla, cioè la mano in linea col braccio
-  roll(s, T, h) { const S = this.oper.H[s + ' UpperArm']; let b = 1e9, ro = 0; for (let a = 0; a < 360; a += 10) { const d = this.oper.grip(s === 'R' ? 'R2' : 'L', T, h, a, {}).W.distanceTo(S); if (d < b) { b = d; ro = a; } } return ro; }
+  roll(s, T, h) { const S = this.punto(s + ' UpperArm'); let b = 1e9, ro = 0; for (let a = 0; a < 360; a += 10) { const d = this.oper.grip(s === 'R' ? 'R2' : 'L', T, h, a, {}).W.distanceTo(S); if (d < b) { b = d; ro = a; } } return ro; }
 
   // Attrezzo che passa da T0 a T1 portato dalla mano che lo tiene in h0 (all'arrivo in h1): è la mano ad andare dritta, non il manico.
   // Restituisce dove lo tiene adesso
@@ -371,7 +383,7 @@ export class Attrezzi {
   next(ph) {
     const J = this.job, O = this.oper; J.ph = ph; J.t = 0; J.L = J.L || 0; if (ph === 'tiro') { if (!(this.out && this.out.pose)) this.pose.set(O.p); this.tiro.start(J.o.win); return; } if (this.out) J.q0.set(this.out.pose ? this.pose : O.p);
     // al passo svelto: 1,55 m/s in media, attorno al fusto
-    const dur = (b) => { const a = J.q0, ra = Math.hypot(a[PX], a[PZ]), rb = Math.hypot(b[PX], b[PZ]), df = wrapD((Math.atan2(b[PZ], b[PX]) - Math.atan2(a[PZ], a[PX])) / RD) * RD, L = J.L = Math.hypot(rb - ra, (ra + rb) / 2 * df); return 0.2 + Math.max(L / 1.55, Math.abs(wrapD(b[YAW] - a[YAW])) / 200, Math.abs(b[PH] - a[PH])); };
+    const dur = (b) => { const a = J.q0, ra = Math.hypot(a[PX], a[PZ]), rb = Math.hypot(b[PX], b[PZ]), df = wrapD((Math.atan2(b[PZ], b[PX]) - Math.atan2(a[PZ], a[PX])) / RD) * RD, L = J.L = Math.hypot(rb - ra, (ra + rb) / 2 * df); return 0.2 + Math.max(L / 1.55, Math.abs(wrapD(b[YAW] - a[YAW])) / 200, Math.abs(b[PH] - a[PH]), L > 0.35 ? 2.6 * (0.76 - Math.min(0.76, a[PH], b[PH])) : 0); }; // L > 0,35: da in ginocchio ci si alza, si va e ci si riabbassa
     J.T0 = this.axeM.clone(); J.roB = this.roll('R', this.belt(), AXE.head - 0.08); if (ph !== 'mette' && !(J.man && ['tiene', 'infila', 'tasca', 'attende', 'batte'].includes(ph))) J.q1 = new Float64Array(16);
     if (J.man) {
       const h = this.hands; J.snap = {}; for (const q of 'LR') J.snap[q] = h && h[q] && O.wrist && O.wq ? { W: O.wrist[q].clone(), q: O.wq[q].clone() } : null; J.rh0 = J.rh; // da dove partono le mani; come la destra tiene l'accetta (null: è alla cintura)
@@ -381,9 +393,10 @@ export class Attrezzi {
       }
       J.both = false;
     } else if (ph === 'va') { const D = J.S.D, W = this.spot(1).addScaledVector(D, -0.1), M = this.reach(W, D); O.goal(M, { vert: true, finta: true }, J.q1); J.side = this.side(M, J.q1[YAW]); J.Tp = Math.max(0.6, dur(J.q1)); }
-    if (ph === 'prende') { this.swing(0.35, J.S, J.q1, J.T1 = new M4()); J.Tp = Math.max(0.75, dur(J.q1)); }
+    if (ph === 'prende') { this.swing(0.35, J.S, J.q1, J.T1 = new M4()); J.Tp = Math.max(J.side ? 0.95 : 0.75, dur(J.q1)); J.sL = J.side && O.wrist && O.wq ? { W: O.wrist.L.clone(), q: O.wq.L.clone() } : null; }
     if (ph === 'torna') { O.goal(J.Mr || J.M || J.M0, { vert: true }, J.q1); J.Tp = Math.max(0.7, dur(J.q1) * (J.man ? 1.2 : 1)); if (J.man && J.rh) J.Tp = Math.max(J.Tp, 1.4); }
-    if (ph === 'svelto') { J.L = 0; J.M1 = (J.sega || J.M).clone(); J.h0 = this.hands; }
+    // ripresa subito perché chi gioca ha toccato un comando: in fretta, ma a passi (prima 0,7 s da qualunque distanza, fino a 3,7 m/s)
+    if (ph === 'svelto') { O.goal(J.M, { vert: true }, J.q1); J.Tp = Math.max(0.4, 0.9 * dur(J.q1)); J.M1 = (J.sega || J.M).clone(); J.h0 = this.hands; J.s0 = {}; for (const q of 'LR') J.s0[q] = O.wrist && O.wq ? { W: O.wrist[q].clone(), q: O.wq[q].clone() } : null; }
   }
   // punto da colpire adesso: col cuneo che entra si sposta. e: quale dei due cunei (1, -1, 0 in mezzo)
   spot(e) { const J = this.job; if (J.ph === 'tiro') return J.look.clone(); if (J.man) return J.ph === 'prende' || J.ph === 'batte' ? J.tgt.W() : J.o.rim(J.w).W; return (J.o.where ? J.o.where() : J.S.W.clone()).addScaledVector(J.P2, J.o.pair ? e : 0); }
@@ -393,12 +406,12 @@ export class Attrezzi {
 
   // M: motosega della fisica adesso. Restituisce { pose, hands, saw, gaze } oppure null
   tick(dt, M) {
-    const J = this.job, O = this.oper; if (!O.on || !O.live) { this.axe.visible = false; if (this.job) this.clear(); return this.out = null; }
-    if (!J) return this.out = null;
+    const J = this.job, O = this.oper; this.cp = undefined; this.cinta = false; if (!O.on || !O.live) { this.axe.visible = false; if (this.job) this.clear(); return this.out = null; }
+    if (!J) return this.out = null; if (dt > 0) { this.fdt = dt; this.dondola(dt); }
     if (J.kind === 'zeppa') return this.logTick(dt, J, M);
-    if (J.kind === 'avvia') { this.belt(this.axeM); this.hands = this.avvio.H; return this.out = this.avvio.corpo(dt); }
-    if (J.kind === 'stanga') { J.t += dt; this.belt(this.axeM); return this.pushTick(dt, J); }
-    const C = O.colpo, P = this.pose, T = this.axeM, S = J.S, o = J.o, G = this.gaze; J.t += dt; J.M = M; J.sega = null;
+    if (J.kind === 'avvia') { this.appesa(); this.hands = this.avvio.H; return this.out = this.avvio.corpo(dt); }
+    if (J.kind === 'stanga') { J.t += dt; this.appesa(); return this.pushTick(dt, J); }
+    const C = O.colpo, P = this.pose, T = this.axeM, S = J.S, o = J.o, G = this.gaze; J.t += dt * (CALMA[J.ph] || 1); J.M = M; J.sega = null; if (J.ph !== 'posa' && J.ph !== 'riprende') this.cp = P;
     const sx = S ? S.sx : 1, lo = sx > 0 ? 'L' : 'R', up = sx > 0 ? 'R' : 'L', H = { L: null, R: null };
     const tube = (h, ro) => ({ T, h, ro }), low = tube(C.hl, sx * C.ro[0]), high = tube(C.hr, sx * C.ro[1]), near = { h: AXE.head - 0.08 };
     // postura fra a e b girando attorno al fusto, senza attraversarlo
@@ -416,7 +429,7 @@ export class Attrezzi {
     let free = false; J.aim = null;
     if (J.ph === 'posa') {
       const D = J.Td || (J.Td = Math.max(0.55, 0.4 + 0.9 * (J.M0.elements[13] - J.Mr.elements[13]))), k = ease(J.t / D); J.sega = lerpM(J.M0, J.Mr, k, this.sawM); on = 0; free = true; P.set(O.p);
-      this.belt(T); if (J.t >= D + 0.08) { if (J.man) { J.again = false; this.nextOut(J.mode === 'sega' ? 'riprende' : J.mode === 'cunei' ? 'va' : J.mode === 'verricello' ? 'tiro' : 'prende'); } else this.nextOut(o.place ? 'va' : 'prende'); }
+      this.appesa(); if (J.t >= D + 0.08) { if (J.man) { J.again = false; this.nextOut(J.mode === 'sega' ? 'riprende' : J.mode === 'cunei' ? 'va' : J.mode === 'verricello' ? 'tiro' : 'prende'); } else this.nextOut(o.place ? 'va' : 'prende'); }
     } else if (J.ph === 'tiro') {
       on = this.tiro.tick(dt, J, M, H); if (this.job !== J) return this.out; if (J.ph !== 'tiro') return this.tick(0, M);
     } else if (J.man && J.ph !== 'riprende' && J.ph !== 'svelto') {
@@ -430,14 +443,14 @@ export class Attrezzi {
       // il primo cuneo entra a mano, poi il secondo accanto
       P.set(J.q1); J.sega = J.Mr; T.copy(J.side.T); H.R = { a: { T, h: J.side.h, ro: J.side.ro }, b: null, k: 0 }; const u = J.t / 0.42;
       if (J.put < 1 && u > 0.55) { J.put = 1; o.place(1); } if (J.put < 2 && u > 1.55) { J.put = 2; o.place(2); }
-      H.L = { a: this.wedgeHand(u), b: null, k: 0 }; if (u >= 1.8) this.nextOut('prende');
+      H.L = { a: this.wedgeHand(u), b: null, k: 0 }; if (u >= 1.98) this.nextOut('prende');
     } else if (J.ph === 'prende') {
       const t = J.t, k = walkK(t / J.Tp), was = J.side; blow(0.35); const R = Float64Array.from(P), T1 = T.clone(); go(J.q0, R, k, ease(t / (0.7 * J.Tp))); this.along(T1.clone(), R, P, T1); J.sega = J.Mr;
       // R: la mano destra (sopra se è destro, in fondo se è mancino); L: la sinistra, che lo raggiunge alla fine
       const hR = S.sx > 0 ? C.hr + this.slide : C.hl, roR = S.sx > 0 ? high.ro : low.ro, l = S.sx > 0 ? low : tube(C.hr + this.slide, high.ro), a = ease((t - (was ? 0 : 0.24)) / (J.Tp - (was ? 0.1 : 0.34))), g = tube(0, 0); g.mine = was || t > 0.24;
       if (was) { g.h = this.shift(this.along(was.T, J.q0, P, new M4()), was.h, T1, hR, a, T); g.ro = was.ro + wrapD(roR - was.ro) * a; H.R = { a: g, b: null, k: 0 }; }
       else { g.h = this.shift(this.belt(), near.h, T1, hR, a, T); g.ro = J.roB + wrapD(roR - J.roB) * a; H.R = { a: null, b: g, k: ease(t / 0.24) }; }
-      H.L = !was && t < 0.3 ? { a: null, b: this.hang('L'), k: ease(t / 0.3) } : { a: this.hang('L'), b: l, k: ease((t - J.Tp + 0.4) / 0.36) };
+      H.L = J.sL && t < 0.45 ? { a: J.sL, b: this.hang('L'), k: ease(t / 0.45) } : !was && t < 0.3 ? { a: null, b: this.hang('L'), k: ease(t / 0.3) } : { a: this.hang('L'), b: l, k: ease((t - Math.max(J.Tp - 0.4, J.sL ? 0.45 : 0)) / 0.36) };
       if (t >= J.Tp) { this.nextOut('colpi'); J.f = 0.35; J.side = null; }
     } else if (J.ph === 'colpi' || J.ph === 'attesa') {
       if (J.ph === 'colpi') {
@@ -457,10 +470,10 @@ export class Attrezzi {
       H.L = last > 0 ? { a: this.hang('L'), b: null, k: last } : { a: S.sx > 0 ? low : tube(C.hr + this.slide, high.ro), b: this.hang('L'), k: ease(t / 0.3) };
       if (t >= J.Tp) { if (J.Mr) this.nextOut('riprende'); else return this.end(); }
     } else if (J.ph === 'riprende') {
-      const D = Math.max(0.55, 0.4 + 0.9 * (M.elements[13] - J.Mr.elements[13])); J.sega = lerpM(J.Mr, M, ease(J.t / D), this.sawM); this.belt(T); on = 0; free = true; if (J.t >= D) return this.end();
+      const D = Math.max(0.55, 0.4 + 0.9 * (M.elements[13] - J.Mr.elements[13])); J.sega = lerpM(J.Mr, M, ease(J.t / D), this.sawM); this.appesa(); on = 0; free = true; if (J.t >= D) return this.end();
     } else { // svelto
-      const k = ease(J.t / 0.4), h = J.h0 || {}, b = this.belt(); O.goal(M, { vert: true }, J.q1); go(J.q0, J.q1, k); on = 1 - k; lerpM(J.T0, b, k, T); for (const s of 'LR') if (h[s]) { const q = h[s].k < 0.5 ? h[s].a : h[s].b; if (q) H[s] = { a: q.T ? { ...q, T } : q, b: null, k }; }
-      if (J.Mr) J.sega = lerpM(J.M1, M, k, this.sawM); if (J.t >= 0.4) return this.end();
+      const k = ease(J.t / J.Tp), h = J.h0 || {}; O.goal(M, { vert: true }, J.q1); go(J.q0, J.q1, k); const b = this.belt(); on = 1 - k; lerpM(J.T0, b, k, T); for (const s of 'LR') if (h[s]) { const q = h[s].k < 0.5 ? h[s].a : h[s].b; const a = q ? q.T === T ? { ...q, T } : J.s0[s] || q : J.s0[s]; if (a) H[s] = { a, b: null, k }; } else if (J.s0[s]) H[s] = { a: J.s0[s], b: null, k };
+      if (J.Mr) J.sega = lerpM(J.M1, M, k, this.sawM); if (J.t >= J.Tp) return this.end();
     }
     G.ahead.copy(this.spot(0)); G.top.copy(G.ahead); G.on += (on - G.on) * (1 - Math.exp(-dt * 8)); this.hands = H; this.held(J); if (['va', 'prende', 'torna'].includes(J.ph) && J.Tp - J.t < 0.55) J.aim = J.q1;
     return this.out = { pose: free ? null : P, hands: free ? null : H, saw: J.sega, gaze: G, aim: J.aim };
@@ -468,14 +481,14 @@ export class Attrezzi {
   nextOut(ph) { this.out = this.out || {}; this.next(ph); }
   // mano sinistra col cuneo: u da 0 a 1 mette il primo, da 1 a 2 il secondo. Il manico immaginario è il cuneo, lungo il verso del taglio
   wedgeHand(u = 0) {
-    const J = this.job, D = J.S.D, e = u < 1 ? 1 : -1, v = u - Math.floor(Math.min(u, 1.999)), in1 = u >= 1.8 ? 0 : ease(v / 0.5) * (1 - ease((v - 0.6) / 0.4)), p = this.spot(e).addScaledVector(D, -0.13 + 0.115 * in1), T = alongM(p, D, UP, new M4());
+    const J = this.job, D = J.S.D, e = 1 - 2 * ease((u - 0.9) / 0.35), v = u < 1 ? u : Math.max(0, (u - 1.12) / 0.86), in1 = u >= 1.98 ? 0 : ease(v / 0.5) * (1 - ease((v - 0.6) / 0.4)), p = this.spot(e).addScaledVector(D, -0.13 + 0.115 * in1), T = alongM(p, D, UP, new M4());
     if (J.roL == null) { const O = this.oper, q = new Q().setFromRotationMatrix(_m.extractRotation(this.reach(p, D))).multiply(O.rest.L.Rh); let b = -1; for (let a = 0; a < 360; a += 10) { const c = Math.abs(O.grip('L', T, 0, a, {}).q.dot(q)); if (c > b) { b = c; J.roL = a; } } }
     J.hand = { T, on: J.put < (u < 1 ? 1 : 2) }; return { T, h: 0, ro: J.roL };
   }
   // il cuneo che ha in mano si vede finché non è nel taglio
   held(J) { const c = this.cuneo; if (!c) return; const h = J.hand; c.visible = !!(h && h.on && (J.man || (J.ph === 'va' ? J.t > 0.3 * J.Tp : J.ph === 'mette'))); if (c.visible) c.matrix.copy(h.T).multiply(_m.makeRotationX(-Math.PI / 2)).multiply(new M4().makeTranslation(0.11, 0, -0.0125)); }
   // dopo che il corpo è al suo posto: l'accetta sulla cintura lo segue
-  after(run, dt = 0, cam) { const O = this.oper; this.poleTick(dt); if (this.job && this.job.ph === 'tiro') this.tiro.after(cam); if (!run) this.off = null; this.axe.visible = O.on && O.live && O.u.near.value > 0.01; if (this.axe.visible && !this.job && !this.off) this.belt(this.axeM); this.axe.matrixWorldNeedsUpdate = true; if (!this.job && this.cuneo) this.cuneo.visible = false; }
+  after(run, dt = 0, cam) { const O = this.oper; this.cp = undefined; this.poleTick(dt); if (this.job && this.job.ph === 'tiro') this.tiro.after(cam); if (!run) this.off = null; this.axe.visible = O.on && O.live && O.u.near.value > 0.01; if (this.axe.visible && (this.cinta || !this.job && !this.off)) this.belt(this.axeM); this.axe.matrixWorldNeedsUpdate = true; if (!this.job && this.cuneo) this.cuneo.visible = false; }
   end() { this.job = this.out = null; return null; }
   // era lontano dalla motosega: ricompare lì, sfumando
   back() { const O = this.oper; O.snap(); O.u.fade.value = O.u.near.value = 0; return this.end(); }
@@ -492,9 +505,9 @@ export class Attrezzi {
   // in ritirata: accetta nella destra, presa vicino alla testa, orizzontale lungo il fianco; braccio sinistro libero. La motosega rimasta
   // nel taglio cade dal ceppo appena il taglio si apre
   run(dt, f, out) {
-    const o = this.off, P = f.P, T = this.axeM, u = f.up; o.t += dt;
+    const o = this.off, P = f.P, T = this.axeM, u = f.up; o.t += dt; this.cp = null; this.fdt = dt; this.cinta = false; this.dondola(dt);
     if (o.free) { // stanga lasciata: mani libere, accetta alla cintura
-      const H = {}; for (const s of 'LR') H[s] = o.t < 0.4 ? { a: o.hands[s].a, b: this.hang(s), k: ease(o.t / 0.4) } : { a: this.hang(s), b: null, k: 0 }; if (o.t < 0.4) for (const s of 'LR') { const m = o.keep || (o.keep = this.pole.matrix.clone()); H[s].a = { ...H[s].a, T: m }; } out.hands = H; out.saw = o.M; this.belt(T); return out;
+      const H = {}; for (const s of 'LR') H[s] = o.t < 0.4 ? { a: o.hands[s].a, b: this.hang(s), k: ease(o.t / 0.4) } : { a: this.hang(s), b: null, k: 0 }; if (o.t < 0.4) for (const s of 'LR') { const m = o.keep || (o.keep = this.pole.matrix.clone()); H[s].a = { ...H[s].a, T: m }; } out.hands = H; out.saw = o.M; this.appesa(); return out;
     } const y = P[YAW] * RD, w = this.hang('R').W, fr = new V(Math.sin(y), -0.12, Math.cos(y)), B = alongM(new V(), fr, UP, new M4()), g = this.oper.grip('R2', B, 0.5, this.above(), {}); setPos(B, w.sub(g.W));
     const H = { L: null, R: null }, hd = o.hands.R, a0 = hd && (hd.k < 0.5 ? hd.a : hd.b), h0 = a0 && a0.T ? a0.h : 0.5, hN = this.shift(this.along(o.T, o.pose, P, new M4()), h0, B, 0.5, u, T);
     for (const s of 'LR') { const h = o.hands[s], a = h && (h.k < 0.5 ? h.a : h.b); if (s === 'R') H.R = { a: { T, mine: true, h: hN, ro: a && a.T ? a.ro + wrapD(this.above() - a.ro) * u : this.above() }, b: null, k: 0 }; else H.L = a && a.T && o.t < 0.35 ? { a: o.L ? a : { ...a, T }, b: this.hang('L'), k: ease(o.t / 0.35) } : { a: this.hang('L'), b: null, k: 0 }; }
