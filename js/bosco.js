@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { sweep } from './fall.js';
 import { TURN, SKY_GLSL, rumori, luceFoglie } from './luce.js';
 import { forma, dado } from './carattere.js';
+import { Sottobosco, erbaMat } from './sottobosco.js';
 import { SHAPE, heightOf, trunkAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor } from './chioma.js';
 
 // disturbo a 4 ottave già pronto in una foto da 256 punti che si ripete: per il telefono costa molto meno che calcolarlo in
@@ -82,7 +83,7 @@ export class Bosco {
     this.barkMats = []; this.leafMats = []; this.woodMats = [];
     this.stubMat = new THREE.MeshStandardMaterial({ color: 0x8a7862, roughness: 0.95 });
     this.ground();
-    this.blobTex = this.blob();
+    this.blobTex = this.blob(); this.sotto = new Sottobosco({ mobile: o.mobile, rand: o.rand, blobGeo: this.blobGeo, blobMat: this.blobMat }); this.g.add(this.sotto.g);
     this.plants = new THREE.Group(); this.g.add(this.plants);
     this.bits = []; this.bitN = 0;
     this.fern = o.fern;
@@ -142,7 +143,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   // ---------------------------------------------------------------- materiali delle piante attorno
   bark(k) {
     if (this.barkMats[k]) return this.barkMats[k];
-    const s = this.o.bark(k), m = new THREE.MeshStandardMaterial({ map: s.map, normalMap: s.normalMap, roughnessMap: s.roughnessMap, aoMap: s.aoMap, roughness: 1, vertexColors: true });
+    const s = this.o.bark(k), m = new THREE.MeshStandardMaterial({ map: s.map, normalMap: s.normalMap, roughness: 1, vertexColors: true });
     m.normalScale.copy(s.normalScale).multiplyScalar(1.2); m.color.copy(s.color);
     const tv = this.o.tileV(k), U = { nz: { value: noiseMap() }, tv: { value: tv } };
     m.onBeforeCompile = (sh) => {
@@ -158,7 +159,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   diffuseColor.rgb = mossOn(diffuseColor.rgb, BP, BUV, mk, ms);
   float li = vC.z * smoothstep(0.56, 0.62, nzc(BPS + 1.7, 6.0)) * smoothstep(0.4, 0.6, n3);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33, 0.35, 0.26), li * 0.8);`)
-        .replace('#include <normal_fragment_maps>', barkNormal()).replace('#include <aomap_fragment>', '#include <aomap_fragment>\n  reflectedLight.indirectSpecular *= 0.3;');
+        .replace('#include <normal_fragment_maps>', barkNormal()).replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.indirectSpecular *= 0.3;');
     };
     return (this.barkMats[k] = m);
   }
@@ -271,7 +272,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     for (const t of this.trees) if (t.g && t.state === 'su') { const [tx, tz] = this.at(t.x, t.z), d = Math.hypot(tx - p.x, tz - p.z); if (d < bd - (t === this.nearT ? 0.5 : 0)) { bd = d; best = t; } }
     if (best !== this.nearT) {
       this.unnear();
-      if (!best) return;
+      if (!best || !this.o.intera(best.kind)) return; // la corteccia intera di quella specie si scarica adesso, se manca
       const N = this.o.mobile ? 96 : 128, M = this.o.mobile ? 150 : 200, n = (N + 1) * (M + 1);
       this.nearT = best;
       this.job = { t: best, L: this.o.vicina(best, 3), j: 0, N, M, pos: new Float32Array(n * 3), uv: new Float32Array(n * 2), lz: new Float32Array(n), nor: new Float32Array(n * 3), jn: 0 };
@@ -316,7 +317,8 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     t.g = t.relic = null;
   }
   // ---------------------------------------------------------------- un bosco nuovo
-  // first: specie, diametro e pendenza della pianta da cui si parte; kinds: specie presenti (3-4, per non scaricare troppo)
+  // first: specie, diametro e pendenza della pianta da cui si parte; kinds: le specie delle altre, la prima è la sua: si danno a giro, così ce n'è
+  // il più possibile di diverse
   // ok(x, z), facoltativo: lì si può mettere una pianta (metri dalla prima)
   create(first, kinds, ok = null) {
     for (const t of this.trees) this.drop(t);
@@ -325,7 +327,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     this.kinds = kinds;
     for (let i = 0; out.length < COUNT && i < 4000; i++) {
       const a = R() * 6.283, l = RADIUS * Math.sqrt(R()), x = Math.cos(a) * l, z = Math.sin(a) * l;
-      if ((!ok || ok(x, z)) && out.every((t) => Math.hypot(t.x - x, t.z - z) > GAP)) out.push({ x, z, ...this.pick(kinds, D) });
+      if ((!ok || ok(x, z)) && out.every((t) => Math.hypot(t.x - x, t.z - z) > GAP)) out.push({ x, z, ...this.pick(kinds, D, out.length) });
     }
     // due piante vecchie, grosse: quelle con più spazio attorno e non addosso alla prima
     const spazio = (t) => Math.min(...out.filter((o) => o !== t).map((o) => Math.hypot(o.x - t.x, o.z - t.z)));
@@ -335,12 +337,14 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     this.scatter();
   }
   // pendenze: metà quasi dritte (fino a 1,5°), una su tre fra 2° e 6°, le altre fra 8° e 16°, in una direzione qualsiasi
-  pick(kinds, D) {
+  pick(kinds, D, i) {
     const R = this.rand, u = R(), g = u < 0.5 ? 1.5 * R() : u < 0.84 ? 2 + 4 * R() : 8 + 8 * R(), a = R() * 6.283, l = g * Math.PI / 180;
-    return { kind: kinds[Math.floor(R() * kinds.length)], d: D[Math.floor(R() * D.length)], lean: [Math.cos(a) * l, Math.sin(a) * l] };
+    return { kind: kinds[i % kinds.length], d: D[Math.floor(R() * D.length)], lean: [Math.cos(a) * l, Math.sin(a) * l] };
   }
+  // ceppi vecchi, se la corteccia della loro specie c'è
+  vecchi(ready) { if (!this.oldG && this.old && this.old.some((c) => !c.rotto) && ready(this.old[0].kind)) this.buildOld(); }
   // piante delle specie già scaricate
-  fill(ready) { if (!this.oldG && this.old && this.old.some((c) => !c.rotto) && ready(this.old[0].kind)) this.buildOld(); for (const t of this.trees) if (t.state === 'su' && t !== this.active && !t.g && ready(t.kind)) this.build(t); }
+  fill(ready) { this.vecchi(ready); for (const t of this.trees) if (t.state === 'su' && t !== this.active && !t.g && ready(t.kind)) this.build(t); }
   go(t) {
     if (this.active && this.active !== t && this.active.relic) this.active.relic.visible = true;
     this.active = t;
@@ -367,7 +371,9 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     this.flatMats = this.flatMats || []; if (this.flatMats[k]) return this.flatMats[k]; const m = this.flatMats[k] = new THREE.MeshPhysicalMaterial({ map: sprayTexture(k), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1, specularIntensity: 0, color: 0xb0b0a8 });
     m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  { vec3 su = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz); normal = normalize(normal + su * max(0.0, 0.55 - dot(normal, su))); }'); }; return m;
   }
-  tick(dt) {
+  // uomo: dove sta chi taglia (nel mondo), per scostare le piante giovani
+  tick(dt, uomo = null) {
+    if (uomo) this.sotto.tick(dt, ...this.back(uomo.x, uomo.z));
     for (const b of this.bits) {
       if (!b.on) continue;
       // velocità limite di un rametto con le foglie: ~4 m/s
@@ -408,23 +414,11 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     inner.add(I);
     t.g.children[1].visible = false;
   }
-  // felci a gruppi e rametti secchi, lontani dai fusti per non intralciare
+  // sottobosco (sottobosco.js) e rametti secchi
   scatter() {
     const R = this.rand, P = this.plants, m = new THREE.Matrix4(), e = new THREE.Euler(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
     P.traverse((o) => { if (o.isInstancedMesh) o.dispose(); }); P.clear();
-    const free = (x, z, d) => this.trees.every((t) => Math.hypot(t.x - x, t.z - z) > d);
-    if (this.fern) {
-      const at = [];
-      for (let i = 0; i < 400 && at.length < (this.o.mobile ? 26 : 40); i++) {
-        const a = R() * 6.283, l = 3 + 13 * R(), x = Math.cos(a) * l, z = Math.sin(a) * l;
-        for (let j = 0, n = 1 + Math.floor(R() * 4); j < n; j++) { const X = x + (R() - 0.5) * 1.6, Z = z + (R() - 0.5) * 1.6; if (free(X, Z, 1.7)) at.push([X, Z]); }
-      }
-      this.fern.geo.forEach((g, gi) => {
-        const L = at.filter((_, i) => i % this.fern.geo.length === gi), I = new THREE.InstancedMesh(g, this.fern.mat, L.length);
-        L.forEach(([x, z], i) => { m.compose(p.set(x, -0.01, z), q.setFromEuler(e.set((R() - 0.5) * 0.2, R() * 6.283, (R() - 0.5) * 0.2)), s.setScalar(1 + 0.9 * R())); I.setMatrixAt(i, m); I.setColorAt(i, c.setScalar(0.75 + 0.45 * R())); });
-        P.add(I);
-      });
-    }
+        this.sotto.semina(this.trees, this.kinds, this.fern);
     const tg = new THREE.CylinderGeometry(0.45, 1, 1, 5, 5).rotateZ(Math.PI / 2), a = tg.attributes.position;
     for (let i = 0; i < a.count; i++) a.setZ(i, a.getZ(i) + 9 * Math.sin((a.getX(i) + 0.5) * 2.6)); // appena curvi
     tg.computeVertexNormals();
@@ -449,6 +443,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
       }
     }
     for (const c of this.old || []) { const dx = p[0] - c.x, dz = p[1] - c.z, d = Math.hypot(dx, dz), m = c.d / 200 * 1.2 + R; if (d < m && d > 1e-6) { p[0] = c.x + dx * m / d; p[1] = c.z + dz * m / d; } }
+    this.sotto.spinge(p, R);
     const l = Math.hypot(p[0], p[1]), M = RADIUS + 5; // oltre comincia la foto
     if (l > M) { p[0] *= M / l; p[1] *= M / l; }
     return p;
@@ -464,11 +459,8 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     }
     return best;
   }
-  // toglie le felci entro w metri dalla linea x (nel mondo) fra z0 e z1
-  clearFern(x, z0, z1, w) {
-    const m = new THREE.Matrix4(), p = new THREE.Vector3();
-    if (this.fern) for (const I of this.plants.children) if (this.fern.geo.includes(I.geometry)) { for (let i = 0; i < I.count; i++) { I.getMatrixAt(i, m); p.setFromMatrixPosition(m); const [X, Z] = this.at(p.x, p.z); if (Math.abs(X - x) < w && Z > z0 - w && Z < z1 + w) I.setMatrixAt(i, m.makeScale(0, 0, 0)); } I.instanceMatrix.needsUpdate = true; }
-  }
+  // toglie erbe, felci e piante giovani entro w metri dalla linea x (nel mondo) fra z0 e z1
+  clearFern(x, z0, z1, w) { this.sotto.togli((a, b) => { const [X, Z] = this.at(a, b); return Math.abs(X - x) < w && Z > z0 - w && Z < z1 + w; }, this.active); }
   // Il bosco si può girare attorno al fusto abbattuto (quando lo si fa a pezzi il fusto sta lungo l'asse z del mondo).
   // at: dal bosco al mondo; back: dal mondo al bosco
   place(x, z, f = 0) { this.g.rotation.y = f; this.g.position.set(x, 0, z); this.turn.value.set(Math.cos(f), Math.sin(f)); this.off.value.set(-x, -z); this.g.updateMatrixWorld(true); }
@@ -488,7 +480,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   }
   // un fusto che si mette fra la telecamera e il taglio si nasconde
   unblock(c, l) {
-    const dx = l.x - c.x, dz = l.z - c.z, L2 = dx * dx + dz * dz || 1;
+    const dx = l.x - c.x, dz = l.z - c.z, L2 = dx * dx + dz * dz || 1; this.sotto.sgombra(...this.back(c.x, c.z), ...this.back(l.x, l.z));
     for (const t of this.trees) {
       const [tx, tz] = this.at(t.x, t.z);
       if (t.relic) { const n = Math.hypot(tx - c.x, tz - c.z) < 12; for (const m of t.relic.userData.near) m.visible = n; }
@@ -501,9 +493,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
 export async function loadFern(tex) {
   const j = await (await fetch('model/felce.json')).json(), b = (s) => { const u = atob(s), a = new Uint8Array(u.length); for (let i = 0; i < a.length; i++) a[i] = u.charCodeAt(i); return a.buffer; };
   const t = tex('tex/felce.webp', true, false); t.flipY = false;
-  const mat = new THREE.MeshPhysicalMaterial({ map: t, color: new THREE.Color(2.6, 2.3, 1.5), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9, specularIntensity: 0.2 });
-  // foglia sottile: la luce passa, il rovescio non è nero
-  mat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'); };
+  const mat = erbaMat(t, 0.4); mat.color.setRGB(1.75, 1.8, 1.1);
   return { mat, geo: j.map((o) => {
     const g = new THREE.BufferGeometry(), P = Float32Array.from(new Int16Array(b(o.p)), (v) => v / 20000);
     g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(new Int8Array(b(o.n)), (v) => v / 127), 3));

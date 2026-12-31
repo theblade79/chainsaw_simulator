@@ -13,7 +13,7 @@ import { contornoU } from './carattere.js';
 const TILE = 0.20; // lato della piastrella del rilievo (m)
 // strisce di corteccia: lunghezza della striscia in spessori, colore medio della metà interna (lineare)
 const STR = { placche: [24.5, 0.324, 0.177, 0.070], scaglie: [24, 0.423, 0.149, 0.058], liscia: [27, 0.534, 0.293, 0.143] };
-const SEZ = ['scaglie', 'liscia', 'placche', 'scaglie', 'placche', 'placche', 'liscia', 'liscia'];
+const SEZ = ['scaglie', 'liscia', 'placche', 'scaglie', 'placche', 'placche', 'liscia', 'liscia', 'placche', 'placche', 'liscia', 'placche'];
 // quanto pesano: rilievo della catena, sua tinta, onde della barra, contrasto degli anelli
 export const PESI = { value: new THREE.Vector4(0.28, 1.2, 0.14, 1.0) };
 const loader = new THREE.TextureLoader(), cache = new Map();

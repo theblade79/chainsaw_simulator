@@ -16,7 +16,7 @@ const cl = (v, a, b) => Math.min(b, Math.max(a, v)), sm = (a, b, v) => { const t
 export const dado = (s) => { let a = Math.imul(s | 0, 1597334677) >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), a | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 // raggio del nodo rispetto al mezzo lato del ritaglio (vedi NODI in tools/tronchi.py)
 const RS = [0.36, 0.5, 0.37, 0.42, 0.4, 0.42, 0.4, 0.34, 0.3, 0.36, 0.34, 0.32, 0.3, 0.36, 0.33, 0.36];
-// Specie: abete, faggio, quercia, pino silvestre, castagno, frassino, ciliegio, platano. Ovale e lobi: ampiezza massima; onde: ammaccature
+// Specie: abete, faggio, quercia, pino silvestre, castagno, frassino, ciliegio, platano, betulla, larice, acero di monte, robinia. Ovale e lobi: ampiezza massima; onde: ammaccature
 // larghe una spanna (m); gli altri sono numeri medi per un tronco di 2,4 m o quantità massime. gira: metri di giro per metro della fibra; ramo: pendenza dei rami dentro il legno
 const SP = [
   { ov: 0.034, lob: 0.012, onde: 0.007, bozzi: 0.25, muschio: 0.95, dischi: 0.16, fogli: 0.7, nudo: 0.9, crepe: 0.6, resina: 0.9, tarli: 1, gira: 0.012, nodi: [0, 1, 2, 3, 4, 5, 6, 14, 15], tipi: [0.4, 0.42], bagna: 0.3, ramo: 0.22 },
@@ -26,7 +26,11 @@ const SP = [
   { ov: 0.06, lob: 0.032, onde: 0.017, bozzi: 1, muschio: 0.95, dischi: 0.5, fogli: 0.5, nudo: 0.7, crepe: 0.9, resina: 0, tarli: 0, gira: 0.13, nodi: [7, 8, 9, 10, 11, 12, 13], tipi: [0.35, 0.45], bagna: 0.3, ramo: 0.6 },
   { ov: 0.036, lob: 0.013, onde: 0.010, bozzi: 0.3, muschio: 0.8, dischi: 0.85, fogli: 0.7, nudo: 0.6, crepe: 0.7, resina: 0, tarli: 0.8, gira: 0.025, nodi: [7, 8, 9, 11, 13, 15], tipi: [0.35, 0.5], bagna: 0.3, ramo: 0.6 },
   { ov: 0.042, lob: 0.018, onde: 0.010, bozzi: 0.5, muschio: 0.45, dischi: 0.55, fogli: 0.35, nudo: 0.5, crepe: 0.5, resina: 0.6, gomma: 1, tarli: 0, gira: 0.03, nodi: [5, 9, 13, 14, 15], tipi: [0.4, 0.5], bagna: 0.4, ramo: 0.55 },
-  { ov: 0.05, lob: 0.028, onde: 0.013, bozzi: 0.5, muschio: 0.4, dischi: 0.35, fogli: 0.25, nudo: 0.45, crepe: 0.35, resina: 0, tarli: 0, gira: 0.012, nodi: [9, 14, 15], tipi: [0.4, 0.5], bagna: 0.4, ramo: 0.6 }
+  { ov: 0.05, lob: 0.028, onde: 0.013, bozzi: 0.5, muschio: 0.4, dischi: 0.35, fogli: 0.25, nudo: 0.45, crepe: 0.35, resina: 0, tarli: 0, gira: 0.012, nodi: [9, 14, 15], tipi: [0.4, 0.5], bagna: 0.4, ramo: 0.6 },
+  { ov: 0.038, lob: 0.015, onde: 0.010, bozzi: 0.5, muschio: 0.4, dischi: 0.2, fogli: 0.25, nudo: 0.35, crepe: 0.4, resina: 0, tarli: 0, gira: 0.012, nodi: [14, 15, 9], tipi: [0.3, 0.6], baffi: 1, bagna: 0.3, ramo: 0.6 },
+  { ov: 0.032, lob: 0.013, onde: 0.009, bozzi: 0.25, muschio: 0.5, dischi: 0.2, fogli: 0.8, nudo: 0.5, crepe: 0.5, resina: 0.8, tarli: 1, gira: 0.03, nodi: [0, 1, 2, 4, 6, 12, 13], tipi: [0.4, 0.4], bagna: 0.2, ramo: 0.3 },
+  { ov: 0.045, lob: 0.02, onde: 0.011, bozzi: 0.6, muschio: 0.85, dischi: 0.8, fogli: 0.6, nudo: 0.35, crepe: 0.4, resina: 0, tarli: 0, gira: 0.015, nodi: [14, 15, 9, 5], tipi: [0.35, 0.55], bagna: 0.4, ramo: 0.6 },
+  { ov: 0.06, lob: 0.034, onde: 0.017, bozzi: 0.7, muschio: 0.5, dischi: 0.35, fogli: 0.5, nudo: 0.3, crepe: 0.9, resina: 0, tarli: 0, gira: 0.05, nodi: [7, 8, 9, 10, 11, 12, 13], tipi: [0.35, 0.45], bagna: 0.2, ramo: 0.6 }
 ];
 const quanti = (m, R) => { const n = Math.floor(m); return n + (R() < m - n ? 1 : 0); }; // un numero intero che in media fa m
 
@@ -61,7 +65,7 @@ function nodi(o, C, S, u) {
     if (!via) out.push({ th: n.th, z: n.z, r, h: n.h * u(0.5, 1.15) * Math.sqrt(grossi), t, ix, fl: R() < 0.5 ? 1 : 0, q: t ? r / RS[ix] : 1.35 * r, len: t === 2 ? r * u(0.8, 3.2) : 0, s: R() });
   }
   // rametti secchi, piccoli, in mezzo agli altri (conifere)
-  if (o.kind === 0 || o.kind === 3) for (let i = 0, n = Math.floor(u(0, 9) * (o.vert ? 0.6 : 1)); i < n; i++) { const r = u(0.003, 0.0065); out.push({ th: u(0, TAU), z: o.vert ? u(0.3, 1.5) : o.z0 + C.L * R(), r, h: 0.002, t: 2, ix: 6, fl: 0, q: r / RS[6], len: u(0.008, 0.03), s: R() }); }
+  if (o.kind === 0 || o.kind === 3 || o.kind === 9) for (let i = 0, n = Math.floor(u(0, 9) * (o.vert ? 0.6 : 1)); i < n; i++) { const r = u(0.003, 0.0065); out.push({ th: u(0, TAU), z: o.vert ? u(0.3, 1.5) : o.z0 + C.L * R(), r, h: 0.002, t: 2, ix: 6, fl: 0, q: r / RS[6], len: u(0.008, 0.03), s: R() }); }
   return out.sort((a, b) => b.r - a.r).slice(0, 48);
 }
 

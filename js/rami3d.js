@@ -17,8 +17,8 @@ float colletto(float x) { return 1.0 + 0.42 * exp(-x / 0.034); }`.replace(/SLOPE
 export const colletto = (x) => 1 + 0.42 * Math.exp(-x / 0.034);
 
 // la foto della corteccia è scura (rami d'ombra): si schiarisce verso il bruno grigio dei rami d'abete, l'arancio di quelli di pino, il grigio liscio di faggio,
-// frassino e platano, il bruno di quercia, castagno e ciliegio. BASE: quanto è più scuro l'attacco, che ha ancora la corteccia del fusto
-const COLORE = (kind) => [[2.55, 2.3, 2.1], [2.7, 2.65, 2.45], [2.0, 1.85, 1.65], [3.6, 2.4, 1.7], [2.2, 2.0, 1.75], [2.55, 2.5, 2.25], [2.3, 1.75, 1.5], [2.8, 2.7, 2.3]][kind], BASE = [1, 0.95, 0.5, 0.85, 0.55, 0.8, 0.6, 0.85];
+// frassino, platano e acero, il bruno di quercia, castagno, ciliegio e robinia, il bruno rossiccio di betulla, il paglierino di larice. BASE: quanto è più scuro l'attacco, che ha ancora la corteccia del fusto
+const COLORE = (kind) => [[2.55, 2.3, 2.1], [2.7, 2.65, 2.45], [2.0, 1.85, 1.65], [3.6, 2.4, 1.7], [2.2, 2.0, 1.75], [2.55, 2.5, 2.25], [2.3, 1.75, 1.5], [2.8, 2.7, 2.3], [2.0, 1.55, 1.4], [2.6, 2.3, 1.9], [2.5, 2.3, 2.0], [2.2, 1.95, 1.6]][kind], BASE = [1, 0.95, 0.5, 0.85, 0.55, 0.8, 0.6, 0.85, 0.75, 0.8, 0.85, 0.55];
 // tratto: il ramo può essere solo un pezzo di quello intero (da tratto.x a tratto.y della sua lunghezza)
 function legnoMat(tex, kind, tratto = false) {
   const abete = kind === 0, M = new THREE.MeshStandardMaterial({ map: tex.col, normalMap: tex.nor, roughness: 0.95 }); M.color.setRGB(...COLORE(kind)); M.normalScale.set(1.6, 1.6);
@@ -83,7 +83,11 @@ function rametti(kind, L, f, R, secco) {
     // pino: ciuffi solo in fuori
     for (let i = 0, n = Math.max(4, Math.round(L / 0.075)); i < n; i++) { const t = 0.4 + 0.6 * (i + R()) / n, off = 0.28 * L * (R() - 0.5) * (1.3 - t); for (let k = 0; k < 3; k++) put(t, off, R() * 6.283, (R() - 0.5) * 2.4, 0.2 + 0.1 * R(), 0.2 + 0.9 * R(), 0, 0.35 + 0.65 * t); } return o;
   }
-  if (!conifera(kind)) { const n = Math.max(2, Math.round(L / 0.3)); for (let i = 0; i < n; i++) { const t = 0.1 + 0.9 * (i + R() * 0.6) / n, z = 0.6 * (0.7 + 0.5 * R()) * (0.45 + 0.55 * (1 - t)) * (0.6 + 0.5 * Math.min(1, L / 1.5)); for (const sd of [-1, 1]) put(t, 0, sd * (0.9 + 0.35 * R()), (R() - 0.5) * 0.7, z, -0.1 + 0.2 * R(), 0, t); put(t, 0, (R() - 0.5) * 0.3, (R() - 0.5) * 0.4, z * 0.9, 0.2, 0, t); } return o; }
+  if (kind === 9) { // larice: rametti sottili che pendono, radi
+    for (let i = 0, n = Math.max(3, Math.round(L / 0.16)); i < n; i++) { const t = 0.12 + 0.88 * (i + R() * 0.7) / n, z = (0.3 + 0.16 * R()) * (0.6 + 0.4 * Math.min(1, L / 1.3)); for (const sd of [-1, 1]) put(t, 0, sd * (0.7 + 0.5 * R()), (R() - 0.5) * 1.1, z, -0.35 - 0.7 * R(), 0, t); put(t, 0, R() * 6.283, (R() - 0.5) * 1.6, z * 1.05, -1.6 - 1.4 * R(), 0, t * 0.9); }
+    put(0.86, 0, 0, (R() - 0.5) * 0.6, 0.34, 0.1, 0, 1); return o;
+  }
+  if (!conifera(kind)) { const pende = kind === 8 ? 1 : 0, n = Math.max(2, Math.round(L / 0.3)); for (let i = 0; i < n; i++) { const t = 0.1 + 0.9 * (i + R() * 0.6) / n, z = 0.6 * (0.7 + 0.5 * R()) * (0.45 + 0.55 * (1 - t)) * (0.6 + 0.5 * Math.min(1, L / 1.5)); for (const sd of [-1, 1]) put(t, 0, sd * (0.9 + 0.35 * R()), (R() - 0.5) * 0.7, z, -0.1 + 0.2 * R() - pende * (0.5 + 1.6 * t * R()), 0, t); put(t, 0, (R() - 0.5) * 0.3, (R() - 0.5) * 0.4, z * 0.9, 0.2, 0, t); } return o; }
   // Abete rosso: dentro, all'ombra, solo ramoscelli secchi; poi rametti ogni 8-10 cm da una parte e dall'altra, lunghi a metà ramo e corti in punta, quasi in piano,
   // coi più vecchi che pendono
   const nudo = (0.06 + 0.24 * f * f) * (0.8 + 0.4 * R()), vivo = (t) => cl((t - nudo) / 0.1, 0, 1), lungo = (t) => L * 0.36 * Math.pow(cl((1.04 - t) / 0.8, 0, 1), 0.8) * (0.55 + 0.45 * cl(t / 0.35, 0, 1)) + 0.1; let sd = R() < 0.5 ? 1 : -1;

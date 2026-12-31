@@ -12,7 +12,7 @@ export class Dondolo {
   constructor(T) {
     const L = this.L = T.H - T.hb, n = 80, dz = L / n; let mqq = 0, mqt = 0, kgt = 0;
     for (let i = 0; i < n; i++) { const s = (i + 0.5) * dz, z = T.hb + s, dm = (T.sp.rho * Math.PI * T.rAt(z) ** 2 + 2 * T.crown(z) * 1.6) * dz, f = (s / L) ** 2; mqq += dm * f * f; mqt += dm * s * f; kgt += G * dm * f; }
-    const D = 200 * T.rAt(1.3), f = (0.0948 + 3.4317 * D / T.H ** 2) * ([0, 3].includes(T.kind) ? 1 : 0.85); this.f = f; this.w = 2 * Math.PI * f;
+    const D = 200 * T.rAt(1.3), f = (0.0948 + 3.4317 * D / T.H ** 2) * ([0, 3, 9].includes(T.kind) ? 1 : 0.85); this.f = f; this.w = 2 * Math.PI * f;
     Object.assign(this, { mqq, mqt, kgt, kq: this.w ** 2 * mqq, cq: 2 * ZITA * this.w * mqq, u: 0, v: 0, us: 0, vs: 0, tp: 0, top: 0, vtop: 0, amp: 0, N: 0 });
   }
   phi(h) { return (h / this.L) ** 2; }

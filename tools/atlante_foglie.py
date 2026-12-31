@@ -16,7 +16,8 @@ def leggi(n):
 # specie: (fonte, quali, altezza in punti, stiramento in lunghezza, colore medio)
 S={1:('024',[0,1,2,3,4,7],132,1.0,(72,95,38)),2:('016',[0,1,2,3,4,5],204,1.0,(70,91,36))}
 # erbario: (pezzi, altezza, colore medio)
-E={4:('abcd',320,(61,79,34)),5:('abc',330,(63,82,40)),6:('abcde',204,(61,78,35)),7:('abcd',270,(66,80,40))}
+E={4:('abcd',320,(61,79,34)),5:('abc',330,(63,82,40)),6:('abcde',204,(61,78,35)),7:('abcd',270,(66,80,40)),
+ 8:('12347',132,(77,95,40)),10:('1243',270,(62,81,39)),11:('12',330,(70,92,47))} # betulla, acero di monte, robinia: foglie_ritaglia2.py
 W=1024; pezzi=[]; R={}
 for k,(n,quali,H,st,col) in S.items():
     F=leggi(n); print(k,n,len(F),[ (f[1].shape) for f in F]); sel=[F[i] for i in quali if i<len(F)]
@@ -28,9 +29,9 @@ for k,(n,quali,H,st,col) in S.items():
         rgb=Image.fromarray(c.astype('uint8')).resize((ww,hh),Image.LANCZOS); al=Image.fromarray((np.clip(a,0,1)*255).astype('uint8')).resize((ww,hh),Image.LANCZOS); im=rgb.convert('RGBA'); im.putalpha(al); pezzi.append((k,im))
 for k,(L,H,col) in E.items():
     for q in L:
-        im=Image.open(f'/home/claude/w17/foglie/tagli/{k}{q}.png'); r=np.asarray(im).astype(float); c,al=r[...,:3],r[...,3]/255; med=(c*al[...,None]).sum((0,1))/al.sum(); lm=med@[.3,.6,.1]; l=c@[.3,.6,.1]; col_=np.array(col)
+        im=Image.open(f'/home/claude/w17/foglie/tagli/{k}{q}.png' if k<8 else '/home/claude/w19/foglie/tagli/'+{8:'b',10:'a',11:'r'}[k]+q+'.png'); r=np.asarray(im).astype(float); c,al=r[...,:3],r[...,3]/255; med=(c*al[...,None]).sum((0,1))/al.sum(); lm=med@[.3,.6,.1]; l=c@[.3,.6,.1]; col_=np.array(col)
         # secche e di anni diversi: il verde è quello delle chiome, chiari e scuri (nervature, pieghe) sono i loro; macchie brune smorzate
-        d=np.clip(l/lm,.45,1.8); tinta=np.clip(c/np.maximum(l[...,None],1)*lm/med,.6,1.5); c=np.clip(col_*(d**(.9 if k!=5 else .8))[...,None]*(1+.45*(tinta-1)),0,255); w=round(im.width*H/im.height)
+        d=np.clip(l/lm,.45,1.8); tinta=np.clip(c/np.maximum(l[...,None],1)*lm/med,.6,1.5); c=np.clip(col_*(d**(.9 if k not in(5,11) else .7))[...,None]*(1+.45*(tinta-1)),0,255); w=round(im.width*H/im.height)
         inn=al>.9; ix=nd.distance_transform_edt(~inn,return_distances=False,return_indices=True); c=c[ix[0],ix[1]]; rgb=Image.fromarray(c.astype('uint8')).resize((w,H),Image.LANCZOS); a_=Image.fromarray((al*255).astype('uint8')).resize((w,H),Image.LANCZOS); im=rgb.convert('RGBA'); im.putalpha(a_); pezzi.append((k,im))
 # pino: due ciuffi interi, il secondo raddrizzato
 c=np.asarray(Image.open(D+'p2_d.jpg').convert('RGB')).astype(float); o=np.asarray(Image.open(D+'p2_a.png').convert('L').resize((c.shape[1],c.shape[0]))).astype(float)/255

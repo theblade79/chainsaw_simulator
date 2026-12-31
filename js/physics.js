@@ -45,6 +45,10 @@ export function torque(n) {
 // sc: resistenza a compressione del legno verde lungo le fibre (Pa); gp: energia per far correre una fessura lungo le
 //    fibre (J/m²) nel piano più debole (TL): pino 187, frassino 407, ciliegio 352, quercia 488 misurate sul legno verde
 //    (Özden, Ennos, Cameron 2017); abete, faggio, castagno e platano stimate
+//    Betulla, larice, acero di monte, robinia. Densità fresca: betulla 936 misurata (360 campioni, Tomczak e altri, Silva Fennica 55/3, 2021), acero fra i 970 di
+//    Wagenführ e i 1080 di Sedlar e altri 2021 (densità secca e resistenze da lì), larice e robinia dalle schede Teknos (750-900 e 800-950). Verdi E, mor, sc: Wood
+//    Handbook, robinia proprio lei, larice occidentale per il larice, betulle gialla e da carta alla densità di quella bianca (512 kg/m³ basica, Heräjärvi), acero dai
+//    valori secchi ridotti come nell'acero rosso. gp: larice 361 misurato (Özden 2017), gli altri stimati dalla densità (robinia: quella della quercia, più densa di un quinto; misure non trovate); k stimata dalla densità
 // nodo: quante volte più forza vuole la catena dentro un nodo. Misurato sul legno verde segato di traverso alla fibra: abete circa 4 volte
 //    (Can. J. For. Res. 1, 1971, x71-006), perché il ramo è 2,4 volte più denso (Caceres 2018) e lì il dente taglia le fibre di testa. Le altre specie
 //    sono stimate togliendo la parte dovuta alla densità: nel pino il nodo è ~2 volte più denso, nelle latifoglie ~1,25
@@ -56,7 +60,11 @@ export var species = [
   { name: 'castagno', k: 29e6, rho12: 560, rho: 960, E: 7.0e9, mor: 42e6, sc: 18e6, gp: 300, nodo: 1.9 },
   { name: 'frassino', k: 42e6, rho12: 710, rho: 850, E: 9.9e9, mor: 66e6, sc: 27.5e6, gp: 407, nodo: 1.9 },
   { name: 'ciliegio', k: 36e6, rho12: 630, rho: 880, E: 9.0e9, mor: 55e6, sc: 24.4e6, gp: 352, nodo: 1.9 },
-  { name: 'platano', k: 40e6, rho12: 620, rho: 1000, E: 7.3e9, mor: 45e6, sc: 20.1e6, gp: 400, nodo: 1.9 }
+  { name: 'platano', k: 40e6, rho12: 620, rho: 1000, E: 7.3e9, mor: 45e6, sc: 20.1e6, gp: 400, nodo: 1.9 },
+  { name: 'betulla', k: 38e6, rho12: 640, rho: 936, E: 9.1e9, mor: 50e6, sc: 19.5e6, gp: 380, nodo: 1.9 },
+  { name: 'larice', k: 30e6, rho12: 600, rho: 850, E: 10.1e9, mor: 53e6, sc: 25.9e6, gp: 361, nodo: 3 },
+  { name: 'acero', k: 37e6, rho12: 630, rho: 1020, E: 7.7e9, mor: 53e6, sc: 23.5e6, gp: 380, nodo: 1.9 },
+  { name: 'robinia', k: 52e6, rho12: 750, rho: 910, E: 12.8e9, mor: 95e6, sc: 46.9e6, gp: 640, nodo: 1.9 }
 ];
 // Forze di taglio e spinta in funzione dello spessore del truciolo d (Otto e Parmigiani, BioResources 2015):
 // entrambe crescono in proporzione a d, con pendenze che salgono con la densità; oltre d = 0,5 mm il limitatore

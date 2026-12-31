@@ -10,12 +10,12 @@
 import { cutLaw, SAW } from './physics.js';
 export const G = 9.81;
 const cl = (v, a, b) => Math.max(a, Math.min(b, v));
-export const conifera = (kind) => kind === 0 || kind === 3;
+export const conifera = (kind) => kind === 0 || kind === 3 || kind === 9;
 // Quanto il legno dei rami è più duro da segare di quello del fusto. La forza di taglio cresce in proporzione alla densità (pino silvestre: Chuchala e altri 2014), quindi
 // è il rapporto fra le densità misurate. Abete: 576 kg/m³ in media lungo il ramo contro 430 del fusto (Gryc e altri 2011, dieci boschi cechi), ma vicino al fusto, dove passa la
 // barra, 800-880 contro 400 (secco; Wood Science and Technology 2024): circa 1,9 volte. Pino: rami 400-579 contro 308-418 (Norvegia), all'attacco circa 1,4. Faggio 1,20 e
-// acero 1,13 (Gurau e altri 2008); le altre latifoglie stanno in mezzo. Da un ramo all'altro cambia del 15%
-export const DURO = (kind) => kind === 0 ? 1.9 : kind === 3 ? 1.4 : kind === 1 ? 1.2 : 1.17;
+// acero 1,13 (Gurau e altri 2008); le altre latifoglie stanno in mezzo. Larice: stima, fra abete e pino. Da un ramo all'altro cambia del 15%
+export const DURO = (kind) => kind === 0 ? 1.9 : kind === 3 ? 1.4 : kind === 9 ? 1.5 : kind === 1 ? 1.2 : kind === 10 ? 1.13 : 1.17;
 
 // numeri a caso ripetibili, separati da quelli che danno la forma della pianta: così la forma non cambia
 export function dado(seme) { let a = (seme * 2654435761) >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -25,7 +25,7 @@ const gauss = (r) => { const u = Math.max(1e-6, r()), v = r(); return cl(Math.sq
 export function raggiRami(o, rami, seme) {
   const R = dado(seme + 77), dbh = 200 * o.r, H = o.H, out = new Float32Array(rami.length), p = 0.0249 * H - 0.755 * H / dbh + 1.03, a = 1.18 * Math.exp(0.0113 * dbh);
   rami.forEach(([h, , , L, rr], i) => {
-    if (conifera(o.kind)) out[i] = Math.min(0.42 * rr, 0.005 * Math.exp(p - a * Math.exp(-0.812 * (H - h)) + 0.3 * gauss(R)) * (o.kind === 3 ? 1.35 : 1));
+    if (conifera(o.kind)) out[i] = Math.min(0.42 * rr, 0.005 * Math.exp(p - a * Math.exp(-0.812 * (H - h)) + 0.3 * gauss(R)) * (o.kind === 3 ? 1.35 : o.kind === 9 ? 1.15 : 1));
     // latifoglie: rami grossi, da un quarto a poco più di metà del fusto in quel punto (stima)
     else out[i] = cl(rr * (0.24 + 0.3 * R()) * (0.75 + 0.25 * Math.min(1, L / 2)), 0.006, 0.075);
   });

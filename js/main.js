@@ -20,6 +20,7 @@ import { GiroFune } from './girofune.js';
 import { LV } from './tirfor.js';
 import { SHAPE, heightOf, trunkAt, crownAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor, breakBranch, dropBranch, takeBranches } from './chioma.js';
 import { Hand, dir } from './mano.js';
+import { caricaErbe } from './sottobosco.js';
 import { Bosco, loadFern, noiseMap, NORTH, BARK_GLSL, barkMap, barkNormal } from './bosco.js';
 import { Urti, neighbour } from './urti.js';
 import { Operatore } from './operatore.js';
@@ -81,7 +82,13 @@ const BARK = [
   { tile: 1.0, tileV: 1.0, relief: 0.011, ring: 0.013, inner: [172, 118, 80], chip: 0.014 },
   { tile: 1.0, tileV: 1.0, relief: 0.008, ring: 0.010, inner: [205, 186, 142], chip: 0.010 },
   { tile: 1.0, tileV: 1.6, relief: 0.002, ring: 0.006, inner: [178, 98, 62], chip: 0.006 },
-  { tile: 1.1, tileV: 2.2, relief: 0.003, ring: 0.006, inner: [202, 182, 132], chip: 0.005 }
+  { tile: 1.1, tileV: 2.2, relief: 0.003, ring: 0.006, inner: [202, 182, 132], chip: 0.005 },
+  // betulla, larice, acero di monte, robinia: foto CC0 di tronchi di quelle specie (iNaturalist), srotolate e cucite; rilievo ricavato dalla
+  // foto (scripts/cortecce_foto.py). Spessore, colori interni e schegge: stime
+  { tile: 0.8, tileV: 0.67, relief: 0.0045, ring: 0.008, inner: [188, 122, 80], chip: 0.008 },
+  { tile: 0.715, tileV: 0.521, relief: 0.010, ring: 0.018, inner: [178, 96, 70], chip: 0.014 },
+  { tile: 0.48, tileV: 1.191, relief: 0.003, ring: 0.007, inner: [206, 170, 124], chip: 0.007 },
+  { tile: 0.738, tileV: 0.718, relief: 0.014, ring: 0.016, inner: [192, 164, 108], chip: 0.016 }
 ];
 // ripetizioni intere attorno al tronco: la foto si allarga o si stringe un po' ma non resta la riga di giunzione
 const barkRep = (k, r) => Math.max(1, Math.round(2 * Math.PI * r / BARK[k].tile));
@@ -412,7 +419,11 @@ const BARK_LOOK = [
   { lichen: 0.2, moss: 0.2, bright: [1, 1, 1] },
   { lichen: 0.25, moss: 0.12, bright: [1, 1, 1] },
   { lichen: 0.12, moss: 0.05, bright: [1, 1, 1], normal: 0.8 },
-  { lichen: 0.05, moss: 0.04, bright: [1, 1, 1], normal: 0.7, up: [1.2, 1.2, 1.08, 0.25] }
+  { lichen: 0.05, moss: 0.04, bright: [1, 1, 1], normal: 0.7, up: [1.2, 1.2, 1.08, 0.25] },
+  { lichen: 0.1, moss: 0.06, bright: [1, 1, 1], up: [1.3, 1.32, 1.36, 0.16] },
+  { lichen: 0.35, moss: 0.12, bright: [1, 1, 1], resin: 0.6 },
+  { lichen: 0.35, moss: 0.2, bright: [1, 1, 1] },
+  { lichen: 0.25, moss: 0.12, bright: [1, 1, 1] }
 ];
 let upU = { value: new THREE.Vector4(1, 1, 1, 99) };
 // scheggiature: dove la catena è uscita dalla corteccia, a chiazze irregolari, la corteccia manca e si vede quella interna
@@ -759,7 +770,11 @@ const KNOTS = [
   { every: 1.0, r: [0.012, 0.024], h: [0.005, 0.01] },
   { every: 1.2, r: [0.01, 0.02], h: [0.004, 0.008] },
   { every: 1.0, r: [0.01, 0.02], h: [0.004, 0.008] },
-  { every: 1.2, r: [0.012, 0.024], h: [0.002, 0.005] }
+  { every: 1.2, r: [0.012, 0.024], h: [0.002, 0.005] },
+  { every: 0.9, r: [0.008, 0.018], h: [0.002, 0.005] },
+  { every: 0.4, r: [0.008, 0.017], h: [0.003, 0.008] },
+  { every: 1.1, r: [0.010, 0.022], h: [0.003, 0.007] },
+  { every: 1.1, r: [0.010, 0.022], h: [0.004, 0.010] }
 ];
 function makeKnots(k, z0, z1, R) {
   const K = KNOTS[k], out = [], u = (a) => a[0] + (a[1] - a[0]) * R(), L = z1 - z0;
@@ -1080,7 +1095,7 @@ function strike(kind, spots, hit, more) {
 const piantaCade = () => ({ asse: lav.x.axis, h0: tree.hb, H: TREE.H, r: trunkR, chioma: crownL, c0: TREE.crown0 });
 function urtoUomo(dt) {
   if (!tree || !lav || !['cerniera', 'libera', 'spacco', 'sedia'].includes(tree.phase)) { if (!uomo) passag.P = null; return; }
-  const o = piantaCade(); passag.segui(dt, o); if (uomo || !oper.on || !oper.live || !oper.H.Pelvis) return; const u = passag.tocca(oper, o); if (u) colpisci(u);
+  const o = piantaCade(); passag.segui(dt, o); if (bosco && passag.P) bosco.sotto.schiaccia(passag.P, o, (x, z) => bosco.back(x, z), bosco.active); if (uomo || !oper.on || !oper.live || !oper.H.Pelvis) return; const u = passag.tocca(oper, o); if (u) colpisci(u);
 }
 function colpisci(u) {
   const T = tree, D = new THREE.Vector3(T.d[0], 0, -T.d[1]), P = oper.H.Pelvis, v0 = flee ? [flee.w[0] * flee.v, flee.w[1] * flee.v] : [0, 0], L = new THREE.Vector3().subVectors(P, u.da).setY(0); L.addScaledVector(D, -L.dot(D));
@@ -1513,13 +1528,13 @@ function forest() {
   if (foot) foot.visible = LOG.vertical;
   if (!LOG.vertical) { showWood(false); return; }
   if (!bosco) {
-    bosco = new Bosco({ tex, mobile, rand, bark: (k) => ({ map: tex1(`tex/${NAMES[k]}_col.jpg`, true), normalMap: tex1(`tex/${NAMES[k]}_nor.jpg`), roughnessMap: tex1(`tex/${NAMES[k]}_rgh.jpg`), aoMap: tex1(`tex/${NAMES[k]}_ao.jpg`),
-      normalScale: barkMat[k].normalScale, color: barkMat[k].color }), look: (k) => BARK_LOOK[k], rep: barkRep, tileV: (k) => BARK[k].tileV, relief: (k) => BARK[k].relief, disp: sampleDisp, car: (k, r, seme) => charOf(k, r, seme, ...TREE_Z, true), vicina: nearTree });
+    bosco = new Bosco({ tex, mobile, rand, bark: (k) => ({ map: tex1(`tex/${NAMES[k]}_lc.webp`, true), normalMap: tex1(`tex/${NAMES[k]}_ln.webp`),
+      normalScale: new THREE.Vector2(1, 1).multiplyScalar(BARK_LOOK[k].normal || 1), color: new THREE.Color().setRGB(...BARK_LOOK[k].bright) }), intera, look: (k) => BARK_LOOK[k], rep: barkRep, tileV: (k) => BARK[k].tileV, relief: (k) => BARK[k].relief, disp: (k, u, v) => disp[k] ? sampleDisp(k, u, v) : 0.75, car: (k, r, seme) => charOf(k, r, seme, ...TREE_Z, true), vicina: nearTree });
     scene.add(bosco.root);
-    loadFern(tex).then((f) => { bosco.fern = f; bosco.scatter(); }).catch(() => {});
+    Promise.all([loadFern(tex).catch(() => null), caricaErbe(tex).catch(() => null)]).then(([f, e]) => { bosco.fern = f; bosco.sotto.erbe = e; bosco.scatter(); });
     plant({ kind, d: diameter, lean: leanV, seed: logShape.seme });
   }
-  Object.assign(bosco.active, { kind, d: diameter, lean: [...leanV], down: null }); bosco.ceppi(diameter >= 60); if (!bosco.oldG) bosco.fill((q) => !!barkMat[q]);
+  Object.assign(bosco.active, { kind, d: diameter, lean: [...leanV], down: null }); bosco.ceppi(diameter >= 60); usaCorteccia(kind); bosco.vecchi(leggeraOk); if (!pz) bosco.sotto.rialza(bosco.active);
   cable.visible = false;
   startScout();
   // le vicine che oscillavano tornano dritte
@@ -1528,18 +1543,30 @@ function forest() {
   frameG.add(foot = bosco.flare(kind, rad, { mat: barkMat[kind], r: (a, h) => rad * radiusAt(a, h), p: (a, h) => plates(kind, a, h), m: (a, h) => spessoreMuschio(logShape, a, h), u: barkU, v: (h) => barkV(kind, h) }, 1, 0, logShape));
   foot.castShadow = foot.receiveShadow = true; foot.renderOrder = 3;
 }
-// bosco nuovo attorno a questa pianta: la sua specie più altre due o tre
+// Le piante attorno usano cortecce leggere (~550 punti per metro, 150 KB per specie): così nel bosco ci possono stare tutte le specie insieme.
+// Quella intera serve per la pianta che si taglia e per la più vicina a chi guarda
+const leggera = [], leggere = [], leggeraOk = (k) => !!leggere[k];
+const loadLeggera = (k) => leggera[k] || (leggera[k] = Promise.all([image(`tex/${NAMES[k]}_lc.webp`), image(`tex/${NAMES[k]}_ln.webp`)]).then(() => { leggere[k] = true; }).catch((e) => { leggera[k] = null; throw e; }));
+// Una corteccia intera occupa fino a 60 MB nella scheda grafica: se ne tengono poche, le usate per ultime (le altre si ricaricano da sole se servono)
+const usoC = [];
+function usaCorteccia(k) {
+  if (usoC[0] === k) return; const i = usoC.indexOf(k); if (i > 0) usoC.splice(i, 1); usoC.unshift(k);
+  for (const q of usoC.splice(mobile ? 3 : 8)) for (const s of ['col', 'nor', 'rgh', 'ao']) { const t = treeTex.get(`tex/${NAMES[q]}_${s}.jpg`); if (t) t.dispose(); }
+}
+// chi cammina nel bosco e scosta le piante giovani: chi taglia, o chi guarda mentre sceglie la pianta
+const chiPassa = () => woodK > 0.5 ? camera.position : oper.on && oper.live && oper.H.Pelvis ? oper.H.Pelvis : null;
+// c'è la corteccia intera della specie k? Se no la chiede: la prossima volta ci sarà
+function intera(k) { if (barkMat[k]) { usaCorteccia(k); return true; } loadSpecies(k).catch(() => {}); return false; }
+// Bosco nuovo attorno a questa pianta: sette specie diverse dalla sua, più un'altra della sua e una qualsiasi. Si costruisce una pianta alla volta, dalla più vicina
 function plant(first, posto) {
-  const k = [first.kind], n = 3 + (rand() < 0.5 ? 1 : 0);
-  // per una prova (posto: dove si può mettere una vicina) bastano le specie già scaricate
-  if (posto) barkMat.forEach((m, q) => { if (m && !k.includes(q) && k.length < 4) k.push(q); });
-  else while (k.length < n) { const c = Math.floor(rand() * NAMES.length); if (!k.includes(c)) k.push(c); }
+  const k = NAMES.map((_, q) => q).filter((q) => q !== first.kind); for (let i = k.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [k[i], k[j]] = [k[j], k[i]]; }
+  k.length = 7; k.push(k[Math.floor(rand() * 7)]); k.splice(Math.floor(rand() * 9), 0, first.kind); k.unshift(first.kind);
   bosco.create(first, k, posto);
   bosco.go(bosco.trees[0]);
-  const B = bosco, trees = B.trees, ok = (q) => !!barkMat[q];
-  B.fill(ok);
-  // le altre specie arrivano un po' alla volta, mentre si lavora
-  (async () => { for (const q of k) { if (ok(q)) continue; try { await loadSpecies(q); } catch { continue; } if (B.trees === trees) B.fill(ok); } })();
+  const B = bosco, trees = B.trees, ordine = [...new Set([...trees].sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)).map((t) => t.kind))];
+  // intanto lo schermo si vela, così non si vedono le piante comparire
+  const velo = $('#fade').classList; if (!posto) velo.add('on'); const via = setTimeout(() => velo.remove('on'), 7000);
+  (async () => { for (const q of ordine) { try { await loadLeggera(q); } catch { continue; } if (B.trees !== trees) return; B.fill((w) => w === q); await new Promise((ok) => setTimeout(ok)); } clearTimeout(via); if (!moving) velo.remove('on'); })();
 }
 const leanOf = (t) => Math.hypot(...t.lean) * 180 / Math.PI;
 // valore di LATO dalla parte in cui pende la pianta che si taglia
@@ -1668,7 +1695,7 @@ async function goTree(t) {
   showWood(false); woodK = 0;
   reset();
   $('#leanOwn').hidden = false; $('#leanOwn').textContent = leanOf(t) < 1.5 ? 'Quasi dritta' : 'Sua: ' + Math.round(leanOf(t)) + '\u00B0'; $('#lean').selectedIndex = 4;
-  bosco.fill((q) => !!barkMat[q]);
+  bosco.fill(leggeraOk);
   hintHold = 0; status(leanText() + pathText());
   $('#fade').classList.remove('on');
   moving = false;
@@ -1962,13 +1989,14 @@ function woodUniforms() {
   knotGrid(logShape, knotU);
   // legno dei nodi: quello della testata vecchia, più scuro e ingrigito
   // il legno dei rami è più denso e resinoso: bruno-rossiccio scuro
+  HINGE = cernieraDi(kind);
   barkCols(barkMat[kind], kind);
   { const w = woodColor(kind); kerfFloorMat.color.setRGB(w.r * 0.90, w.g * 0.79, w.b * 0.66); gradinoMat.color.setRGB(w.r * 0.86, w.g * 0.74, w.b * 0.60); }
   // la segatura delle altre specie ha il colore del loro legno in proporzione a quella d'abete
   dust.reset(dust.wood = chipTintOf(kind));
   // trucioli di corteccia: la corteccia è circa 2·spessore/raggio della sezione
   dust.barkFrac = clamp2(2 * BARK[kind].ring / rad, 0, 0.3);
-  dust.barkCol.setRGB(...[[0.13, 0.085, 0.055], [0.11, 0.105, 0.095], [0.075, 0.058, 0.04], [0.14, 0.075, 0.045], [0.11, 0.085, 0.06], [0.17, 0.15, 0.11], [0.1, 0.07, 0.05], [0.24, 0.22, 0.18]][kind]);
+  dust.barkCol.setRGB(...[[0.13, 0.085, 0.055], [0.11, 0.105, 0.095], [0.075, 0.058, 0.04], [0.14, 0.075, 0.045], [0.11, 0.085, 0.06], [0.17, 0.15, 0.11], [0.1, 0.07, 0.05], [0.24, 0.22, 0.18], [0.3, 0.25, 0.2], [0.14, 0.09, 0.065], [0.16, 0.14, 0.12], [0.12, 0.105, 0.085]][kind]);
 }
 // comandi e sfondo secondo la scena
 function sceneUi() {
@@ -2549,7 +2577,7 @@ function sraFrame(dt, now) {
   dust.step(dt, { log: { cy, r: R, z0: LOG.start, z1: LOG.end, zCut: 9, zc: 0, sl: 0 }, body: oper.solid(), saw: { x: 0, y: -9, z: 0, a: 0, l: 1, box: SAW_BOX } });
   barG.updateWorldMatrix(true, false); fumo.tick(dt, barG.matrixWorld, MOTO[motoId], rig.ne, rig.thEff || 0, smokeOut, [cy, R, false, LOG.start, LOG.end]); updateAudio(dt); trembling(dt);
   { const w = oper.on && oper.wrist ? oper.wrist.R : saw.position; haptics.update(dt, rig.ne, rig.Te || 0, rig.off || S.gt && S.gt.out && !['cammina', 'posaS'].includes(gtro.ph) ? -2 : rig.brake ? -1 : rig.ne < 4200 ? 0 : rig.contact ? 2 : 1, w.x + w.z, w.y, now); if (!rig.contact && !rig.brake) haptics.aBody = Math.min(haptics.aBody, 6); }
-  bosco.tick(Math.min(dt, 0.05)); sraDati(dt, gas); sraVista(dt); if (sra) sraSegni(dt); bosco.near(camera.position); if (window.__blind) return;
+  bosco.tick(Math.min(dt, 0.05), chiPassa()); sraDati(dt, gas); sraVista(dt); if (sra) sraSegni(dt); bosco.near(camera.position); if (window.__blind) return;
   sawShadow(); if (shadowMoved(dt)) renderContactShadow(); camera.updateMatrixWorld(); dust.light(camera, renderer.domElement.height); renderer.render(scene, camera);
 }
 // rami a terra sotto i piedi: quota della suola, e quanto alzare il piede per passarci sopra
@@ -3359,7 +3387,11 @@ const latOf = () => fianco * (lat0() + (versoFuori() > 0 ? 0 : SAW.barH * Math.c
 function fiancoTick() { if (rig.inLog() || rig.touch) return; const l = lat0() + SAW.barH / 2 * Math.cos(rig.phi); if (Math.abs(l) > 0.55 * rad && Math.sign(l) !== fianco) { fianco = Math.sign(l); fondoTick(); $('#inc').value = Math.round(incTarget * DEG) * fianco; } }
 const notchOf = () => rig.voids[rig.voids.length - 1] || null;
 // Profondità della tacca: 1/5 del diametro (linee guida della Provincia di Bolzano); cerniera: 1/10 (OSHA)
-const NOTCH = 0.2, HINGE = 0.1, INC0 = 60 * Math.PI / 180;
+const NOTCH = 0.2, INC0 = 60 * Math.PI / 180;
+// Cerniera da lasciare, in diametri: un decimo. Nel legno verde molto più forte degli altri (robinia) una cerniera così terrebbe su la pianta anche coi cunei:
+// si lascia più sottile, quanto basta per reggere come in un frassino
+let HINGE = 0.1;
+const cernieraDi = (k) => 0.1 * Math.min(1, Math.sqrt(27.5e6 / species[k].sc));
 const baseCut = () => { const d = sideDir(); return rig.cuts.find((c) => !c.tilted && c.cutIn > 0 && Math.abs(c.z - zTarget) < 0.013 && !rig.voids.some((v) => v.d[0] * d[0] + v.d[1] * d[1] > 0.7)); };
 // Il piano inclinato passa per il fondo del taglio in piano (o, se non c'è ancora, per la profondità consigliata), alla
 // quota ALTEZZA: girando la barra i due tagli si incontrano lì
@@ -3590,7 +3622,7 @@ function drawNear(T, dt) {
       bosco.litter(p[0] + bosco.active.x, p[2], bosco.active.z - p[1], t ? t.kind : kind, b.L);
     } else if (e === 'urto') { thud(Math.min(2, k / 2500)); crack(0.5, 500); haptics.aBody = 25; }
     else if (e === 'cima') crack(0.7, 1300);
-    else if (e === 'sradica') { crack(1.2, 260); boom(0.5); bosco.plate(N.tree, N.e); doneMsg = SPECIE[N.tree.kind] + ' vicino investito: le radici cedono'; status(doneMsg); hintHold = 2; }
+    else if (e === 'sradica') { crack(1.2, 260); boom(0.5); bosco.plate(N.tree, N.e); doneMsg = SPECIE[N.tree.kind] + (/a$/.test(SPECIE[N.tree.kind]) ? ' vicina investita' : ' vicino investito') + ': le radici cedono'; status(doneMsg); hintHold = 2; }
     else if (e === 'terra2') { boom(Math.min(1.4, k / 4)); haptics.aBody = 40; }
   }
   U.events.length = 0;
@@ -4140,6 +4172,10 @@ function viaLibera(dt, u) {
   if (Math.abs(wrapA(a - psiTarget)) > 1e-3) { psiTarget = a; $('#psi').value = scout.best.a; $('#sideLbl').textContent = scout.best.a + '\u00B0'; doneMsg = 'Via libera a ATTORNO ' + scout.best.a + '\u00B0: ci va e la fa cadere di l\u00E0'; status(doneMsg); hintHold = 4; }
   return aspetta();
 }
+// Legno duro (robinia) e catena a tutto gas: la catena tira i ramponi sul fusto con 100 N e l'attrito regge tutta la spinta di lato. Se il taglio non va
+// più avanti chi taglia trattiene quella trazione (u.tira) finché i ramponi si staccano, e riprende
+let fermoT = 0, fermoP = 0;
+function trattiene(dt) { const p = rig.slot ? rig.slot.cutIn : 0; if (!rig.bodyT || p < fermoP || p > fermoP + 30) { fermoP = p; fermoT = 0; } else fermoT += dt; return fermoT > 0.8; }
 function treeAuto(dt, u) {
   if (!step3 && viaLibera(dt, u)) return;
   if (!step3 && fianco < 0 && !grossa()) fianco = 1;
@@ -4171,7 +4207,7 @@ function treeAuto(dt, u) {
   const cutDown = () => {
     autoPush = aOrecchio();
     // con i ramponi appoggiati si tiene un po' indietro la motosega, altrimenti l'attrito sulla corteccia regge la spinta
-    u.jx = rig.bodyT > 0 ? -0.4 : 0;
+    u.jx = rig.bodyT > 0 ? -0.4 : 0; u.tira = trattiene(dt);
     u.jy = rig.v > 0.85 * SAW.vMax || rig.contact ? -autoPush : 0;
   };
   if (step3 === 'sotto') { if (ready2(0)) { if (lat <= tn) step3 = 'sopra'; else cutDown(); } }
@@ -5005,7 +5041,7 @@ function treeHint() {
   if (h != null && auto && (step3 === 'punta' || step3 === 'punta2')) return 'Taglio di punta dietro la cerniera: entra piano, con la parte bassa del puntale' + push;
   if (h != null && auto && (step3 === 'verso' || step3 === 'lembo')) return step3 === 'verso' ? 'Taglio verso dietro: resta un lembo di ' + Math.round(tree.strapA * 1e4) + ' cm\u00B2 che tiene la pianta' : 'Taglio il lembo da dietro \u00B7 cerniera ' + cm(h) + push;
   if (h != null && grossa() && !auto && h < 2 * rad * HINGE * 1.06 && h > 2 * rad * HINGE * 0.9) { const m = mancaP(); if (m && m.la) return 'Cerniera giusta qui: un cuneo dietro, poi LATO, Passa di l\u00E0'; }
-  if (h != null) return h < 2 * rad * HINGE * 0.98 ? 'Cerniera di soli ' + cm(h) + ': fermati, va lasciato 1/10 del diametro (' + cm(2 * rad * HINGE) + ')' : 'Cerniera ' + cm(h) + ', fermati a ' + cm(2 * rad * HINGE) + push;
+  if (h != null) return h < 2 * rad * HINGE * 0.98 ? 'Cerniera di soli ' + cm(h) + ': fermati, va lasciato 1/' + Math.round(1 / HINGE) + ' del diametro (' + cm(2 * rad * HINGE) + ')' : 'Cerniera ' + cm(h) + ', fermati a ' + cm(2 * rad * HINGE) + push;
   const dep = rad - latOf(), fondo = Math.max(2 * rad * NOTCH, rad - pivotT); if (grossa() && !auto && dep >= fondo - 0.002 && dep < rad) {
     if (dep > fondo + 0.02) return 'Fermati: ' + cm(dep) + ', la tacca \u00E8 gi\u00E0 troppo profonda';
     const m = mancaP(); if (m && m.la) return 'Basta cos\u00EC, la barra non arriva oltre' + LA; if (m && m.k === 'piano') return 'Basta cos\u00EC: ' + mezzo(); if (!m && baseCut() && rig.slot && !rig.slot.tilted && !notchOf()) return 'Tacca tagliata: esci, il cuneo si stacca o toglilo tu';}
@@ -5878,8 +5914,8 @@ function step(now) {
     showDepth();
   } else if (count !== rig.cuts.length || rig.cuts.some((c) => c.due && !c.dueOk && (c.dueOk = true))) buildLog();
   updateKerfs(dt);
-  if (LOG.vertical) { notchTick(dt); treeTick(dt); if (stumps.length) stumpTick(dt); } lav.tick(dt); gara.tick(dt); for (let i = lav.win.rush(); i > 1; i--) { treeTick(dt); lav.win.tick(dt); } if (LOG.vertical) { if (bosco) { bosco.tick(Math.min(dt, 0.05)); scoutTick(); } }
-  if (pz) { pzTick(dt); bosco.tick(Math.min(dt, 0.05)); }
+  if (LOG.vertical) { notchTick(dt); treeTick(dt); if (stumps.length) stumpTick(dt); } lav.tick(dt); gara.tick(dt); for (let i = lav.win.rush(); i > 1; i--) { treeTick(dt); lav.win.tick(dt); } if (LOG.vertical) { if (bosco) { bosco.tick(Math.min(dt, 0.05), chiPassa()); scoutTick(); } }
+  if (pz) { pzTick(dt); bosco.tick(Math.min(dt, 0.05), chiPassa()); }
   stepSlide(dt); frenoTick(dt);
   // taglio automatico: se di punta parte lo stesso un contraccolpo, si sblocca il freno, si esce e si rientra
   const riprova = rig.brake && !rig.brakeM && auto && (step3 === 'punta' || step3 === 'punta2') && autoRetry < 3;
@@ -6121,6 +6157,8 @@ function step(now) {
 
 // ---------------------------------------------------------------- avvio
 const saved = window.claude?.hot?.data ?? {};
+// a pagina pronta le cortecce leggere del bosco si scaricano con calma: quando lo si apre ci sono già
+manager.onLoad = () => { if (manager.fatto) return; manager.fatto = true; setTimeout(async () => { for (let k = 0; k < NAMES.length; k++) await loadLeggera(k).catch(() => {}); }, 1500); };
 Promise.all([loadSpecies(0), loadSpecies(saved.kind || 0), moto.pronta]).then(() => {
   buildSawbuck();
   buildSleepers();

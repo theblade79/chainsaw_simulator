@@ -18,6 +18,11 @@ SP={'abete':dict(n=62,sap=L(224,195,153),tardo=(.46,.30),tinta=(.80,.62,.42),umi
  'castagno':dict(n=44,sap=L(219,196,155),cuore=.93,heart=L(192,155,113),morbido=.007,tardo=(.06,.4),tinta=(.9,.82,.7),pori=.42,raggi=.0,umido=.05),
  'frassino':dict(n=50,sap=L(230,210,175),cuore=.36,heart=L(216,190,150),morbido=.05,tardo=(.07,.4),tinta=(.9,.82,.68),pori=.34,raggi=.0,umido=.05),
  'ciliegio':dict(n=48,sap=L(229,194,153),cuore=.78,heart=L(205,156,119),morbido=.010,tardo=(.20,.2),tinta=(.84,.7,.56),raggi=.08,umido=.05),
+ # aggiunte il 31/12: betulla chiara e uniforme, larice col durame rosso-bruno e il legno tardivo marcato, acero quasi bianco, robinia col durame giallo-verde e l'alburno sottile
+ 'betulla':dict(n=56,sap=L(228,200,162),tardo=(.12,.14),tinta=(.86,.73,.6),raggi=.05,umido=.08),
+ 'larice':dict(n=64,sap=L(228,200,150),cuore=.86,heart=L(213,167,129),morbido=.009,tardo=(.46,.34),tinta=(.80,.58,.40),umido=.07),
+ 'acero':dict(n=52,sap=L(233,212,178),tardo=(.13,.13),tinta=(.86,.76,.64),raggi=.10,umido=.07),
+ 'robinia':dict(n=40,sap=L(230,214,173),cuore=.92,heart=L(192,168,124),morbido=.007,tardo=(.07,.4),tinta=(.9,.82,.68),pori=.42,raggi=.05,umido=.04),
  'platano':dict(n=54,sap=L(225,189,153),cuore=.62,heart=L(212,170,135),morbido=.09,tardo=(.14,.16),tinta=(.86,.74,.62),raggi=.26,umido=.05)}
 def rumore(shape,s,rng,wrap=False):
     n=G(rng.standard_normal(shape),s,mode='wrap' if wrap else 'reflect'); return n/n.std()
