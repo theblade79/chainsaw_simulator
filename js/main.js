@@ -3934,8 +3934,10 @@ function cernieraP() {
   const v = notchOf(), s = tree && tree.cut; if (!v || !s || s.tilted) return tree ? tree.t : null; if (cernK.s === s && fresco(cernK, cernK.ver === s.ver)) return cernK.h; const q = strisce(s, [-v.d[0], -v.d[1]]); Object.assign(cernK, { s, ver: s.ver, h: q.n > 1 ? q.t + v.t0 : tree.t }); return cernK.h;
 }
 const obliK = { ver: -1, s: null, g: null };
-function obliquoP() { const s = rig.slot; if (obliK.s === s && fresco(obliK, obliK.ver === s.ver)) return obliK.g; const q = strisce(s, sideDir()); Object.assign(obliK, { s, ver: s.ver, g: q.n > 1 ? Math.max(0, q.t - pivotT) : null }); return obliK.g; }
-const LA = ': esci, poi LATO, Altro lato', MEZZO = 'In mezzo resta legno: avanti, coi ramponi contro il fusto';
+function obliquoP() { const s = rig.slot; if (obliK.s === s && fresco(obliK, obliK.ver === s.ver)) return obliK.g; const q = strisce(s, sideDir()); Object.assign(obliK, { s, ver: s.ver, g: q.n > 1 ? q.t - pivotT : null }); return obliK.g; }
+const LA = ': esci, poi LATO, Altro lato', MEZZO = 'in mezzo resta legno, avanti coi ramponi';
+// spingendo di lato la punta resta indietro rispetto al corpo macchina: finché non la si gira il taglio lì è meno profondo
+const puntaDietro = () => versoFuori() * Math.sin(wrapA(rig.a - LOG.psi)) * SAW.noseX * Math.abs(Math.cos(rig.phi)), mezzo = () => puntaDietro() > 0.015 ? 'la punta \u00E8 indietro, girala verso il fusto' : MEZZO;
 // parte della corteccia che da qui la barra non raggiunge e che è ancora da tagliare, per la riga in due colori
 const arcoK = { k: '', a: null };
 function arcoP() {
@@ -4602,7 +4604,7 @@ function treeHint() {
   if (tools.busy) return toolHint();
   const push = ' \u00B7 spinta ' + Math.round(rig.push / 5) * 5 + ' N', cm = (v) => decimal(Math.max(0, v) * 100) + ' cm';
   if (rig.slot && rig.slot.tilted) {
-    let g = rig.gap; if (g != null && grossa()) { g = obliquoP(); if (g != null && g < 0.004 && !auto) { const m = mancaP(); if (!m || m.la || m.k === 'piano') return 'Inclinato fatto: esci' + (!m ? ', il cuneo si stacca o toglilo tu' : m.la ? ', poi LATO, Altro lato' : ' e riporta INCLINA in piano'); return MEZZO; } } // quanto manca dove la barra arriva, non all'altro capo
+    let g = rig.gap; if (g != null && grossa()) { g = obliquoP(); if (g != null && g < -0.012 && !auto) return 'Fermati: l\u2019inclinato \u00E8 gi\u00E0 oltre il fondo'; if (g != null && g < 0.004 && !auto) { const m = mancaP(); if (!m || m.la || m.k === 'piano') return 'Inclinato fatto: esci' + (!m ? ', il cuneo si stacca o toglilo tu' : m.la ? ', poi LATO, Altro lato' : ' e riporta INCLINA in piano'); return 'Basta cos\u00EC: ' + mezzo(); } } // quanto manca dove la barra arriva, non all'altro capo
     return g != null ? 'Taglio inclinato: mancano ' + cm(g) + push : 'Taglio inclinato' + push;
   }
   if (tree && tree.phase !== 'su') return doneMsg;
@@ -4611,8 +4613,11 @@ function treeHint() {
   if (h != null && auto && (step3 === 'verso' || step3 === 'lembo')) return step3 === 'verso' ? 'Taglio verso dietro: resta un lembo di ' + Math.round(tree.strapA * 1e4) + ' cm\u00B2 che tiene la pianta' : 'Taglio il lembo da dietro \u00B7 cerniera ' + cm(h) + push;
   if (h != null && grossa() && !auto && h < 2 * rad * HINGE * 1.06 && h > 2 * rad * HINGE * 0.9) { const m = mancaP(); if (m && m.la) return 'Cerniera giusta qui: un cuneo dietro, poi LATO, Altro lato'; }
   if (h != null) return h < 2 * rad * HINGE * 0.98 ? 'Cerniera di soli ' + cm(h) + ': fermati, va lasciato 1/10 del diametro (' + cm(2 * rad * HINGE) + ')' : 'Cerniera ' + cm(h) + ', fermati a ' + cm(2 * rad * HINGE) + push;
-  const dep = rad - latOf(); if (dep >= 2 * rad * NOTCH - 0.002 && grossa() && !auto) { const m = mancaP(); if (m && m.la) return 'Qui la barra non arriva oltre' + LA; if (m && m.k === 'piano') return MEZZO; if (!m && baseCut() && rig.slot && !rig.slot.tilted && !notchOf()) return 'Tacca tagliata: esci, il cuneo si stacca o toglilo tu';}
-  return dep >= 2 * rad * NOTCH - 0.002 && dep < rad ? 'Tacca profonda ' + cm(dep) + ': basta cos\u00EC (1/5 del diametro). Togli la barra e porta INCLINA a 60\u00B0' : 'Tacca: ' + cm(dep) + ' di ' + cm(2 * rad * NOTCH) + push;
+  const dep = rad - latOf(), fondo = Math.max(2 * rad * NOTCH, rad - pivotT); if (grossa() && !auto && dep >= fondo - 0.002 && dep < rad) {
+    if (dep > fondo + 0.02) return 'Fermati: ' + cm(dep) + ', la tacca \u00E8 gi\u00E0 troppo profonda';
+    const m = mancaP(); if (m && m.la) return 'Basta cos\u00EC, la barra non arriva oltre' + LA; if (m && m.k === 'piano') return 'Basta cos\u00EC: ' + mezzo(); if (!m && baseCut() && rig.slot && !rig.slot.tilted && !notchOf()) return 'Tacca tagliata: esci, il cuneo si stacca o toglilo tu';}
+  const mira = grossa() ? fondo : 2 * rad * NOTCH, fatto = grossa() && rig.cuts.some((c) => c.tilted && c.cutIn > 0 && !rig.voids.some((v) => v.a === c || v.b === c));
+  return dep >= mira - 0.002 && dep < rad ? 'Tacca profonda ' + cm(dep) + ': basta cos\u00EC' + (fatto ? ', togli la barra' : ' (1/5 del diametro). Togli la barra e porta INCLINA a 60\u00B0') : 'Tacca: ' + cm(dep) + ' di ' + cm(mira) + push;
 }
 function nextHint() {
   if (tools.busy) return toolHint();
