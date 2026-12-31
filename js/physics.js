@@ -547,7 +547,7 @@ export class Saw {
     this.hc = 2 * this.G / this.N;
     // posa: ramponi (origine del sistema della motosega) in (x, y) dal centro della sezione, barra inclinata di a
     // ramponi a 4 cm dal tronco, o meno se la barra passa appena dall'altra parte
-    this.gapX = clamp(SAW.noseX + SAW.noseR - 2 * Math.max(rMax, this.r) - 0.015, 0.008, 0.04);
+    this.gapX = this.lontana(Math.max(rMax, this.r));
     this.x = -this.r - this.gapX;
     this.y = this.r + 0.035;
     this.a = 0;
@@ -572,10 +572,14 @@ export class Saw {
     this.kerf = 0;
     this.extraF = 0;
     this.chips = new Map();
-    this.W = SAMPLES.map(() => ({ x: 0, y: 0, nx: 0, ny: 0, tx: 0, ty: 0, con: false, act: false, un: 0, h: 1 }));
+    this.punti();
     this.q = [0, 0, 0];
     this.lastOverlap = 0;
   }
+  lontana(r = this.r) { return clamp(SAW.noseX + SAW.noseR - 2 * r - 0.015, 0.008, 0.04); }
+  punti() { this.W = SAMPLES.map(() => ({ x: 0, y: 0, nx: 0, ny: 0, tx: 0, ty: 0, con: false, act: false, un: 0, h: 1 })); }
+  // un'altra motosega in mano: stesso tronco, stessi tagli
+  cambia() { this.punti(); this.gapX = this.lontana(); this.v = this.Fc = this.kd = this.kw = this.a = this.st = 0; this.A = null; this.q = [0, 0, 0]; this.contact = this.touch = this.stuck = this.brake = false; this.x = -this.r - this.gapX; this.y = this.r + 0.09; }
   get speed() {
     return this.v / SAW.vMax;
   }

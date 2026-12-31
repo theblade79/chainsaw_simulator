@@ -11,7 +11,7 @@ import { Avviamento } from './avviamento.js';
 import { SCINTILLA } from './cordino.js';
 import { Freno } from './freno.js';
 import { Crollo } from './crollo.js';
-import { noiseTile, VN_GLSL, VN_NZ, FBM_NZ, skyTurn } from './luce.js';
+import { noiseTile, VN_GLSL, VN_NZ, FBM_NZ, skyTurn, luceFoglie } from './luce.js';
 import { TreeFall, section, sweep } from './fall.js';
 import { Haptics, Gyro, framed, vibraMoto } from './sensori.js';
 import { SHAPE, heightOf, trunkAt, crownAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor, breakBranch, dropBranch, takeBranches } from './chioma.js';
@@ -29,6 +29,10 @@ import { Prove } from './prove.js';
 import { Tiro } from './tiro.js';
 import { Prova } from './prova.js';
 import { Affilatura } from './affila.js';
+import { Ramo, raggiRami, pendenza, curva } from './rami.js';
+import { Sramatura, ZONE } from './srama.js';
+import { Rami3D, colletto } from './rami3d.js';
+import { Corpo, giro as sraGiro } from './srama-corpo.js';
 import { Filo, R0 as FILO0 } from './filo.js';
 import { carattere, pronta, forma, collare, monconi, disegna, libera, altezza, spessoreMuschio, conCorteccia, newCarU, contorno, durezza, metti, dado, CAR_PARS, CAR_BASE, CAR_NODO, CAR_SOPRA, CAR_SPEC, carNorm, fotoU, setAniso as carAniso } from './carattere.js';
 import { CODICE, INTERO2, SCARTO_GLSL, orlo, corone, ritaglia, bordo as bordoGr, strisce as strisceGr, geo as geoGr } from './scarto.js';
@@ -1426,12 +1430,7 @@ function flexible(m, needles, bend = 0) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.lag = LU;
     sh.uniforms.leanU = MU.leanU;
-    // aghi e foglie: la luce entra nella chioma da fuori e da sopra, non secondo il verso della singola carta
-    if (needles) {
-      sh.vertexShader = sh.vertexShader.replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>
-  transformedNormal = normalize(normalMatrix * normalize(vec3(normalize(instanceMatrix[3].xy + 1e-4) * 0.75, 0.65) + 0.35 * normalize((instanceMatrix * vec4(objectNormal, 0.0)).xyz)));`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
-    }
+    if (needles) luceFoglie(sh); // la luce entra nella chioma da fuori e da sopra, non secondo il verso della singola carta
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 lag;' + SWEEP_GLSL)
       .replace('#include <project_vertex>', `vec4 lp = instanceMatrix * vec4(transformed, 1.0), wp;
   lp.z -= ${bend.toFixed(3)} * length(instanceMatrix[0].xyz) * position.x * (1.0 - position.x);
@@ -1459,7 +1458,7 @@ function buildTree() {
   trunk.renderOrder = 3;
   treeG.add(trunk, stubMesh(P, flexible(new THREE.MeshStandardMaterial({ color: 0x8a7862, roughness: 0.95 }))),
     branchMesh(P, flexible(new THREE.MeshPhysicalMaterial({ color: branchColor(kind), roughness: 1, specularIntensity: 0.3 }), false, flat ? 0 : 0.45)),
-    cardMesh(P, flexible(new THREE.MeshPhysicalMaterial({ map: sprayTexture(kind), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1, specularIntensity: 0 }), true)));
+    cardMesh(P, flexible(new THREE.MeshBasicMaterial({ map: sprayTexture(kind), alphaTest: 0.42, side: THREE.DoubleSide }), true)));
   for (const m of treeG.children) if (m !== trunk) m.frustumCulled = false;
 }
 // ---------------------------------------------------------------- bosco: piante attorno fra cui scegliere (bosco.js)
@@ -1940,14 +1939,14 @@ function sceneUi() {
   $('#stickL').previousElementSibling.textContent = 'MUOVI \u00B7 GAS';
   { const st = sticks.stickR; st.vert = !V; st.horz = V; st.el.classList.toggle('vert', !V); st.el.classList.toggle('horz', V); quarter = 0; }
   $('#scene').textContent = { terra: 'Tronco a terra', cavalletto: 'Tronco sul cavalletto', pianta: 'Pianta in piedi', pezzi: 'Pianta abbattuta' }[sceneName];
-  tabText(); motoUi(); latoUi(true);
+  tabText(); motoUi(); latoUi(true); sraUi();
 }
 let viewScene = '';
 function reset() {
   if (gara && gara.p && !gara.caricando) gara.leave(); // cambiando pianta o scena la prova finisce
   // si ricomincia da capo: anche la pianta fatta a pezzi torna in piedi
   if (pz) {
-    const t = pz.t; for (const o of [pz.crown, pz.butt]) { o.removeFromParent(); o.traverse((m) => { if (m.geometry) m.geometry.dispose(); if (m.isInstancedMesh) m.dispose(); }); }
+    const t = pz.t; sraVia(); for (const o of [pz.crown, pz.butt, pz.terra]) { o.removeFromParent(); o.traverse((m) => { if (m.geometry) m.geometry.dispose(); if (m.isInstancedMesh) m.dispose(); }); }
     for (const m of pz.patches) m.removeFromParent();
     bosco.drop(t); t.state = 'su'; t.logs = null; pz = null; maskU.fell.value.set(0, 0, 0, 0);
     if (sceneName === 'pezzi') { sceneName = 'pianta'; zTarget = 0.4; }
@@ -2025,7 +2024,7 @@ function pzProf(k) {
 function pzSide(z0, z1, oz, cuts = [], [o0, o1] = []) {
   const N = mobile ? 96 : 160, k = kind, rows = [], pos = [], uv = [], lz = [], ix = [];
   // rilievo fitto vicino alla motosega, più rado lontano (lì basta la foto)
-  for (let z = z0; z < z1 - 1e-6; z += Math.min(z1 - z, Math.abs(z - zTarget) < 0.75 ? (mobile ? 0.014 : 0.01) : 0.07)) rows.push(z);
+  for (let z = z0; z < z1 - 1e-6; z += Math.min(z1 - z, sra ? 0.055 : Math.abs(z - zTarget) < 0.75 ? (mobile ? 0.014 : 0.01) : 0.07)) rows.push(z);
   rows.push(z1);
   rows.forEach((z, j) => {
     const h = pzH(z), r0 = trunkR(clamp2(h, 0, TREE.H)), v = barkV(k, h), n = nearCut(cuts, 0, 0, z - logOff);
@@ -2098,13 +2097,13 @@ function pzPlace(dt) {
     g.position.y = g.userData.y == null || !dt ? t : g.position.y + (t - g.position.y) * k; g.userData.y = 1;
     if (q.z0 < pz.zC && q.z1 > pz.zC) pz.crown.position.y = g.position.y;
   }
-  pz.crown.position.z = logOff;
+  pz.crown.position.z = pz.terra.position.z = logOff;
 }
 const barOut = () => !rig.inLog() && !rig.touch;
 function pzTick(dt) {
   if (barOut()) rig.setR(pzR(clamp2(rig.z, LOG.start, LOG.end)));
   pzPlace(dt);
-  pzLimb();
+  pzLimb(); sraRami(dt);
   if (rig.soil && rig.v > 6) { pz.soil += dt; if (pz.soil > 0.35 && hintHold <= 0) { doneMsg = 'La catena tocca terra e perde il filo (' + filoPc() + '%): fermati prima e finisci dall\u2019alto'; status(doneMsg); hintHold = 3; } }
   else pz.soil = Math.max(0, pz.soil - dt);
   // dopo un taglio finito ci si sposta di un altro pezzo uguale, appena la barra è fuori
@@ -2128,8 +2127,7 @@ function pzShift(D) {
   for (const p of pieces) { p.body.x[2] += D; p.group.position.z += D; }
   const g = bosco.g.position; bosco.place(g.x, g.z + D, bosco.g.rotation.y);
   if (arm.on) { arm.base = null; if (arm.cam) arm.cam.p.z += D; }
-  pzSupports();
-  buildLog();
+  pzSupports(); if (sra) { logs.position.z += D; for (const g of logs.children) if (g.userData.seg) { g.userData.seg.z0 += D; g.userData.seg.z1 += D; } } else buildLog();
 }
 // rami: la catena in moto che passa dove il ramo esce dal fusto lo taglia (semplificato: senza sforzo del motore). Si può farlo
 // anche spostandosi lungo il fusto col gas aperto, come nella sramatura vera
@@ -2143,12 +2141,8 @@ function pzLimb() {
       const z = b.z + logOff - b.slope * t; if (z < lo || z > hi) continue;
       const q = b.r + t, dx = LOG.lato * q * b.c - F.ox, dy = q * b.s - F.oy, x = dx * F.c + dy * F.s, y = -dx * F.s + dy * F.c;
       if (x < 0.02 || x > L || y < -0.012 || y > SAW.barH + 0.012) continue;
-      b.off = true;
-      if (b.stub) { pz.stubM.setMatrixAt(b.i, NOWHERE); pz.stubM.instanceMatrix.needsUpdate = true; break; }
-      dropBranch(pz.brM, pz.cardM, b.i);
-      const [X, Z] = bosco.back(q * b.c, z);
-      bosco.litter(X, Math.max(0.05, cy + q * b.s), Z, kind, b.L);
-      crack(0.18, 1600); haptics.aBody = 22; pz.limbs++;
+      b.ramo.t = t; pz.S.G.stacca(b.ramo, null, rig.v); if (b.stub) { b.off = true; break; }
+      crack(0.18, 1600); haptics.aBody = 22;
       doneMsg = 'Rami tagliati: ' + pz.limbs + ' \u00B7 col gas aperto spostati lungo il fusto per toglierne altri'; status(doneMsg); hintHold = 1.5;
       break;
     }
@@ -2168,8 +2162,8 @@ function pzSettle(slot) {
     if (!s.slot1) pz.footGone = true;
     // i rami rimasti su quel pezzo se ne vanno con lui
     const mine = pz.br.filter((b) => !b.off && b.z + off > s.z0 && b.z + off < s.z1), ms = takeBranches(pz.brM, pz.cardM, mine.filter((b) => !b.stub).map((b) => b.i));
-    for (const b of mine) { b.off = true; if (b.stub) pz.stubM.setMatrixAt(b.i, NOWHERE); }
-    pz.stubM.instanceMatrix.needsUpdate = true;
+    ms.push(...pz.R3.secchiDi(mine.filter((b) => b.stub).map((b) => b.i))); for (const b of mine) { b.off = b.ramo.via = true; if (b.stub) pz.R3.via(b.ramo); }
+    { const f = pz.R3.tagli(s.z0 - off, s.z1 - off); if (f.length) { const h = new THREE.Group(); h.position.z = off - zRef; h.add(...f); group.add(h); } }
     if (ms.length) { const h = new THREE.Group(); h.matrixAutoUpdate = false; h.matrix.copy(pz.Q).premultiply(new THREE.Matrix4().makeTranslation(0, 0, off - zRef)); h.add(...ms); group.add(h); }
     group.traverse((o) => o.isMesh && !o.isInstancedMesh && (o.castShadow = o.receiveShadow = true));
     group.position.set(0, cy, zRef);
@@ -2190,6 +2184,9 @@ function pzSupports() {
 }
 // si può fare a pezzi: pianta ferma a terra, intera
 const canPz = () => LOG.vertical && tree && tree.phase === 'fermo' && !tree.lodged && !tree.chair && !tree.hung;
+// Nella chioma il fusto non tocca terra: lo tengono su i rami di sotto, piegati ad arco. Un ramo verde regge finché le fibre non si allungano oltre il 2%, cioè fino a
+// un raggio di curva di circa 50 volte il suo raggio alla base: l'altezza libera che ne viene è poco più di metà (stima)
+function sospeso(P) { const r = raggiRami(cur(), P.branches, 11 + kind), n = Math.max(1, Math.round(r.length * 0.4)); let m = 0; for (let i = 0; i < n; i++) m += r[i] / n; return clamp2(28 * m, 0.12, 0.5); }
 async function startPz() {
   if (moving || !canPz()) return;
   moving = true; stop(); closePanels();
@@ -2210,11 +2207,11 @@ async function startPz() {
   bosco.leave(freezeTree());
   MU.leanU.value.set(0, 0);
   trunkM.removeFromParent(); trunkM.geometry.dispose();
-  pz = { h0: hE + 0.35, a0: Math.atan2(d[1], d[0]) - Math.PI / 2, foot: hE - T.hb, hC: clamp2(pC[1], trunkR(hC) + 0.01, 0.6), zC: 0.35 - (hC - hE), t, crown: new THREE.Group(), butt: new THREE.Group(), stubM, brM, cardM, br: [], patches: [], limbs: 0, count: 0, soil: 0, next: null, wait: 0, zp: 0, builtAt: 0, full: false,
+  pz = { h0: hE + 0.35, a0: Math.atan2(d[1], d[0]) - Math.PI / 2, foot: hE - T.hb, hC: Math.max(clamp2(pC[1], trunkR(hC) + 0.01, 0.6), trunkR(hC) + sospeso(parts)), zC: 0.35 - (hC - hE), t, crown: new THREE.Group(), butt: new THREE.Group(), stubM, brM, cardM, br: [], patches: [], limbs: 0, count: 0, soil: 0, next: null, wait: 0, zp: 0, builtAt: 0, full: false,
     Q: new THREE.Matrix4().set(d[1], -d[0], 0, 0, -d[0], -d[1], 0, 0, 0, 0, -1, hE + 0.35, 0, 0, 0, 1) };
+  const rotti = parts.branches.map((_, i) => { brM.getMatrixAt(i, flL); return Math.hypot(flL.elements[0], flL.elements[1], flL.elements[2]); }); await sraTex(kind);
   // rami e piede dal sistema della pianta a quello del fusto coricato
   const hold = (g, list) => { const h = new THREE.Group(); h.matrixAutoUpdate = false; h.matrix.copy(pz.Q); if (list.length) h.add(...list); g.add(h); };
-  hold(pz.crown, [stubM, brM, cardM]);
   for (const m of own) if (m.isMesh && !m.isInstancedMesh) {
     m.geometry.computeBoundingBox();
     if (m.geometry.boundingBox.min.z + m.position.z > hE - 0.01) { m.userData.no = true; continue; }
@@ -2224,10 +2221,11 @@ async function startPz() {
   { const g = new THREE.Group(), z0 = Math.min(...own.filter((m) => m.isMesh && !m.isInstancedMesh && !m.userData.no).map((m) => { m.geometry.computeBoundingBox(); return m.geometry.boundingBox.min.z + m.position.z; }), hE); for (const m of own) if (m.userData.monconi) m.userData.no = true; const q = stubs(g, null, 0, (z) => z, [z0], undefined, undefined, z0, hE); if (q) own.push(q); }
   hold(pz.butt, own.filter((m) => !m.userData.no));
   own.forEach((m) => m.userData.no && m.removeFromParent());
-  scene.add(pz.crown);
+  scene.add(pz.crown); for (const o of [stubM, brM, cardM]) { o.removeFromParent(); o.geometry.dispose(); o.dispose(); }
   const toC = (ph) => { const c = Math.cos(ph), s = Math.sin(ph); return [d[1] * c - d[0] * s, -d[0] * c - d[1] * s]; };
   parts.branches.forEach(([h, ph, slope, L, rr], i) => { const [c, s] = toC(ph); pz.br.push({ i, z: pz.h0 - h, c, s, slope, L, r: rr, off: h < hE }); });
   parts.stubs.forEach(([h, ph, L, w], i) => { const [c, s] = toC(ph); pz.br.push({ i, z: pz.h0 - h, c, s, slope: 0, L, r: parts.rAt(h), stub: true, off: h < hE }); });
+  sraVesti(parts, rotti, hE); hold(pz.crown, [pz.stubM, pz.brM, pz.cardM]); pz.crown.add(...pz.R3.tronco); pz.terra.add(...pz.R3.terra); scene.add(pz.terra);
   // il fusto diventa il tronco della fisica
   sceneName = 'pezzi'; setScene(sceneName); solidPrev = null; solidWas = 0;
   tree = camSpot = null; if (lav) lav.reset(); tools.clear(); clearZeppe(); camAuto = camHigh = 0; camWant = false; logOff = 0; slidePending = slide = null; crollo = null;
@@ -2245,23 +2243,195 @@ async function startPz() {
   turnSky(f);
   fibres.visible = wedgeG.visible = shade.visible = slabG.visible = false;
   // felci schiacciate dal fusto o in mezzo ai piedi
-  bosco.clearFern(0, LOG.start, LOG.end + 0.6, 1.15);
-  sceneUi();
+  bosco.clearFern(0, LOG.start, LOG.end + 0.6, 1.15); bosco.togliOld((c) => { const [x, z] = bosco.at(c.x, c.z); return Math.abs(x) < 1.05 + c.d / 200 && z > LOG.start - 1 && z < LOG.end + 1; });
+  sraPronta(); pz.R3.aTerra(new THREE.Matrix4().makeTranslation(0, pz.hC, 0).multiply(pz.Q)); sceneUi();
   buildLog(); setDepth(zTarget); onResize();
   farC.k = farC.vk = nearC.k = nearC.vk = 0; farC.jump = false; goView(angle, true); // la vista lontana della caduta non deve spostare quella nuova
   doneMsg = 'Scegli la lunghezza del pezzo col bottone a destra, poi taglia dall\u2019alto \u00B7 i rami si tolgono passandoci la catena'; status(doneMsg); hintHold = 6;
-  $('#fade').classList.remove('on'); moving = false;
+  $('#fade').classList.remove('on'); moving = false; if (sraResta().length) sraApri();
 }
+// ---------------------------------------------------------------- sramatura della pianta a terra (srama.js, rami.js, rami3d.js, srama-corpo.js)
+// pz.S: i rami in numeri e chi li taglia, per tutto il lavoro sul fusto a terra; sra è lo stesso oggetto finché si srama, null quando si taglia a pezzi
+let sra = null; const sraM = new THREE.Matrix4(), sraV = [0, 1, 2, 3, 4].map(() => new THREE.Vector3()), sraQ = [0, 1, 2].map(() => new THREE.Quaternion()), sraK = new THREE.Matrix4(), sraW = new THREE.Matrix4(), sraTx = {};
+async function sraTex(k) {
+  const L = (u, c) => sraTx[u] || (sraTx[u] = new Promise((ok) => { const t = texLoader.load(u, () => ok(t), undefined, () => ok(null)); if (c) t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = u.includes('ramo_') ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping; t.anisotropy = Math.min(4, maxAniso); }));
+  const [col, nor, fo] = await Promise.all([L('tex/ramo_col.jpg', true), L('tex/ramo_nor.jpg'), k === 0 ? L('tex/rametti.webp', true) : null]); sraTx.pronte = { col, nor, foglie: fo || sprayTexture(k) };
+}
+const sraY = () => cy, sraR = (z) => trunkR(clamp2(pz.h0 - z, 0, TREE.H));
+// rami in numeri e disegnati da vicino, dagli stessi della pianta in piedi. lung: quanto è lungo adesso ognuno (quelli spezzati nella caduta sono monconi)
+function sraVesti(P, lung, hE) {
+  const o = cur(), sp = species[kind], seme = 11 + kind, B = [], rg = raggiRami(o, P.branches, seme); P.branches.forEach(([h, , sl, L, rr], i) => {
+    const q = pz.br[i], f = clamp2((o.H - h) / (o.H - o.c0), 0, 1), slope = pendenza(kind, sl, f), rotto = lung[i] < 0.3 * L * Math.hypot(1, sl); q.slope = slope; B.push(q.ramo = Object.assign(new Ramo({ i, z: pz.h0 - h, th: Math.atan2(q.c, q.s), slope, s0: curva(kind, slope, f)[0], L: rotto ? 0.12 * L + 0.1 : L, r: rg[i], R: rr }, sp, kind), { j: B.length, f, rotto, via: q.off || lung[i] < 1e-6, q })); if (lung[i] < 1e-6) q.off = true;
+  });
+  P.stubs.forEach(([h, , L, w], i) => { const q = pz.br[P.branches.length + i]; B.push(q.ramo = Object.assign(new Ramo({ i, z: pz.h0 - h, th: Math.atan2(q.c, q.s), slope: 0, L, r: w, R: q.r, stub: true }, sp, kind), { j: B.length, f: 1, via: q.off, q })); });
+  pz.R3 = new Rami3D(P, B, kind, sraTx.pronte, seme); pz.rami = B; pz.brM = pz.R3.legno; pz.cardM = pz.R3.foglie; pz.stubM = pz.R3.secchi; pz.terra = new THREE.Group(); for (const q of pz.br) if (q.off) q.stub ? pz.R3.via(q.ramo) : dropBranch(pz.brM, pz.cardM, q.i);
+}
+// il fusto è pronto: fisica dei rami. fine: dove il fusto è più sottile di 7 cm, il cimale che si lascia
+function sraPronta() {
+  let fine = LOG.end - logOff; while (fine > LOG.start - logOff + 1 && sraR(fine) > 0.036) fine -= 0.05; const G = new Sramatura({ R: sraR, y: sraY, z0: fine, z1: LOG.end - logOff, rami: pz.rami, F: 100, massa: 8 });
+  pz.S = { G, corpo: new Corpo(oper), auto: false, gas: 0, tempo: 1, t: 0, kg: 0, tot: pz.rami.filter((b) => !b.via && b.z > fine).length, fine, dito: null, cam: null, v: 0, camZ: 0, giri: 0, detto: 0, ombre: [], sotto: pz.rami.filter((b) => !b.via && !b.stub && Math.abs(b.th) > 1.9) }; for (const b of pz.S.sotto) b.reg = b.r ** 4 / Math.max(0.5, b.L);
+}
+const sraResta = () => pz && pz.S ? pz.S.G.restano(true) : [];
+// altezza dell'asse del fusto dove si lavora: la tengono su i rami di sotto ancora attaccati fra 2,5 m indietro e 1,5 avanti
+function sraAlto(z) {
+  const S = pz.S, R = sraR(z), basso = R + (S.giri ? 0.035 : 0.012); if (S.giri) return basso; const s = pzSeg(z + logOff), y = s ? pzAxis(s, clamp2(z + logOff, s.z0, s.z1)) : basso; if (z + logOff > pz.zC + 1.5) return y; let a = 0, n = 0; for (const b of S.sotto) if (b.z > z - 1.5 && b.z < z + 2.5) { n += b.reg; if (!b.via) a += b.reg; } return Math.max(basso, basso + (pz.hC - trunkR(TREE.crown0)) * Math.cbrt(n ? a / n : 0));
+}
+function sraApri(dice = true) {
+  if (sra || !pz || !pz.S || trav || moving) return; const S = pz.S, G = S.G, L = G.restano(true); if (!L.length) return; if (arm.on) stopArm(); stop(); setGas(0); throttle = 0; closePanels(); if (LOG.lato < 0) { LOG.lato = 1; latoA = 0; }
+  const z1 = pzSeg(pz.zC); G.x.F = MOTO[motoId].F; G.x.massa = MOTO[motoId].massa; Object.assign(G, new Sramatura(G.x), { rami: pz.rami, tagliati: G.tagliati, frasca: G.frasca, caduti: G.caduti }); const primo = Math.max(...(G.restano().length ? G.restano() : L).map((b) => b.z));
+  S.zMax = (z1 ? z1.z1 : LOG.end) - logOff; G.x.z1 = S.zMax; G.zona = 0; G.q = G.Q = 0.85; G.z = G.zt = Math.min(S.zMax, primo + G.avanti(0) + 0.35); S.auto = S.gas = false; S.dito = null; S.corpo.piedi = null; sra = S; S.cam = S.cam || { y: 0, p: 0, z: 1, v: 0 }; S.camZ = G.z; S.primo = true;
+  buildLog(); pzShift(-(G.z + logOff)); cy = sraAlto(G.z); oper.snap(); document.body.classList.add('sra'); sceneUi(); sraUi(); if (dice) { doneMsg = 'Un dito muove la barra: di lato gira attorno al fusto, in su va avanti · due dita: visuale'; status(doneMsg); hintHold = 6; }
+}
+function sraChiudi() {
+  if (!sra) return; const S = sra, G = S.G; S.auto = false; S.gas = false; setGas(0); throttle = 0; sra = null; document.body.classList.remove('sra'); logs.position.z = 0; const z = clamp2(pz.count ? pzEnd() + 0.02 - (pz.len || 1) : logOff + 0.35 + pz.foot - 1, LOG.start + 0.4, LOG.end - 0.02);
+  rig.contact = rig.touch = false; rig.Fc = 0; rig.a = rig.st = rig.kd = 0; rig.A = null; rig.q = [0, 0, 0]; rig.z = zTarget = z; rig.setR(pzR(z)); rig.x = -rig.r - rig.gapX; rig.y = rig.r + 0.09; pz.zp = z; pz.hC = G.restano(true).length ? pz.hC : trunkR(TREE.crown0) + 0.03; pzShift(-z); cy = LOG.cy = pzAxis(pzSeg(rig.z), rig.z); buildLog(); setDepth(rig.z); oper.snap(); sceneUi(); sraUi(); goView(angle, true);
+}
+function sraVia() { if (sra) { sra = null; document.body.classList.remove('sra'); } sraUi(); }
+const sraMondo = (M, out) => { const k = M.O, X = M.X, Y = M.Y, Z = M.Z; return out.set(X[0], Y[0], Z[0], k[0], X[1], Y[1], Z[1], k[1], X[2], Y[2], Z[2], k[2] + logOff, 0, 0, 0, 1); };
+// spostamento rigido che porta l'attacco del ramo da P0 a p con la rotazione q
+const sraRigido = (P0, q, p) => sraK.makeRotationFromQuaternion(q).multiply(sraW.makeTranslation(-P0[0], -P0[1], -P0[2])).premultiply(sraW.makeTranslation(p[0], p[1], p[2]));
+const sraLibera = (b) => pz.R3.libera(b, sraW.makeTranslation(0, cy, 0).multiply(pz.Q).clone());
+// rami che si piegano sul taglio, cadono, si posano; rumori e segni sul legno
+function sraRami(dt) {
+  const G = pz.S.G, R3 = pz.R3;
+  for (const e of G.ev.splice(0)) {
+    const b = e.b || e.c && e.c.b, k = b ? clamp2(b.m / 2, 0.1, 1.6) : 1;
+    if (e.t === 'stacca') {
+      b.q.off = true; if (b.stub) R3.via(b); else sraLibera(b); const D = b.D, A = [Math.sin(b.th) * b.R, Math.cos(b.th) * b.R, b.z], r = b.r * 1.02 * colletto(b.moncone + 0.08 * b.R); R3.facce(b, [A[0], A[1] + cy, A[2]], D, b.E1, b.E2, e.n, b.moncone, r, b.base); R3.abbassa(b, cy);
+      const c = e.c; c.q = new THREE.Quaternion(); if (b.fi) { const l = Math.hypot(D[0], D[2]) || 1; c.q.setFromAxisAngle(sraV[0].set(-D[2] / l, 0, D[0] / l), b.fi); } c.d0 = c.dir(); const C = b.C, f = -C[2]; c.N = new THREE.Vector3(-C[0] * f, -C[1] * f, -1 - C[2] * f).normalize().applyQuaternion(c.q);
+      pz.S.kg += b.m; pz.limbs++; if (sra) { sra.ultimo = b; sra.detto = 1.6; } noise(0.6, 'bandpass', 2600 + 900 * Math.random(), 0.6, 0.05 + 0.09 * k, 0.4);
+      if (b.r > 0.012 && (b.lato === undefined || b.fi)) crack(0.12 + 0.16 * k, 1300);
+    } else if (e.t === 'spezza') { crack(0.35, 1500); haptics.aBody = 18; }
+    else if (e.t === 'tonfo') { const v = Math.min(1, e.v / 5); noise(0.5, 'bandpass', 3000, 0.5, 0.1 * k * v, 0.3); noise(0.3, 'lowpass', 260, 0.7, 0.35 * k * v, 0.16); }
+    else if (e.t === 'contraccolpo') { rig.brake = true; brakeT = 0; haptics.aBody = 60; haptics.colpo && haptics.colpo(40); if (sra) { viewSay = ['Contraccolpo: il quarto superiore della punta ha preso un ramo \u00B7 freno della catena inserito', 3, 1]; } }
+    else if (e.t === 'fermo') { const p = e.c.base(), d = e.c.dir(); if (!b.stub) { pz.S.ombre.push([p, p.map((x, i) => x + d[i] * b.L * 0.85), b.L]); if (pz.S.ombre.length > 40) pz.S.ombre.shift(); } }
+  }
+  // il taglio di traverso si apre: il ramo si piega prima di staccarsi
+  if (sra) for (const b of G.vicini(0.9)) if (b.fi && !b.stub) { if (!R3.liberi.has(b.i)) sraLibera(b); const l = Math.hypot(b.D[0], b.D[2]) || 1, P = [Math.sin(b.th) * b.R, cy + Math.cos(b.th) * b.R, b.z]; R3.muovi(b, sraRigido(P, sraQ[0].setFromAxisAngle(sraV[0].set(-b.D[2] / l, 0, b.D[0] / l), b.fi), P)); }
+  if (!G.caduti.length) return; const corpi = []; if (oper.on && oper.live) oper.capsules((a, b, ra) => { if (Math.min(a.y, b.y) < 0.75) corpi.push([[a.x, a.y, a.z - logOff], [b.x, b.y, b.z - logOff], Math.min(0.09, ra)]); });
+  const vivi = G.caduti.slice(); G.cadono(dt, corpi);
+  for (const c of vivi) {
+    if (!c.q) continue; const d = c.dir(), q = sraQ[0].setFromUnitVectors(sraV[0].fromArray(c.d0), sraV[1].fromArray(d)); c.q.premultiply(q); c.N.applyQuaternion(q); c.d0 = d;
+    // il ventaglio dei rametti, a terra, si mette in piano
+    if (c.toc) { const h = sraV[2].set(-d[2], 0, d[0]).normalize(), s = c.N.y < 0 ? -1 : 1, a = Math.asin(clamp2(c.N.dot(h) * s, -1, 1)), w = clamp2(-a * 6, -5, 5) * Math.min(dt, 0.05) * s; sraQ[1].setFromAxisAngle(sraV[3].fromArray(d), w * (sraV[4].crossVectors(sraV[3], c.N).dot(h) > 0 ? 1 : -1)); c.q.premultiply(sraQ[1]); c.N.applyQuaternion(sraQ[1]); }
+    if (c.toc || c.dorme) c.giu = Math.min(1, (c.giu || 0) + dt * 2.5); if (!c.b.stub) pz.R3.muovi(c.b, sraRigido(c.P0, c.q.normalize(), c.base()), c.giu);
+  }
+}
+// ---- comandi: un dito porta la barra attorno al fusto (di lato) e lungo il fusto (in su); due dita girano la visuale e ingrandiscono
+function sraPx() { const G = sra.G, y = cy + sraR(G.z), z = G.z + logOff - 0.2, a = toPx(sraV[0].set(0, y, z)), b = toPx(sraV[1].set(0, y, z - 0.3)), x = (b[0] - a[0]) / 0.3, w = (b[1] - a[1]) / 0.3, l = Math.hypot(x, w) || 1, k = Math.max(l, 150); return { ax: x / l, ay: w / l, m: k, q: clamp2(0.24 * Math.min(vw(), vh()), 72, 120), o: a }; }
+const sraDita = new Map();
+function sraGiu(e) { closePanels(); if (viewGo) viewGo = null; sraDita.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (sraDita.size === 1) { if (sra.auto) { sra.auto = false; sra.G.auto = null; sra.G.tieni = false; } sra.dito = { id: e.pointerId, x: e.clientX, y: e.clientY, Q: Math.min(sra.G.tr ? sra.G.tr.a + sra.G.tr.q1 : sra.G.zona + sra.G.q, 3.6), z: sra.G.z, t: 0 }; } else { sra.dito = null; sra.due = sraDue(); } }
+const sraDue = () => { const [a, b] = [...sraDita.values()]; return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) } : null; };
+function sraMuovi(e) {
+  const p = sraDita.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY; const S = sra, C = S.cam;
+  if (sraDita.size === 2 && S.due) { const n = sraDue(); C.z = clamp2(C.z * S.due.d / n.d, 0.45, 1.9); C.y -= (n.x - S.due.x) * 0.008; C.p = clamp2(C.p + (n.y - S.due.y) * 0.006, -0.6, 1); S.due = n; return; }
+  const f = S.dito; if (!f || f.id !== e.pointerId) return; const J = sraPx(), su = dx * J.ax + dy * J.ay, la = -dx * J.ay + dy * J.ax; f.Q -= la / J.q * (J.ay < 0 ? 1 : -1); f.z -= su / J.m; f.mosso = 0.7; f.lat = (f.lat || 0) * 0.8 + Math.abs(la); f.lon = (f.lon || 0) * 0.8 + Math.abs(su);
+}
+function sraSu(e) { sraDita.delete(e.pointerId); if (sra) { if (sra.dito && sra.dito.id === e.pointerId) sra.dito = null; sra.due = null; } }
+function sraComandi(dt) {
+  const S = sra, G = S.G, f = S.dito, k = keyAxis('W', 'S'), h = keyAxis('A', 'D'), cap = 2 + G.arco()[2].r; if ((k || h) && S.auto) { S.auto = false; G.auto = null; G.tieni = false; }
+  if (S.auto) { const g = acceso && !rig.brake ? G.daSolo(dt) : 0; if (g == null) return sraFinita(); return g; }
+  if (k || h) { G.zt = clamp2(G.z - k * 0.35, G.x.z0, S.zMax); G.spingi(h * 0.35); if (!h) G.Q = G.zona + G.q; return h || G.presso(0.12) ? 1 : 0; }
+  if (!f) { G.Q = G.tr ? G.tr.a + G.tr.q1 : G.zona + G.q; if (S.fu) { S.fu = false; G.zt = G.z; } return gasB.id != null || space ? 1 : 0; }
+  // il dito non corre via: oltre un tanto la barra non lo segue e quello che avanza si perde
+  S.fu = true; const qa = G.tr ? G.tr.a + G.tr.q1 : G.zona + G.q; f.Q = clamp2(clamp2(f.Q, qa - 1.1, qa + 1.1), 0, cap); f.z = clamp2(clamp2(f.z, G.z - 0.45, G.z + 0.45), G.x.z0, S.zMax); G.Q = f.Q; G.zt = f.z; f.mosso = (f.mosso || 0) - dt;
+  // muovendo di lato, la barra si mette da sola alla distanza giusta dal palco che ha davanti (al massimo una spanna)
+  if (f.lat > 1.6 * (f.lon || 0) && f.mosso > 0.4) { const a = G.avanti(G.tr ? G.tr.a : G.zona); let m = 0.11, d = 0; for (const b of G.vicini(0.6)) { const e = b.z + a - f.z; if (Math.abs(e) < m && !b.salta) { m = Math.abs(e); d = e; } } f.z += d * (1 - Math.exp(-dt * 7)); }
+  if (G.presso(0.2) || f.mosso > 0 && f.lat > 1.5 && G.presso(0.5)) f.gas = 0.5; return gasB.id != null || (f.gas = (f.gas || 0) - dt) > 0 ? 1 : 0;
+}
+function sraFinita() {
+  const S = sra, L = sraResta(); S.auto = false; if (S.giri < 3 && L.some((b) => S.G.basso(b))) { S.riparti = true; sraGira(); return 0; }
+  S.G.salti = 0; const n = pz.limbs; doneMsg = L.length ? 'Restano ' + L.length + ' rami: finiscili col dito' : 'Pianta sramata: ' + n + ' rami, ' + Math.round(S.kg) + ' kg di ramaglia in ' + (S.t < 90 ? Math.round(S.t) + ' s' : decimal(S.t / 60) + ' minuti') + ' \u00B7 il cimale sotto i 7 cm si lascia'; status(doneMsg); hintHold = 8; sraUi(); return 0;
+}
+// Mezzo giro del fusto col giratronchi: i rami di sotto vengono sopra
+function sraGira() {
+  const S = sra; if (!S || moving) return; if (S.G.restano().filter((b) => !b.stub).length > 6) { doneMsg = 'Prima taglia i rami di fianco e sopra: così il fusto non si gira'; status(doneMsg); hintHold = 3; return; } stop(); S.gas = 0;
+  toolCut(() => {
+    if (sra !== S || !pz) return; const G = S.G, m = new THREE.Matrix4().makeRotationZ(Math.PI); G.gira(); S.giri++; for (const o of [pz.crown, pz.butt]) for (const h of o.children) if (!h.matrixAutoUpdate) { h.matrix.premultiply(m); h.matrixWorldNeedsUpdate = true; } pz.Q.premultiply(m); pz.R3.gira(m); pz.a0 += Math.PI; for (const b of pz.br) { b.c = -b.c; b.s = -b.s; }
+    buildLog(); const L = G.restano(true), z = L.length ? Math.max(...L.map((b) => b.z)) : G.z; G.zona = 0; G.q = G.Q = 0.85; G.tr = null; G.auto = null; G.z = G.zt = Math.min(S.zMax, z + G.avanti(0) + 0.35); S.corpo.piedi = null; S.camZ = G.z; pzShift(-(G.z + logOff)); cy = sraAlto(G.z); oper.snap(); noise(0.5, 'lowpass', 220, 0.7, 0.8, 0.4); thud(1.2); haptics.aBody = 20;
+    doneMsg = 'Fusto girato di mezzo giro col giratronchi: i rami di sotto ora sono sopra'; status(doneMsg); hintHold = 4; if (S.riparti) { S.riparti = false; S.auto = true; } sraUi();
+  });
+}
+function sraUi() {
+  const on = !!pz && !!pz.S, c = $('#sraC'), g = $('#giraC'), t = $('#temC'); c.hidden = !on || !sra && !sraResta().length; c.querySelector('b').textContent = sra ? 'Fai a pezzi' : 'Srama'; g.hidden = !sra || !sraResta().some((b) => sra.G.basso(b)); t.hidden = !sra || !sra.auto; if (sra) t.querySelector('b').textContent = '\u00D7' + sra.tempo; cut.textContent = label(); cut.classList.toggle('active', !!(sra && sra.auto));
+}
+$('#sraC button').onclick = () => { closePanels(); sra ? toolCut(sraChiudi) : toolCut(() => sraApri()); };
+$('#giraC button').onclick = () => { closePanels(); sraGira(); };
+$('#temC button').onclick = () => { if (sra) { sra.tempo = sra.tempo > 1 ? 1 : 3; sraUi(); } };
+const sraTrucioli = (dt) => {
+  const T = sra.G.trucioli, S = new Map(); for (const t of T) { const o = S.get(t.b) || { vol: 0, d: 0 }; o.vol += t.vol; o.d += t.vol * t.d; o.t = t; S.set(t.b, o); } T.length = 0; dust.knotFrac = 0.35;
+  for (const o of S.values()) { const { M, x, y, tx, ty } = o.t; sprayExit.set(M.O[0] + M.X[0] * x + M.Y[0] * y, M.O[1] + M.X[1] * x + M.Y[1] * y, M.O[2] + M.X[2] * x + M.Y[2] * y + logOff); sprayDir.set(M.X[0] * tx + M.Y[0] * ty, M.X[1] * tx + M.Y[1] * ty, M.X[2] * tx + M.Y[2] * ty); sprayAx.set(...M.Z); dust.emit(o.vol, o.d / Math.max(o.vol, 1e-12), species[kind].rho * 1.3, sprayExit, sprayDir, rig.v, sprayAx, dt); }
+};
+function sraFrame(dt, now) {
+  const S = sra, G = S.G, giri = S.auto ? S.tempo : 1; let gas = 0;
+  if (rig.brake) { brakeT += dt; if ((!rig.brakeM || S.auto) && brakeT > 0.8 && !G.kd && !freno.fa) freno.togli(freeBrake); } else brakeT = 0;
+  for (let g = 0; g < giri && sra === S; g++) {
+    gas = sraComandi(dt); if (!acceso || rig.brake) gas = 0; throttle += clamp2((gas ? 1 : 0) - throttle, -dt * 8, dt * 8);
+    // a orecchio: se il motore scende sotto i 9.500 giri si alleggerisce la mano, e sotto i 5.600 si smette di spingere finché la catena non riprende
+    const n = Math.max(1, Math.ceil(dt * 480 - 0.05)), h = dt / n; for (let i = 0; i < n; i++) { rig.drive(h, throttle, G.Fc); const e = clamp2((rig.ne - 5600) / 3900, 0, 1); S.ear = (S.ear ?? 1) + (e - (S.ear ?? 1)) * Math.min(1, h * 14); G.passo(h, rig.v, S.ear); phase += rig.v * h; }
+    if (gas || G.Fc > 1) S.t += dt; cy += clamp2(sraAlto(G.z) - cy, -0.9 * dt, 0.6 * dt); LOG.cy = cy; sraRami(dt); sraTrucioli(dt); frenoTick(dt); if (giri > 1 && g < giri - 1) sraCorpo(dt);
+  }
+  if (sra !== S) return;
+  // il mondo scorre perché chi taglia resti vicino all'origine
+  if (Math.abs(G.z + logOff) > 1.05) pzShift(-(G.z + logOff));
+  const zS = G.z + logOff, R = sraR(G.z), M = G.M, fermo = rig.off || rig.brake; rig.z = zTarget = zS; rig.setR(R); rig.x = M.O[0]; rig.y = M.O[1] - cy; rig.a = M.ang; rig.contact = G.Fc > 1; rig.touch = !!G.tocca; rig.Fc = G.Fc; rig.push = G.spinta; rig.contactBody = false; elapsed = S.t;
+  for (const g of logs.children) if (g.userData.seg) g.position.y = cy; pz.crown.position.y = cy; pz.crown.position.z = pz.terra.position.z = logOff;
+  sraCorpo(dt, true); if (rig.off && rig.ne > 0) rig.ne = Math.max(0, rig.ne - dt * (900 + 3.2 * rig.ne)); moto.gira(phase, clamp2((rig.v / 120 / moto.dls - 0.6) / 1.6, 0, 1));
+  dust.step(dt, { log: { cy, r: R, z0: LOG.start, z1: LOG.end, zCut: 9, zc: 0, sl: 0 }, body: oper.solid(), saw: { x: 0, y: -9, z: 0, a: 0, l: 1, box: SAW_BOX } });
+  barG.updateWorldMatrix(true, false); fumo.tick(dt, barG.matrixWorld, MOTO[motoId], rig.ne, rig.thEff || 0, smokeOut, [cy, R, false, LOG.start, LOG.end]); updateAudio(dt); trembling(dt);
+  { const w = oper.on && oper.wrist ? oper.wrist.R : saw.position; haptics.update(dt, rig.ne, rig.Te || 0, rig.off ? -2 : rig.brake ? -1 : rig.ne < 4200 ? 0 : rig.contact ? 2 : 1, w.x + w.z, w.y, now); if (!rig.contact && !rig.brake) haptics.aBody = Math.min(haptics.aBody, 6); }
+  bosco.tick(Math.min(dt, 0.05)); sraDati(dt, gas); sraVista(dt); bosco.near(camera.position); if (window.__blind) return;
+  sawShadow(); if (shadowMoved(dt)) renderContactShadow(); camera.updateMatrixWorld(); dust.light(camera, renderer.domElement.height); renderer.render(scene, camera);
+}
+// motosega e chi la tiene
+function sraCorpo(dt) {
+  const S = sra, G = S.G, zS = G.z + logOff, R = sraR(G.z), C = S.corpo; sraMondo(G.M, sraM); sraM.decompose(saw.position, saw.quaternion, saw.scale); saw.position.x += tremor.x; saw.position.y += tremor.y; saw.position.z += tremor.x * 0.6; saw.updateMatrixWorld(true); barG.updateWorldMatrix(true, false);
+  const on = operHere(); if (on !== oper.on) { oper.on = on; oper.snap(); oper.u.fade.value = oper.u.near.value = 0; } SAWSH.aoMK.value = on ? oper.u.near.value : 0; if (!on) { oper.group.visible = tools.axe.visible = false; return; }
+  const w = S.w || (S.w = [1, 0, 0]), m = [0, 0, 0]; let g0 = 0, g1 = 0, kg = 0; if (G.tr) { const k = G.tr.k * G.tr.k * (3 - 2 * G.tr.k); m[G.tr.da] += 1 - k; m[G.tr.a] += k; g0 = sraGiro(G.tr.da, G.tr.q0); g1 = sraGiro(G.tr.a, G.tr.q1); if (Math.abs(G.tr.da - G.tr.a) > 1) kg = k; else g0 += (g1 - g0) * k; } else { m[G.zona] = 1; g0 = sraGiro(G.zona, G.q); } for (let i = 0; i < 3; i++) w[i] = m[i];
+  // chi taglia sa dove sta andando: il corpo si prepara un po' prima delle mani
+  { const a = clamp2(G.Q, 0, 2.999), v = kg ? 0 : clamp2(sraGiro(Math.floor(a), a % 1) - g0, -0.45, 0.45); S.gb = (S.gb || 0) + (v - (S.gb || 0)) * (1 - Math.exp(-dt / 0.12)); g0 = clamp2(g0 + S.gb, 0, 3.6); }
+  // piedi piantati finché si lavora allo stesso posto; poi un passo per piede, dritti dove serviranno; se c'è da andare lontano cammina
+  const dove = Math.abs(G.zt - G.z) > 0.12 ? G.zt : G.z, dz = C.z == null ? 0 : dove - C.z; if (Math.abs(dz) > 0.95 || !C.piedi && Math.abs(G.zt - G.z) > 0.4) { C.piedi = null; C.z = G.z; } else if (!C.piedi || Math.abs(dz) > 0.42) { C.z = dove + 0.12 * Math.sign(dz); C.piedi = C.posto(C.z, R); }
+  const P = C.piedi, piedi = P && { L: { ...P.L, z: P.L.z + logOff }, R: { ...P.R, z: P.R.z + logOff } };
+  oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, segue: true, pose: C.posa(barG.matrixWorld, w, R, cy, zS, C.piedi ? C.z + logOff : zS, G, g0, g1, kg), piedi, fianco: -(R + 0.075), wall: R + 0.13, lato: 1, r: R, gas: rig.thEff || 0, cam: camera.position, look: camera.position });
+}
+// numeri e consigli
+function sraDati(dt, gas) {
+  const S = sra, G = S.G; hudT += dt; if (hudT > 0.1) { hudT = 0; const L = sraResta().length, p = S.tot ? 1 - L / S.tot : 1; $('#bar').value = p; $('#pct').textContent = Math.floor(p * 100) + '%'; $('#depth').textContent = Math.round(rig.ne / 100) * 100 + ' giri'; $('#rate').textContent = decimal(rig.v); $('#time').textContent = decimal(S.t); if (cut.textContent !== label()) sraUi(); }
+  S.detto -= dt; const zn = G.tr ? G.tr.a : G.zona;
+  if (viewSay) { status(viewSay[0], viewSay[2]); if ((viewSay[1] -= dt) <= 0) viewSay = null; }
+  else if (!acceso) status('Motore spento: tocca Accendi');
+  else if (rig.brake) status('Freno della catena inserito: lo toglie e riparte');
+  else if (G.tocca && G.tocca.fermo && G.spinta > 30) status('La barra preme su un ramo a catena ferma: dai gas');
+  else if (G.urto && G.urtato && !S.auto) status('Un ramo ferma il corpo della motosega: tira indietro e taglialo');
+  else if (S.detto > 0 && S.ultimo) { const b = S.ultimo; status(b.stub ? 'Moncone secco tagliato' : 'Ramo da ' + decimal(200 * b.r) + ' cm, ' + decimal(b.m) + ' kg \u00B7 ne restano ' + sraResta().length); }
+  else if (rig.contact && rig.bog) status('Motore sotto sforzo: spingi meno');
+  else if (hintHold > 0) hintHold -= dt;
+  else if (!sraResta().length) status(doneMsg || 'Pianta sramata');
+  else if (!G.restano().length && !S.giri) status('Restano ' + sraResta().length + ' rami di sotto: tocca Gira per dare mezzo giro al fusto');
+  else status(['Lato lontano: motosega appoggiata sul fusto, si alza facendo leva \u00B7 dito a sinistra', 'Sopra: motosega sul fianco, la barra gira in avanti \u00B7 dito a sinistra', 'Lato vicino: fra il fusto e la gamba, si preme in gi\u00F9 \u00B7 poi in su, al palco dopo'][zn]);
+  hintTick(dt, rig.contact);
+}
+// vista: da dietro la spalla destra lungo il fusto; di fianco; dall'alto; dagli occhi di chi srama
+const SRAV = [[0.3, 0.5, 2.5], [0.95, 0.34, 2.3], [0.1, 1.12, 2.6], [0.05, 0.72, 1.25]];
+function sraVista(dt) {
+  const S = sra, C = S.cam, port = camera.aspect < 1, V = SRAV[C.v], g = C.g || (C.g = V.slice()), k = 1 - Math.exp(-dt * 6); for (let i = 0; i < 3; i++) g[i] += (V[i] - g[i]) * k; const zG = S.G.z; S.camZ += (zG - S.camZ) * (1 - Math.exp(-dt * 3.2)); if (Math.abs(zG - S.camZ) > 1.5) S.camZ = zG;
+  const y = g[0] + C.y, p = clamp2(g[1] + C.p, 0.04, 1.45), d = g[2] * C.z * (port ? 1.12 : 1), c = sraV[0].set(port ? -0.06 : -0.1, cy + (port ? 0.16 : 0.12), S.camZ + logOff - 0.12); camera.position.set(c.x + d * Math.cos(p) * Math.sin(y), Math.max(0.2, c.y + d * Math.sin(p)), c.z + d * Math.cos(p) * Math.cos(y)); camera.lookAt(c);
+  if (camFix) { camera.position.fromArray(camFix, 0); camera.lookAt(camFix[3], camFix[4], camFix[5]); } camera.updateMatrixWorld(); bosco.unblock(camera.position, c);
+  const on = !S.auto && !S.dito && !moving && S.G.vivi > 0, el = $('#fing'); if (el.hidden === on) el.hidden = !on; $('#fingT').hidden = true; if (on) { const M = S.G.M, o = toPx(sraV[1].set(M.O[0] + M.X[0] * 0.2 + M.Y[0] * 0.05, M.O[1] + M.X[1] * 0.2 + M.Y[1] * 0.05, M.O[2] + M.X[2] * 0.2 + M.Y[2] * 0.05 + logOff)), t = `translate(${clamp2(o[0], 30, vw() - 30).toFixed(0)}px,${clamp2(o[1], 90, vh() - 40).toFixed(0)}px)`; if (el.dataset.t !== t) { el.dataset.t = t; el.style.transform = t; } }
+}
+window.__sra = () => sra; window.__sraApri = () => sraApri(); window.__sraChiudi = () => sraChiudi(); window.__sraGira = () => sraGira();
 function turnSky(f) { sky.rotation.y = 2.35 + f; scene.environmentRotation.y = sky.rotation.y; skyTurn(f); }
 // si lascia il fusto: quello che resta (pezzi, tratti, rami) passa al bosco, che torna nel suo verso
 function leavePz() {
+  sraVia();
   const root = pz.t.relic, W = [];
   const put = (z0, z1, r0, r1, y) => { const [ax, az] = bosco.back(0, z1), [bx, bz] = bosco.back(0, z0); W.push({ r: r1, rb: r0, a: [ax, az, y], b: [bx, bz, y] }); };
   for (const g of logs.children) if (g.userData.seg) { const q = g.userData.seg; put(q.z0, q.z1, pzR(q.z0), pzR(q.z1), g.position.y); }
   for (const p of pieces) { const a = p.body.toWorld([0, 0, p.z1]), b = p.body.toWorld([0, 0, p.z0]), [ax, az] = bosco.back(a[0], a[2]), [bx, bz] = bosco.back(b[0], b[2]); W.push({ r: p.r, rb: p.r, a: [ax, az, a[1]], b: [bx, bz, b[1]] }); }
   pz.t.logs = [pz.t.logs[0], ...W];
   scene.updateMatrixWorld(true);
-  for (const o of [...logs.children, ...pieces.map((p) => p.group), pz.crown]) root.attach(o);
+  for (const o of [...logs.children, ...pieces.map((p) => p.group), pz.crown, pz.terra]) root.attach(o);
   for (const m of pz.patches) root.attach(m);
   pieces = [];
   const free = root.userData.free, old = maskTex, oldCar = carU;
@@ -2632,7 +2802,7 @@ let ARM = 0.4;
 const arm = { on: false, gas: false, free: false, base: null, look: 0, yaw: 0, cam: null };
 const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 async function startArm() {
-  if (arm.on || moving) return;
+  if (arm.on || moving) return; if (sra) { closePanels(); doneMsg = 'Per sramare si usa il dito: di lato gira la barra attorno al fusto, in su va avanti'; status(doneMsg); hintHold = 4; return; }
   if (woodOn) showWood(false);
   closePanels(); stop();
   $('#armOn').disabled = true;
@@ -4002,13 +4172,14 @@ const longTree = () => 2 * rad > SAW.noseX + SAW.noseR - 0.02;
 let autoWedge = 0, autoSaid = null, autoRetry = 0;
 const AUTO_PUNTA = ['arretra', 'punta', 'cerniera', 'verso', 'libera', 'esce', 'altro', 'punta2', 'sopra2', 'sotto2', 'esce2', 'gira', 'lembo'];
 function stop() {
+  if (sra) { sra.auto = false; sra.G.auto = null; sra.G.tieni = false; sra.dito = null; }
   step3 = null; carry = null; autoSaid = null; autoRetry = 0;
   auto = space = held = false;
   keys.clear();
   cut.classList.remove('active');
   cut.textContent = label();
 }
-const label = () => trav ? trav.poi === 'auto' ? 'Ferma' : 'Salta' : avv && avv.on ? avv.ph === 'via' ? 'Colpo di gas' : 'Salta' : !acceso && !moving && !(tree && tree.phase !== 'su') ? 'Accendi' : canPz() ? 'Fai a pezzi' : !auto && lav && lav.win.due ? 'Vai al ' + lav.win.kind : tree && tree.poised ? 'Spingi la pianta' : tree && tree.lodged || !auto && lav && lav.win.manca ? 'Usa il ' + lav.win.meglio() : rig.brake ? 'Sblocca freno' : rig.stuck ? (!LOG.vertical ? 'Metti un cuneo' : canWedge() ? 'Batti il cuneo' : 'Spingi la pianta') : auto ? 'Ferma' : canWedge() ? 'Batti il cuneo' : canKnock() ? 'Togli il cuneo' : 'Taglio auto';
+const label = () => sra ? !acceso ? 'Accendi' : sra.auto ? 'Ferma' : sraResta().length ? 'Srama da solo' : 'Fai a pezzi' : trav ? trav.poi === 'auto' ? 'Ferma' : 'Salta' : avv && avv.on ? avv.ph === 'via' ? 'Colpo di gas' : 'Salta' : !acceso && !moving && !(tree && tree.phase !== 'su') ? 'Accendi' : canPz() ? 'Fai a pezzi' : !auto && lav && lav.win.due ? 'Vai al ' + lav.win.kind : tree && tree.poised ? 'Spingi la pianta' : tree && tree.lodged || !auto && lav && lav.win.manca ? 'Usa il ' + lav.win.meglio() : rig.brake ? 'Sblocca freno' : rig.stuck ? (!LOG.vertical ? 'Metti un cuneo' : canWedge() ? 'Batti il cuneo' : 'Spingi la pianta') : auto ? 'Ferma' : canWedge() ? 'Batti il cuneo' : canKnock() ? 'Togli il cuneo' : 'Taglio auto';
 $('#lean').onchange = (e) => { leanSel = e.target.selectedIndex; reset(); };
 $('#species').onchange = async (e) => {
   const k = e.target.selectedIndex;
@@ -4280,6 +4451,7 @@ $('#diLa').onclick = () => { closePanels(); const D = dietroP(), v = notchOf(); 
 $('#latoC > button').onclick = () => { if (trav) { $('#latoC').classList.toggle('open'); return; } closePanels($('#latoC')); passa(); };
 for (const e of document.querySelectorAll('#latoC .vie button')) e.onclick = () => { if (trav) cambiaVia(e.dataset.v); else { closePanels($('#latoC')); passa(e.dataset.v); } };
 cut.onclick = () => {
+  if (sra && acceso) { if (!sraResta().length) { toolCut(sraChiudi); return; } sra.auto = !sra.auto; sra.dito = null; sra.G.auto = null; sra.G.tieni = false; if (sra.auto) for (const b of pz.rami) { b.salta = false; b.prove = 0; } sraUi(); return; }
   if (trav) { if (trav.poi === 'auto') { trav.poi = null; cut.textContent = label(); } else saltaLato(); return; }
   if (avv.on) { if (avv.ph === 'via') avv.gas(); else avv.salta(); return; }
   if (!acceso && !moving && !(tree && tree.phase !== 'su')) return accendi();
@@ -4448,6 +4620,7 @@ const canvas = renderer.domElement;
 let panX = 0, panY = 0;
 // si passa alla vista dopo, dal menu o dal tasto in alto; la scelta resta anche riaprendo la pagina
 $('#cam').onclick = $('#camB').onclick = () => {
+  if (sra) { const C = sra.cam; C.v = (C.v + 1) % SRAV.length; C.y = C.p = 0; C.z = 1; viewSay = ['Visuale ' + ['da dietro la spalla', 'di fianco', 'dall\u2019alto', 'da vicino'][C.v], 1.5]; return; }
   camWant = false; goView((angle + 1) % views.length); viewSay = ['Visuale ' + [LOG.vertical ? 'alle spalle di chi taglia' : 'di fronte a chi taglia', 'di fianco, da vicino', 'dall\u2019alto', LOG.vertical && camera.aspect > 1 ? 'da sopra la spalla' : 'in prima persona'][angle], 1.5];
   try { localStorage.setItem('taglio3d.vista', angle); } catch {}
 };
@@ -4469,6 +4642,7 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
   vp.onpointerdown = (e) => {
     vp.setPointerCapture(e.pointerId);
     if (aff.on) { aff.giu(e); e.preventDefault(); return; }
+    if (sra) { sraGiu(e); e.preventDefault(); return; }
     if (avv.giu(e, pts.size)) { closePanels(); e.preventDefault(); return; } // cordino d'avviamento
     if (lav.down(e)) { e.preventDefault(); return; } // un attrezzo in mano: il dito è suo
     if (onSaw(e)) { fingerGrab(e); closePanels(); e.preventDefault(); return; }
@@ -4487,6 +4661,7 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
   vp.oncontextmenu = (e) => e.preventDefault();
   vp.onpointermove = (e) => {
     if (aff.on) { for (const q of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) aff.muovi(q); aff.muovi(e); return; }
+    if (sra) { sraMuovi(e); return; }
     if (avv.muovi(e)) { if (avv.dito) { pts.delete(e.pointerId); two = null; } else { const p = pts.get(e.pointerId); if (p) { p.x = e.clientX; p.y = e.clientY; } } return; } // uno strappo cominciato lontano dalla manopola non gira la visuale
     if (lav.move(e)) return;
     if (grab && grab.id === e.pointerId) { if (Math.hypot(e.clientX - grab.x, e.clientY - grab.y) > 24) { grab = null; pullWedge('dito'); } return; }
@@ -4511,6 +4686,7 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
   };
   vp.onpointerup = vp.onpointercancel = vp.onlostpointercapture = (e) => {
     if (aff.on) { aff.alza(e); return; }
+    if (sra || sraDita.has(e.pointerId)) { sraSu(e); return; }
     if (avv.su(e)) return;
     if (lav.up(e)) return;
     if (grab && grab.id === e.pointerId) { grab = null; if (e.type === 'pointerup') pullWedge('dito'); return; }
@@ -4519,7 +4695,7 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
     if (!pts.delete(e.pointerId)) return;
     two = pts.size === 2 ? pair() : null;
   };
-  vp.onwheel = (e) => { e.preventDefault(); if (aff.on) return aff.rotella(e.deltaY); zoom = clamp2(zoom * Math.exp(e.deltaY * 1e-3), 0.45, 1.8); };
+  vp.onwheel = (e) => { e.preventDefault(); if (aff.on) return aff.rotella(e.deltaY); if (sra) { sra.cam.z = clamp2(sra.cam.z * Math.exp(e.deltaY * 1e-3), 0.45, 1.9); return; } zoom = clamp2(zoom * Math.exp(e.deltaY * 1e-3), 0.45, 1.8); };
 }
 function onResize() {
   readSize();
@@ -4785,8 +4961,15 @@ function motoUi() {
 // cambiando motosega lo schermo si oscura finché il modello nuovo non c'è: non si vede mai una barra senza motore. Con la pianta in piedi
 // cambia anche la pianta, se è troppo grossa per quella scelta
 document.querySelectorAll('#motos button').forEach((b) => b.onclick = () => {
-  const id = b.dataset.m; if (id === motoId || moving || motoBusy) return; motoBusy = true; $('#fade').classList.add('on');
+  const id = b.dataset.m; if (id === motoId || moving || motoBusy) return;
+  // pianta a terra: si posa una motosega e si prende l'altra (per sramare si usa quella piccola), il lavoro fatto resta
+  if (pz && (trav || !sra && (rig.deep() || rig.stuck))) { closePanels(); doneMsg = 'Togli la barra dal legno, poi cambi motosega'; status(doneMsg); hintHold = 3; return; }
+  motoBusy = true; $('#fade').classList.add('on');
   setTimeout(async () => {
+    if (pz) {
+      const S = !!sra; try { closePanels(); stop(); if (S) sraChiudi(); prendi(id); await Promise.race([moto.pronta, new Promise((ok) => setTimeout(ok, 8000))]); if (!acceso) { rig.off = true; rig.ne = 0; } rig.cambia(); freno.poni(false); setDepth(rig.z); buildLog(); oper.snap(); motoUi(); if (S) sraApri(false); } finally { motoBusy = false; $('#fade').classList.remove('on'); }
+      const m = MOTO[motoId]; viewSay = [m.modello + ': ' + decimal(m.fis.pMax / 1e3) + ' kW, barra da ' + m.cm + ' cm, ' + decimal(m.massa) + ' kg', 4]; return;
+    }
     try { stop(); prendi(id); const D = diametri(); if (!D.includes(diameter)) pickDiameter(D.reduce((a, d) => Math.abs(d - diameter) < Math.abs(a - diameter) ? d : a)); reset(); await Promise.race([moto.pronta, new Promise((ok) => setTimeout(ok, 8000))]); } finally { motoBusy = false; $('#fade').classList.remove('on'); }
     const m = MOTO[motoId]; viewSay = [m.modello + ': ' + decimal(m.fis.pMax / 1e3) + ' kW, barra da ' + m.cm + ' cm, ' + decimal(m.massa) + ' kg', 4];
   }, 260);
@@ -4836,7 +5019,7 @@ function affSuono(k, v = 1) {
 }
 aff = new Affilatura({ renderer, ambiente: () => ({ luce: scene.environment, giro: scene.environmentRotation.y }), ver, tex: (u, c) => { const t = tex(u, c); t.flipY = false; return t; }, scheda: () => MOTO[motoId], id: () => motoId, filo: () => filoDi(motoId), status: (t, w) => status(t, w), suono: affSuono, tocco: (ms) => haptics.colpo(ms), cambio: (fn) => toolCut(fn), misura: () => [vw(), vh()], nitido: () => onResize(), salva: () => filoSalva(),
   pannello: { riga: $('#affG'), dove: $('#affT b'), quanto: $('#affT em'), tacche: $('#affR'), auto: $('#affAuto'), fine: $('#affEsci') } });
-const affNo = () => trav ? 'Aspetta che sia dall’altra parte' : avv.on ? 'Prima finisci di accendere la motosega' : woodOn ? 'Torna alla motosega, poi affili la catena' : flee || moving || tree && !['su', 'fermo'].includes(tree.phase) ? 'Aspetta che la pianta sia ferma' : freno.fa || tools.busy || auto ? 'Finisci quello che stai facendo, poi affili la catena' : rig.inLog() ? 'Togli la barra dal legno, poi affili la catena' : '';
+const affNo = () => sra ? sra.auto || freno.fa ? 'Finisci quello che stai facendo, poi affili la catena' : '' : trav ? 'Aspetta che sia dall’altra parte' : avv.on ? 'Prima finisci di accendere la motosega' : woodOn ? 'Torna alla motosega, poi affili la catena' : flee || moving || tree && !['su', 'fermo'].includes(tree.phase) ? 'Aspetta che la pianta sia ferma' : freno.fa || tools.busy || auto ? 'Finisci quello che stai facendo, poi affili la catena' : rig.inLog() ? 'Togli la barra dal legno, poi affili la catena' : '';
 function affila() {
   if (aff.on || affApre || !rig) return; closePanels(); if (arm.on) stopArm(); const no = affNo(); if (no) { doneMsg = no; status(no); hintHold = 3; return; }
   affApre = true; affDen = clamp2(renderer.getPixelRatio() * 1.25, 1.4, mobile ? 2.3 : 2); affMs = 20; affT = 0; affPrima = acceso; stop(); setGas(0); if (acceso) { acceso = false; rig.off = true; avvSuono('leva'); } finger.id = finger.tip = finger.T = null; doneMsg = 'Motore spento: stringe la barra nella morsa e prende la lima'; status(doneMsg); hintHold = 4;
@@ -5220,6 +5403,7 @@ function step(now) {
   watchSpeed(now - last); fluid(now - last);
   const dt = Math.min(0.1, (now - last) / 1e3);
   last = now;
+  if (sra) { sraFrame(dt, now); return; }
   // tastiera: W/S su e giù, A/D indietro e avanti, Q/E (o frecce su/giù) punta su e giù, Z/X (o frecce) lungo il tronco
   // mentre si cammina nel bosco i comandi non muovono la motosega
   const kx = woodOn ? 0 : keyAxis('D', 'A'), ky = woodOn ? 0 : keyAxis('W', 'S');

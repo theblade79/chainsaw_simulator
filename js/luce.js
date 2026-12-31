@@ -16,6 +16,12 @@ export const SKY_GLSL = `
 uniform vec2 skR;
 vec3 skyD(vec3 n) { n = vec3(skR.x * n.x - skR.y * n.z, n.y, skR.y * n.x + skR.x * n.z); return max(vec3(0.0), ${v3(SKY[0])} + ${v3(SKY[1])} * n.x + ${v3(SKY[2])} * n.y + ${v3(SKY[3])} * n.z + ${v3(SKY[4])} * n.y * n.y + ${v3(SKY[5])} * n.x * n.y + ${v3(SKY[6])} * n.z * n.y + ${v3(SKY[7])} * (n.x * n.x - n.z * n.z) + ${v3(SKY[8])} * n.x * n.z); }
 `;
+// Aghi e foglie: la luce del cielo nei vertici invece che in ogni punto. In una chioma le foto dei rametti si coprono decine di volte e ogni punto deve costare
+// poco; ogni rametto ha comunque una luce sola. sh: shader di un MeshBasicMaterial con i colori per copia. Il verso medio è quello della chioma: in fuori e in su
+export function luceFoglie(sh) {
+  Object.assign(sh.uniforms, TURN); sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + SKY_GLSL).replace('#include <begin_vertex>', `#include <begin_vertex>
+  vColor.rgb *= skyD(normalize(mat3(modelMatrix) * normalize(vec3(normalize(instanceMatrix[3].xy + 1e-4) * 0.75, 0.65) + 0.35 * normalize((instanceMatrix * vec4(normal, 0.0)).xyz))));`);
+}
 // per calcolare il colore finale nei vertici: dal valore lineare a quello dello schermo (stessa resa AgX del resto della scena)
 export const VERT_LIGHT = THREE.ShaderChunk.tonemapping_pars_fragment + SKY_GLSL + `
 vec3 shown(vec3 c) { c = AgXToneMapping(c); return mix(pow(c, vec3(0.41666)) * 1.055 - vec3(0.055), c * 12.92, vec3(lessThanEqual(c, vec3(0.0031308)))); }`;

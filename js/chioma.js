@@ -6,25 +6,41 @@ export const branchColor = (kind) => kind === 3 ? 0x8a5a38 : kind === 7 ? 0x8f8a
 // Foglie delle latifoglie: contorno (metà destra, x larghezza e y dalla base alla punta, unità della lunghezza), lunghezza
 // in punti del disegno (512 punti = ~45 cm), quante per rametto, colore
 const LEAF = {
-  1: { L: 62, n: 46, c: [0.85, 1.05, 0.45], p: [[0.1, 0.05], [0.3, 0.25], [0.34, 0.5], [0.24, 0.78], [0, 1]] },
-  2: { L: 100, n: 34, c: [0.82, 1.0, 0.42], p: [[0.06, 0.06], [0.16, 0.2], [0.1, 0.27], [0.24, 0.4], [0.15, 0.47], [0.32, 0.62], [0.2, 0.7], [0.27, 0.84], [0.12, 0.97], [0, 1]] },
-  4: { L: 165, n: 22, c: [0.72, 0.85, 0.42], p: [[0.08, 0.06], [0.14, 0.2], [0.13, 0.22], [0.18, 0.42], [0.165, 0.44], [0.17, 0.62], [0.15, 0.64], [0.1, 0.84], [0, 1]] },
-  5: { L: 66, n: 9, c: [0.74, 0.88, 0.48], pinnate: 9, p: [[0.08, 0.05], [0.18, 0.3], [0.19, 0.5], [0.1, 0.82], [0, 1]] },
-  6: { L: 100, n: 28, c: [0.72, 0.84, 0.42], p: [[0.1, 0.05], [0.25, 0.25], [0.28, 0.5], [0.18, 0.78], [0.05, 0.94], [0, 1]] },
-  7: { L: 140, n: 17, c: [0.78, 0.86, 0.5], p: [[0.12, 0.08], [0.42, 0.06], [0.3, 0.2], [0.62, 0.42], [0.36, 0.42], [0.4, 0.66], [0.16, 0.58], [0.14, 0.78], [0, 1]] }
+  1: { L: 62, n: 58, c: [0.85, 1.05, 0.45], p: [[0.1, 0.05], [0.3, 0.25], [0.34, 0.5], [0.24, 0.78], [0, 1]] },
+  2: { L: 100, n: 41, c: [0.82, 1.0, 0.42], p: [[0.06, 0.06], [0.16, 0.2], [0.1, 0.27], [0.24, 0.4], [0.15, 0.47], [0.32, 0.62], [0.2, 0.7], [0.27, 0.84], [0.12, 0.97], [0, 1]] },
+  4: { L: 165, n: 40, c: [0.72, 0.85, 0.42], p: [[0.08, 0.06], [0.14, 0.2], [0.13, 0.22], [0.18, 0.42], [0.165, 0.44], [0.17, 0.62], [0.15, 0.64], [0.1, 0.84], [0, 1]] },
+  5: { L: 66, n: 11, c: [0.74, 0.88, 0.48], pinnate: 9, p: [[0.08, 0.05], [0.18, 0.3], [0.19, 0.5], [0.1, 0.82], [0, 1]] },
+  6: { L: 100, n: 40, c: [0.72, 0.84, 0.42], p: [[0.1, 0.05], [0.25, 0.25], [0.28, 0.5], [0.18, 0.78], [0.05, 0.94], [0, 1]] },
+  7: { L: 140, n: 30, c: [0.78, 0.86, 0.5], p: [[0.12, 0.08], [0.42, 0.06], [0.3, 0.2], [0.62, 0.42], [0.36, 0.42], [0.4, 0.66], [0.16, 0.58], [0.14, 0.78], [0, 1]] }
 };
+// Foglie e ciuffi d'aghi veri ritagliati da scansioni (tex/foglie.webp; ambientCG LeafSet 001, 003, 010, 014, 016, 024 e Poly Haven Pine Tree 01, CC0): dove stanno nell'atlante, per specie [x, y, larghezza,
+// altezza], picciolo in basso. Faggio e quercia sono proprio loro; castagno, frassino, ciliegio e platano sono le foglie più somiglianti che c'erano
+const FOTO = { 1: [[387, 930, 101, 132], [490, 930, 92, 132], [584, 930, 96, 132], [682, 930, 97, 132], [781, 930, 97, 132], [880, 930, 97, 132]], 2: [[627, 442, 106, 204], [735, 442, 139, 204], [0, 724, 154, 204], [156, 724, 150, 204], [308, 724, 138, 204], [448, 724, 125, 204]], 3: [[0, 0, 204, 440], [532, 0, 196, 300]], 4: [[206, 0, 77, 320], [285, 0, 83, 320], [370, 0, 82, 320], [454, 0, 76, 320]], 5: [[212, 930, 53, 136], [267, 930, 62, 136], [331, 930, 54, 136]], 6: [[575, 724, 93, 204], [670, 724, 111, 204], [783, 724, 107, 204], [892, 724, 117, 204], [0, 930, 108, 204], [110, 930, 100, 204]], 7: [[730, 0, 271, 280], [0, 442, 227, 280], [229, 442, 213, 280], [444, 442, 181, 280]] };
+let atlante = null; if (typeof Image !== 'undefined') { const im = new Image(); im.onload = () => { atlante = im; for (const k of Object.keys(sprayTex)) if (FOTO[k]) try { dipingi(+k, sprayTex[k]); } catch { /* resta il disegno */ } }; im.src = 'tex/foglie.webp'; }
+// Le foglie di una specie, a tre luci: in ombra, normali, al sole. E la loro sagoma scura, per l'ombra che fanno su quelle sotto
+function foglieVere(kind) {
+  return FOTO[kind].map(([x, y, w, h]) => { const una = (f, a) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(atlante, x, y, w, h, 0, 0, w, h); if (a) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = f; g.globalAlpha = a; g.fillRect(0, 0, w, h); } return c; };
+    return { w, h, c: [una('#0a1404', 0.27), una('#0a1404', 0.03), una('#d6e27a', 0.14)], ombra: una('#070d03', 1) }; });
+}
 const sprayTex = {};
 export function sprayTexture(kind) {
-  const broad = isBroad(kind), key = kind;
-  if (sprayTex[key]) return sprayTex[key];
+  if (sprayTex[kind]) return sprayTex[kind];
+  const t = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; sprayTex[kind] = t; dipingi(kind, t); return t;
+}
+function dipingi(kind, t) {
+  const broad = isBroad(kind), vere = atlante && FOTO[kind] ? foglieVere(kind) : null;
   const c = document.createElement('canvas');
   c.width = 512; c.height = 1024;
-  const g = c.getContext('2d');
+  const g = c.getContext('2d', { willReadFrequently: true });
   g.scale(2, 2);
   let seed = broad ? 7 : 3;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   g.lineCap = 'round';
-  if (kind === 3) {
+  if (kind === 3 && vere) {
+    // punta di un ramo di pino: ciuffi veri, quelli dietro in ombra
+    const ciuffo = (y, a, L, i, luce) => { const q = vere[i], W = L * q.w / q.h, x = 128 + 4 * Math.sin(y / 40); g.save(); g.translate(x, y); g.rotate(a); if (rnd() < 0.5) g.scale(-1, 1); g.globalCompositeOperation = 'source-atop'; g.globalAlpha = 0.45; g.drawImage(q.ombra, -W * 0.53, -L * 1.02 + 4, W * 1.06, L * 1.04); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.drawImage(q.c[luce], -W / 2, -L, W, L); g.restore(); };
+    for (const c of [[455, -0.5, 235, 1, 0], [448, 0.48, 240, 1, 0], [380, -0.62, 175, 0, 0], [372, 0.6, 180, 0, 0], [508, 0.02, 462, 0, 1], [405, -0.3, 210, 1, 2], [392, 0.34, 205, 1, 1], [320, -0.2, 215, 0, 1], [312, 0.24, 205, 1, 2]]) ciuffo(...c);
+  } else if (kind === 3) {
     // ciuffo di pino silvestre: aghi a coppie lunghi 5-7 cm, verde spento, a ventaglio attorno alla punta
     for (let q = 0; q < 420; q++) {
       const y = 470 - 400 * rnd() ** 1.3, up = (470 - y) / 400, a = -Math.PI / 2 + (rnd() - 0.5) * (2.7 - 0.9 * up), L = (95 + 60 * rnd()) * (0.75 + 0.25 * up), k = 0.55 + 0.6 * rnd();
@@ -53,17 +69,24 @@ export function sprayTexture(kind) {
     twig(128, 505, 128, 12, 4, 0.6);
   } else {
     // ciuffo di foglie: ellissi verdi sovrapposte con nervatura
-    g.strokeStyle = '#4a3a26'; g.lineWidth = 4; g.beginPath(); g.moveTo(128, 505); g.lineTo(128, 40); g.stroke();
+    // il rametto: storto e sempre più sottile, coi rametti laterali che portano le foglie
+    const asse = (y) => 128 + 5 * Math.sin(y / 61 + kind) + 2.5 * Math.sin(y / 23), legno = (x0, y0, x1, y1, w, c) => { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
+    for (let y = 511; y > 34; y -= 6) legno(asse(y), y, asse(y - 7), y - 7, 1 + 3.2 * (y / 511), '#4d3e2b');
     const S = LEAF[kind], blade = (x, y, a, L, k) => {
       g.save(); g.translate(x, y); g.rotate(a);
+      if (vere) {
+        // vista un po' di sbieco: più stretta; e a volte dal rovescio, specchiata
+        const q = vere[Math.floor(rnd() * vere.length)], W = L * q.w / q.h * (0.62 + 0.38 * rnd()) * (rnd() < 0.5 ? -1 : 1), H = L * (0.86 + 0.14 * rnd()); g.scale(Math.sign(W), 1);
+        const l = Math.abs(W); g.globalCompositeOperation = 'source-atop'; g.globalAlpha = 0.34; g.drawImage(q.ombra, -l * 0.55, -H * 1.02 + 2.5, l * 1.1, H * 1.06); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.drawImage(q.c[k < 76 ? 0 : k < 98 ? 1 : 2], -l / 2, -H, l, H); g.restore(); return;
+      }
       g.fillStyle = `rgb(${k * S.c[0] | 0},${k * S.c[1] + 6 | 0},${k * S.c[2] | 0})`;
       g.beginPath(); g.moveTo(0, 0); for (const [px, py] of S.p) g.lineTo(px * L, -py * L); for (const [px, py] of [...S.p].reverse()) g.lineTo(-px * L, -py * L); g.fill();
       g.strokeStyle = 'rgba(30,50,20,0.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -0.95 * L); g.stroke();
       g.restore();
     };
     for (let i = 0; i < S.n; i++) {
-      const y = 490 - i * 420 / S.n, a = (i % 2 ? 1 : -1) * (0.35 + 0.95 * rnd()), k = 60 + 50 * rnd(), L = S.L * (0.8 + 0.35 * rnd()), R = 30 * rnd();
-      const x = 128 + Math.sin(a) * R, y0 = y - Math.cos(a) * R;
+      const y = 490 - i * 420 / S.n, k = 60 + 50 * rnd(), L = S.L * (0.8 + 0.35 * rnd()), R = 30 * rnd(), largo = S.pinnate ? 190 + L : L + R, a = (i % 2 ? 1 : -1) * Math.min(0.35 + 0.95 * rnd(), Math.asin(Math.min(1, 112 / largo)) * (0.75 + 0.25 * rnd())); // le foglie lunghe puntano in avanti: non escono dalla foto
+      const xa = asse(y), x = xa + Math.sin(a) * R, y0 = y - Math.cos(a) * R; if (R > 3) legno(xa, y, x, y0, 1.6, '#5a4b33');
       if (!S.pinnate) { blade(x, y0, a, L, k); continue; }
       // frassino: foglia composta, foglioline a coppie lungo un picciolo di ~20 cm e una in punta
       const ax = Math.sin(a), ay = -Math.cos(a), len = 190;
@@ -72,10 +95,10 @@ export function sprayTexture(kind) {
       blade(x + ax * len, y0 + ay * len, a, L, k);
     }
   }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return (sprayTex[key] = t);
+  // Fuori dalle foglie il canvas è nero e trasparente: rimpicciolendo la foto nasceva un orlo scuro attorno a ogni foglia. Lì si mette il verde medio (gli aghi no: il buio fra l'uno e l'altro è giusto)
+  const D = g.getImageData(0, 0, 512, 1024), d = D.data, m = [0, 0, 0], bu = broad ? 1 : 0.5; let n = 0; for (let i = 0; i < d.length; i += 16) if (d[i + 3] > 200) { m[0] += d[i]; m[1] += d[i + 1]; m[2] += d[i + 2]; n++; } if (vere) for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 24) { d[i] = m[0] * bu / n; d[i + 1] = m[1] * bu / n; d[i + 2] = m[2] * bu / n; }
+  const R = new Uint8Array(d.length); for (let y = 0; y < 1024; y++) R.set(d.subarray(y * 2048, y * 2048 + 2048), (1023 - y) * 2048); // la prima riga in basso, come una foto caricata
+  t.dispose(); t.image = { data: R, width: 512, height: 1024 }; t.needsUpdate = true;
 }
 // shift(h): spostamento del fusto alla quota h, per le piante che pendono e non usano la curva nello shader
 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3(), NONE = () => [0, 0];
@@ -134,7 +157,7 @@ export function breakBranch(br, card, i) {
 }
 // toglie dalla pianta il ramo i (tagliato alla base): spariscono ramo e foglie
 export function dropBranch(br, card, i) {
-  br.setMatrixAt(i, zero); br.instanceMatrix.needsUpdate = true;
+  br.setMatrixAt(i, zero); br.instanceMatrix.clearUpdateRanges(); br.instanceMatrix.needsUpdate = true; card.instanceMatrix.clearUpdateRanges();
   const b = card.userData.br; let on = false;
   for (let k = 0; k < b.length; k++) if (b[k] === i) { card.setMatrixAt(k, zero); on = true; } else if (on && b[k] > i) break;
   if (on) card.instanceMatrix.needsUpdate = true;
@@ -148,7 +171,7 @@ export function takeBranches(br, card, list) {
     if (!ids.length) continue;
     const M = new THREE.InstancedMesh(src.geometry, src.material, ids.length);
     ids.forEach((id, n) => { src.getMatrixAt(id, m4); M.setMatrixAt(n, m4); if (src.instanceColor) { src.getColorAt(id, c); M.setColorAt(n, c); } src.setMatrixAt(id, zero); });
-    src.instanceMatrix.needsUpdate = true; M.frustumCulled = false; out.push(M);
+    src.instanceMatrix.clearUpdateRanges(); src.instanceMatrix.needsUpdate = true; M.frustumCulled = false; out.push(M);
   }
   return out;
 }

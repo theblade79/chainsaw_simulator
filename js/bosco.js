@@ -4,7 +4,7 @@
 // dettaglio (fusto a 20 lati, una carta di foglie ogni 3-4 ma più grande).
 import * as THREE from 'three';
 import { sweep } from './fall.js';
-import { TURN, SKY_GLSL, rumori } from './luce.js';
+import { TURN, SKY_GLSL, rumori, luceFoglie } from './luce.js';
 import { forma, dado } from './carattere.js';
 import { SHAPE, heightOf, trunkAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor } from './chioma.js';
 
@@ -164,12 +164,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   }
   leaf(k) {
     if (this.leafMats[k]) return this.leafMats[k];
-    const m = new THREE.MeshPhysicalMaterial({ map: sprayTexture(k), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1, specularIntensity: 0 });
-    m.onBeforeCompile = (sh) => {
-      sh.vertexShader = sh.vertexShader.replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>
-  transformedNormal = normalize(normalMatrix * normalize(vec3(normalize(instanceMatrix[3].xy + 1e-4) * 0.75, 0.65) + 0.35 * normalize((instanceMatrix * vec4(objectNormal, 0.0)).xyz)));`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
-    };
+    const m = new THREE.MeshBasicMaterial({ map: sprayTexture(k), alphaTest: 0.42, side: THREE.DoubleSide }); m.onBeforeCompile = luceFoglie; m.customProgramCacheKey = () => 'foglie';
     return (this.leafMats[k] = m);
   }
   wood(k) { return this.woodMats[k] || (this.woodMats[k] = new THREE.MeshPhysicalMaterial({ color: branchColor(k), roughness: 1, specularIntensity: 0.3 })); }
@@ -232,11 +227,13 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
       const I = []; let b = 0; for (const [e] of list) { for (const i of e.index.array) I.push(i + b); b += e.attributes.position.count; } g.setIndex(I); return g;
     };
     const o0 = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), s = new THREE.InstancedMesh(this.blobGeo, this.blobMat, L.length), m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
-    L.forEach((c, i) => s.setMatrixAt(i, m.compose(new THREE.Vector3(c.x, -c.z, 0.004), q, new THREE.Vector3(c.d / 200 * 7, 1, c.d / 200 * 7)))); for (const [e] of [...bark, ...top]) e.dispose();
+    L.forEach((c, i) => s.setMatrixAt(c.si = i, m.compose(new THREE.Vector3(c.x, -c.z, 0.004), q, new THREE.Vector3(c.d / 200 * 7, 1, c.d / 200 * 7)))); for (const [e] of [...bark, ...top]) e.dispose();
     G.add(s, new THREE.Mesh(join(bark), this.bark(k)), new THREE.Mesh(join(top), o0)); for (const c of G.children) c.frustumCulled = false; this.g.add(G);
   }
   // un vecchio ceppo che cede al verricello: esce con la sua zolla. Restituisce il gruppo da piegare
   pullOld(c) { const S = this.oldStump(c.kind, c.d / 200, c.h); S.position.set(c.x, 0, c.z); this.plate({ d: c.d, g: S }); this.g.add(S); (this.torn = this.torn || []).push(S); for (const [i, a, b] of c.v) { const P = this.oldG.children[i].geometry.attributes.position; for (let j = a; j < b; j++) P.setXYZ(j, c.x, -c.z, -3); P.needsUpdate = true; } c.rotto = true; return S; }
+  // ceppi vecchi proprio dove è caduto il fusto o dove si cammina: si tolgono. dove(x, z): coordinate del bosco
+  togliOld(dove) { if (!this.oldG) return; this.old.forEach((c) => { if (c.rotto || !c.v || !dove(c)) return; for (const [g, a, b] of c.v) { const P = this.oldG.children[g].geometry.attributes.position; for (let j = a; j < b; j++) P.setXYZ(j, c.x, -c.z, -3); P.needsUpdate = true; } this.oldG.children[0].setMatrixAt(c.si, new THREE.Matrix4().makeScale(0, 0, 0)); this.oldG.children[0].instanceMatrix.needsUpdate = true; c.rotto = true; }); }
   build(t) {
     const { rep, tileV, relief, look } = this.o, k = t.kind, r = t.d / 200, C = t.C = this.o.car(k, r, t.seed), H = heightOf(t.d), o = { kind: k, r, H, c0: SHAPE[k].c0 * H };
     const G = new THREE.Group(), inner = new THREE.Group(), shift = (h) => { const s = sweep(h); return [t.lean[0] * s, t.lean[1] * s]; };
