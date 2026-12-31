@@ -84,7 +84,7 @@ export class Prove {
 
   // ---------------------------------------------------------------- regole
   // attrezzo escluso? il perché, altrimenti null
-  forbid(t) { return this.p && !this.caricando && this.p.no && this.p.no.includes(t) ? 'In questa prova non si può usare: ' + ({ cunei: 'niente cunei', accetta: 'niente cunei', stanga: 'niente stanga', verricello: 'niente verricello' })[t] : null; }
+  forbid(t) { if (t === 'tirfor') t = 'verricello'; return this.p && !this.caricando && this.p.no && this.p.no.includes(t) ? 'In questa prova non si può usare: ' + ({ cunei: 'niente cunei', accetta: 'niente cunei', stanga: 'niente stanga', verricello: 'niente verricello' })[t] : null; }
   // di quanti gradi il verso d è fuori dal paletto: positivo a destra
   off(d) { return wr(-(Math.atan2(-d[0], d[1]) / RD - this.a)); }
   dir() { const v = this.x.notch(); return v ? v.d : this.mir ? dirOf(this.x.psi() / RD) : this.x.dir(); }

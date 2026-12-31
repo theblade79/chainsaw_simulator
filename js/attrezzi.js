@@ -49,7 +49,7 @@ export const CUNEO = { L: 0.14, h: 0.025, w: 0.025 };
 export const PALO = { L: 4.2 };
 function poleMesh() { const G = new THREE.Group(), a = rod(0.026, 0.018, PALO.L - 0.06, 0xb99a6a, 12), b = rod(0.013, 0.003, 0.09, 0x50565a, 8); b.position.x = PALO.L - 0.08; b.material.metalness = 0.7; b.material.roughness = 0.45; G.add(a, b); G.matrixAutoUpdate = false; G.visible = false; return G; }
 // Un attrezzo fatto di tanti pezzi: quelli dello stesso materiale diventano una maglia sola, così si disegna con poche chiamate
-function fondi(G) {
+export function fondi(G) {
   const M = new Map(); for (const o of G.children) { o.updateMatrix(); const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrix); if (!M.has(o.material)) M.set(o.material, []); M.get(o.material).push(g); o.geometry.dispose(); } G.clear();
   for (const [m, L] of M) { const g = new THREE.BufferGeometry(); for (const k of ['position', 'normal']) { const A = new Float32Array(L.reduce((n, e) => n + e.attributes[k].array.length, 0)); let i = 0; for (const e of L) { A.set(e.attributes[k].array, i); i += e.attributes[k].array.length; } g.setAttribute(k, new THREE.BufferAttribute(A, 3)); } for (const e of L) e.dispose(); const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; G.add(o); }
   G.matrixAutoUpdate = false; G.visible = false; return G;
@@ -476,7 +476,7 @@ export class Attrezzi {
       if (J.Mr) J.sega = lerpM(J.M1, M, k, this.sawM); if (J.t >= J.Tp) return this.end();
     }
     G.ahead.copy(this.spot(0)); G.top.copy(G.ahead); G.on += (on - G.on) * (1 - Math.exp(-dt * 8)); this.hands = H; this.held(J); if (['va', 'prende', 'torna'].includes(J.ph) && J.Tp - J.t < 0.55) J.aim = J.q1;
-    return this.out = { pose: free ? null : P, hands: free ? null : H, saw: J.sega, gaze: G, aim: J.aim };
+    return this.out = { pose: free ? null : P, hands: free ? null : H, saw: J.sega, gaze: G, aim: J.aim, piedi: J.ph === 'tiro' ? J.piedi : null };
   }
   nextOut(ph) { this.out = this.out || {}; this.next(ph); }
   // mano sinistra col cuneo: u da 0 a 1 mette il primo, da 1 a 2 il secondo. Il manico immaginario è il cuneo, lungo il verso del taglio
@@ -524,7 +524,7 @@ export function ropeSet(m, pts, smooth, cam) { const c = smooth ? new THREE.Catm
 export function ropeCurve(m, at, cam) {
   const g = m.geometry; if (!g.attributes.position) { const I = []; for (let i = 0; i < RN; i++) for (let j = 0; j < RS; j++) { const a = i * RS + j, b = i * RS + (j + 1) % RS; I.push(a, b, a + RS, b, b + RS, a + RS); } g.setAttribute('position', new THREE.BufferAttribute(new Float32Array((RN + 1) * RS * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array((RN + 1) * RS * 3), 3)); g.setIndex(I); }
   const P = g.attributes.position, N = g.attributes.normal, p = new V(), t = new V(), a = new V(), b = new V(), L = m.userData.p || (m.userData.p = Array.from({ length: RN + 1 }, () => new V())); for (let i = 0; i <= RN; i++) at(i / RN, L[i]);
-  for (let i = 0; i <= RN; i++) { p.copy(L[i]); t.subVectors(L[Math.min(RN, i + 1)], L[Math.max(0, i - 1)]).normalize(); a.set(0.3, 1, 0.2).cross(t).normalize(); b.crossVectors(t, a); const w = Math.max(0.0065, cam ? 0.0011 * p.distanceTo(cam) : 0); for (let j = 0; j < RS; j++) { const f = 2 * Math.PI * j / RS, x = Math.cos(f), y = Math.sin(f), k = i * RS + j; N.setXYZ(k, a.x * x + b.x * y, a.y * x + b.y * y, a.z * x + b.z * y); P.setXYZ(k, p.x + w * N.getX(k), p.y + w * N.getY(k), p.z + w * N.getZ(k)); } }
+  for (let i = 0; i <= RN; i++) { p.copy(L[i]); t.subVectors(L[Math.min(RN, i + 1)], L[Math.max(0, i - 1)]).normalize(); a.set(0.3, 1, 0.2).cross(t).normalize(); b.crossVectors(t, a); const w = Math.max(m.userData.r || 0.0065, cam ? 0.0011 * p.distanceTo(cam) : 0); for (let j = 0; j < RS; j++) { const f = 2 * Math.PI * j / RS, x = Math.cos(f), y = Math.sin(f), k = i * RS + j; N.setXYZ(k, a.x * x + b.x * y, a.y * x + b.y * y, a.z * x + b.z * y); P.setXYZ(k, p.x + w * N.getX(k), p.y + w * N.getY(k), p.z + w * N.getZ(k)); } }
   P.needsUpdate = N.needsUpdate = true;
 }
 // fascia da legare attorno a un fusto (la forma la fa chi la usa, tiro.js)

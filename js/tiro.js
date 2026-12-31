@@ -8,7 +8,8 @@
 // dove lo monta; ob ostacoli [x, z, raggio]; v velocità della fune; fade(f) stacco; done(cosa) avvisa a che punto è
 import * as THREE from 'three';
 import { alongM, setPos, lerpM, clamp, ease, mix, wrapD, UP, RD, PALO, VERR, winchMesh, pulleyMesh, ropeMesh, ropeSet, ropeCurve, strapMesh } from './attrezzi.js';
-import { pancia } from './fune.js';
+import { pancia, VE, TF } from './fune.js';
+import { metodi, PRESA } from './pompa.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion, M4 = THREE.Matrix4, one = new V(1, 1, 1), _m = new M4(), _s = new V();
 const [PX, PZ, PH, YAW, LEAN, SIDE, TWIST, , , , , , LA, LF, RA, RF] = [...Array(16).keys()];
@@ -22,15 +23,18 @@ export class Tiro {
   make() {
     if (this.g) return; const g = this.g = { win: winchMesh(), pul: pulleyMesh(), A: ropeMesh(), B: ropeMesh(), coda: ropeMesh(), sC: strapMesh(), sB: strapMesh(), fascia: strapMesh() }; g.fascia.matrixAutoUpdate = false; for (const m of Object.values(g)) { m.visible = false; this.scene.add(m); }
   }
-  clear() { if (this.g) for (const m of Object.values(this.g)) m.visible = false; this.s = this.w = null; this.up = this.laid = false; }
+  clear() { if (this.g) for (const m of Object.values(this.g)) m.visible = false; this.hideTF(); this.s = this.w = null; this.up = this.laid = false; this.kb = this.kc = 0; this.bOk = false; this.lv = this.rc = null; this.tl = null; this.pronta = false; }
   get ph() { return this.s ? this.s.ph : null; }
+  // cosa porta nella destra: il verricello, o il manico del tirfor; e dove lo tiene
+  get win() { return this.w && this.w.tf ? this.tf.manico : this.g.win; }
+  get man() { return this.w.tf ? [PRESA, 0, 0] : VERR.maniglia; }
 
   // ---------------------------------------------------------------- comincia e passa da una fase all'altra
   // w.modo: 'monta' tutto da capo, 'va' è già montato e ci torna
-  start(w) { this.make(); this.w = w; this.tools.job.look = this.look; this.hp = [0, 0.5 * TRATTO]; this.hb = [-1, -1]; if (w.modo === 'monta') { this.laid = false; this.up = false; this.band = null; this.go(w.S1); this.next('vaPianta'); } else { this.go(w.E); this.next('vaVerr'); } if (this.tools.job.salta) { this.tools.job.salta = false; this.skip(); } }
+  start(w) { this.make(); this.w = w; this.makeTF(); this.tools.job.look = this.look; this.hp = [0, 0.5 * TRATTO]; this.hb = [-1, -1]; if (w.modo === 'monta') { this.laid = false; this.up = false; this.band = null; this.go(w.S1); this.next('vaPianta'); } else { this.go(w.E); this.next('vaVerr'); } if (this.tools.job.salta) { this.tools.job.salta = false; this.skip(); } }
   next(ph) {
-    const O = this.oper, h = this.tools.hands, snap = {}; for (const q of 'LR') snap[q] = h && h[q] && O.wrist && O.wq ? { W: O.wrist[q].clone(), q: O.wq[q].clone() } : null;
-    this.s = { ph, t: 0, q0: Float64Array.from(this.tools.pose), snap, gm: this.g.win.matrix.clone() };
+    if (this.tools.job) this.tools.job.piedi = null; this.pronta = false; const O = this.oper, h = this.tools.hands, snap = {}; for (const q of 'LR') snap[q] = h && h[q] && O.wrist && O.wq ? { W: O.wrist[q].clone(), q: O.wq[q].clone() } : null;
+    this.s = { ph, t: 0, q0: Float64Array.from(this.tools.pose), snap, gm: this.win.matrix.clone() };
   }
   // mano com'era all'inizio della fase, portata dal corpo che si muove
   was(s) { const S = this.s, q = S.snap[s]; if (!q) return this.tools.hang(s); const m = this.tools.along(new M4().compose(q.W, q.q, one), S.q0, this.tools.pose, new M4()), p = new V(), r = new Q(); m.decompose(p, r, _s); return { W: p, q: r }; }
@@ -111,11 +115,11 @@ export class Tiro {
   // ---- col verricello nella destra e la fune nella sinistra, verso la carrucola o l'ancoraggio
   cutPorta() {
     const w = this.w, P = this.tools.pose, S1 = w.S1, o = fw(S1.yaw); this.layPole(); this.band = { y: w.h, k: 1 }; P.set(FERMO); P[PX] = S1.x - o.x * 0.5; P[PZ] = S1.z - o.z * 0.5; const t = w.B || w.Em; P[YAW] = yawOf((w.B ? w.Bp.x : t.x) - P[PX], (w.B ? w.Bp.z : t.z) - P[PZ]);
-    this.oper.place(P); this.tools.hands = null; this.up = true; this.g.win.visible = true; this.trail = [[P[PX], P[PZ]]]; this.tools.out = { pose: P }; if (w.B && !this.bOk) { this.go(w.Bs); this.next('portaB'); } else { this.go(w.Em); this.next('porta'); } this.s.snap = {}; this.look.copy(w.B ? w.Bp : w.Cp).setY(1);
+    this.oper.place(P); this.tools.hands = null; this.up = true; if (w.tf) this.posaTF(); else this.g.win.visible = true; this.trail = [[P[PX], P[PZ]]]; this.tools.out = { pose: P }; if (w.B && !this.bOk) { this.go(w.Bs); this.next('portaB'); } else { this.go(w.Em); this.next('porta'); } this.s.snap = {}; this.look.copy(w.B ? w.Bp : w.Cp).setY(1);
   }
   // maniglia nella destra, braccio disteso; fune nella sinistra, tenuta in fuori
   carry() {
-    const O = this.oper, P = this.tools.pose, y = P[YAW], f = fw(y), l = lf(y), sw = -(this.tools.don || 0), SR = this.tools.punto('R UpperArm'), SL = this.tools.punto('L UpperArm');
+    if (this.w.tf) return this.carryTF(); const O = this.oper, P = this.tools.pose, y = P[YAW], f = fw(y), l = lf(y), sw = -(this.tools.don || 0), SR = this.tools.punto('R UpperArm'), SL = this.tools.punto('L UpperArm');
     const WR = SR.clone().addScaledVector(l, -0.13).addScaledVector(f, 0.03 + 0.12 * sw).add(new V(0, -0.535, 0)), T = alongM(new V(), new V(f.x, 0.02 - 0.05 * sw, f.z), UP, new M4()), ro = this.tools.above(), g = O.grip('R2', T, 0, ro, {}); setPos(T, WR.clone().sub(g.W));
     const WL = SL.clone().addScaledVector(l, 0.24).addScaledVector(f, 0.24 - 0.05 * sw).add(new V(0, -0.36 + 0.015 * sw, 0)), u = new V(0, 1, 0).addScaledVector(f, 0.25).normalize(), TL = alongM(new V(), u, f, new M4()); if (this.roS == null) this.roS = this.roll('L', setPos(TL.clone(), WL), 0, P); const gl = O.grip('L', TL, 0, this.roS, {}); setPos(TL, WL.clone().sub(gl.W));
     const m = this.winAt(T, new M4()); this.hand = new V().setFromMatrixPosition(TL); return { R: { T, h: 0, ro, mine: true }, L: { T: TL, h: 0, ro: this.roS }, m };
@@ -125,11 +129,11 @@ export class Tiro {
   palm(s, out = new V()) { const O = this.oper, r = O.rest[s === 'R' ? 'R2' : 'L'], q = O.wq[s].clone().multiply(new Q().copy(r.Rh).invert()); return out.copy(r.centro).sub(r.W).applyQuaternion(q).add(O.wrist[s]); }
   // dopo il corpo: se il braccio non è arrivato fin dove doveva, il verricello e la fune stanno comunque nella mano
   after(cam) {
-    const h = this.held; this.held = null; if (!this.w) return; if (h && this.oper.wrist) { if (h.w > 0) { const d = this.palm('R').sub(h.p).multiplyScalar(h.w); if (d.lengthSq() < 0.25) { const m = this.g.win.matrix; m.elements[12] += d.x; m.elements[13] += d.y; m.elements[14] += d.z; this.g.win.matrixWorldNeedsUpdate = true; } } if (h.l) this.hand = this.palm('L'); } this.draw(cam);
+    const h = this.held; this.held = null; if (!this.w) return; if (h && this.oper.wrist) { if (h.w > 0) { const d = this.palm('R').sub(h.p).multiplyScalar(h.w); if (d.lengthSq() < 0.25) { const m = this.win.matrix; m.elements[12] += d.x; m.elements[13] += d.y; m.elements[14] += d.z; this.win.matrixWorldNeedsUpdate = true; } } if (h.l) { const q = this.palm('L'); if (this.w.tf) { const o = this.hand, d = this.hand0; if (d) this.hand = o.clone().add(q).sub(d); } else this.hand = q; } } this.draw(cam);
   }
-  winAt(T, out) { const [x, y, z] = VERR.maniglia; return out.copy(T).multiply(_m.makeTranslation(-x, -y, -z)); }
-  carried(dt, H) { const c = this.carry(); this.to(H, 'R', c.R, 0.3); this.to(H, 'L', c.L, 0.3); this.setWin(c.m); this.held = { p: new V().setFromMatrixPosition(c.R.T), w: 1, l: true }; this.drag(); return c; }
-  setWin(m) { const g = this.g.win; g.matrix.copy(m); g.matrixWorldNeedsUpdate = true; g.visible = true; }
+  winAt(T, out) { const [x, y, z] = this.man; return out.copy(T).multiply(_m.makeTranslation(-x, -y, -z)); }
+  carried(dt, H) { const c = this.carry(); this.to(H, 'R', c.R, 0.3); this.to(H, 'L', c.L, 0.3); this.setWin(c.m); if (this.w.tf) { this.matassaIn(c.L.T); this.hand0 = new V().setFromMatrixPosition(c.L.T); } this.held = { p: new V().setFromMatrixPosition(c.R.T), w: 1, l: true }; this.drag(); return c; }
+  setWin(m) { const g = this.win; g.matrix.copy(m); g.matrixWorldNeedsUpdate = true; g.visible = true; }
   // la fune lasciata a terra segue la strada fatta
   drag() { const P = this.tools.pose, L = this.trail, q = L[L.length - 1]; if (Math.hypot(P[PX] - q[0], P[PZ] - q[1]) > 0.7) L.push([P[PX], P[PZ]]); }
   portaB(dt, J, H) { const w = this.w; this.ahead(dt, w.Bp); const a = this.step(dt); this.carried(dt, H); if (a) this.next('aggancia'); }
@@ -137,7 +141,7 @@ export class Tiro {
   ahead(dt, p) { const P = this.tools.pose, d = Math.hypot(p.x - P[PX], p.z - P[PZ]), f = fw(P[YAW]); this.lookAt(d > 2.6 ? new V(P[PX] + f.x * 4, 0.7, P[PZ] + f.z * 4) : p, dt, 5); }
   // Chinato a terra: posa il verricello in Mg, lavora con le due mani in W, poi si rialza. Restituisce le mani mentre lavora
   bend(t, D, W, yaw, H, Mg, again) {
-    const S = this.s, P = this.tools.pose; if (!S.q) { S.q = this.over(W, yaw, new Float64Array(16)); S.mg = Mg; const e = new V(...VERR.maniglia).applyMatrix4(Mg), x = new V().setFromMatrixColumn(Mg, 0); S.Tg = alongM(e, x, UP, new M4()); S.ro = this.roll('R', S.Tg, 0, S.q); }
+    const S = this.s, P = this.tools.pose; if (!S.q) { S.q = this.over(W, yaw, new Float64Array(16)); S.mg = Mg; const e = new V(...this.man).applyMatrix4(Mg), x = new V().setFromMatrixColumn(Mg, 0); S.Tg = alongM(e, x, UP, new M4()); S.ro = this.roll('R', S.Tg, 0, S.q); }
     const dn = ease(t / 0.55), up = ease((t - D + 0.55) / 0.55), k = dn * (1 - up); this.mixP(S.q0, S.q, k); const f = fw(yaw), l = lf(yaw), busy = t > 0.75 && t < D - (again ? 0.8 : 0.5);
     // il verricello scende con la mano; alla fine, se serve ancora, lo riprende
     const c = this.carry(), a = again ? Math.max(1 - ease(t / 0.55), ease((t - D + 0.55) / 0.55)) : 1 - ease(t / 0.55); this.setWin(lerpM(Mg, c.m, a, new M4())); const T = lerpM(S.Tg, c.R.T, a, new M4()); this.held = { p: new V().setFromMatrixPosition(T), w: a > 0.02 ? Math.min(1, 3 * a) : 0, l: t < 0.45 || again && t > D - 0.35 }; const R = { T, h: 0, ro: S.ro + wrapD(c.R.ro - S.ro) * a }, wig = (g) => new V(0.035 * Math.sin(t * 7 + g), 0.025 * Math.sin(t * 9.3 + 2 * g), 0.035 * Math.cos(t * 6 + g)), at = (g) => ({ W: W.clone().addScaledVector(l, 0.13 * g).addScaledVector(f, 0.02 + 0.05 * g).add(wig(g)) });
@@ -146,16 +150,16 @@ export class Tiro {
     return t >= D;
   }
   aggancia(dt, J, H, t) {
-    const w = this.w, S = this.s; if (!S.mg0) { const y = w.Bs.yaw, f = fw(y), c = new V(w.Bp.x, VERR.y, w.Bp.z).addScaledVector(lf(y), -0.62).addScaledVector(f, -0.02); S.mg0 = alongM(c, f, UP, new M4()); }
+    const w = this.w, S = this.s; if (!S.mg0) { const y = w.Bs.yaw, f = fw(y), c = new V(w.Bp.x, w.tf ? 0.02 : VERR.y, w.Bp.z).addScaledVector(lf(y), -0.62).addScaledVector(f, -0.02); S.mg0 = alongM(c, f, UP, new M4()); }
     this.lookAt(w.Bp, dt); const end = this.bend(t, 2.6, new V(w.Bp.x, w.Bp.y + 0.05, w.Bp.z), w.Bs.yaw, H, S.mg0, true); this.kb = Math.max(this.kb, clamp((t - 0.95) / 0.4, 0, 1)); if (t > 1.3) this.bOk = true; if (end) { this.trail.push([w.Bp.x, w.Bp.z]); this.trail = [[w.Bp.x, w.Bp.z]]; this.go(w.Em); this.next('porta'); }
   }
   // sul posto: tamburo in Cp, la fascia attorno all'ancoraggio
   ground(out = new M4()) { const w = this.w; return alongM(w.Cp, w.Cf, UP, out); }
   monta(dt, J, H, t) {
-    const w = this.w; this.lookAt(w.Cp, dt); const end = this.bend(t, 2.3, new V(w.Cp.x, 0.27, w.Cp.z).addScaledVector(w.Cf, -0.14), w.Em.yaw, H, this.ground(), false); this.kc = clamp((t - 0.9) / 0.5, 0, 1); if (t > 1.2 && !this.laid) this.lay(); if (end) { this.go(w.E, 1.2); this.next('prende'); }
+    const w = this.w; if (w.tf) return this.montaTF(dt, J, H, t); this.lookAt(w.Cp, dt); const end = this.bend(t, 2.3, new V(w.Cp.x, 0.27, w.Cp.z).addScaledVector(w.Cf, -0.14), w.Em.yaw, H, this.ground(), false); this.kc = clamp((t - 0.9) / 0.5, 0, 1); if (t > 1.2 && !this.laid) this.lay(); if (end) { this.go(w.E, 1.2); this.next('prende'); }
   }
   lay() { this.laid = true; this.kc = Math.max(this.kc || 0, 0.01); this.w.done('montato'); }
-  prende(dt, J, H) { this.lookAt(this.w.Cp, dt); if (this.step(dt)) this.next('tira'); }
+  prende(dt, J, H) { if (this.w.tf) return this.prendeTF(dt, J, H); this.lookAt(this.w.Cp, dt); if (this.step(dt)) this.next('tira'); }
   // è già montato: ci va dalla motosega
   vaVerr(dt) { this.ahead(dt, this.w.Cp); if (this.step(dt)) this.next('tira'); }
 
@@ -163,7 +167,7 @@ export class Tiro {
   // La coda va dall'anello sopra il tamburo alle mani. Finché la fune corre una mano la accompagna indietro, l'altra torna avanti
   tail() { const P = this.tools.pose, f = fw(P[YAW]), l = lf(P[YAW]), at = ([a, y], s = -0.03) => new V(P[PX], y, P[PZ]).addScaledVector(f, a).addScaledVector(l, s), G = new V(...VERR.guida).applyMatrix4(this.g.win.matrix), F = at(DAV), D = at(DIE); return { G, F, D, f, l }; }
   tira(dt, J, H, t) {
-    const w = this.w, P = this.tools.pose, S = this.s; if (t - dt < 0.01 || !S.q) { S.q = Float64Array.from(FERMO); S.q[PX] = w.E.x; S.q[PZ] = w.E.z; S.q[YAW] = w.E.yaw; S.q[LEAN] = 7; S.ro = null; w.done('pronto'); }
+    if (this.w.tf) return this.pompa(dt, J, H, t); const w = this.w, P = this.tools.pose, S = this.s; if (t - dt < 0.01 || !S.q) { S.q = Float64Array.from(FERMO); S.q[PX] = w.E.x; S.q[PZ] = w.E.z; S.q[YAW] = w.E.yaw; S.q[LEAN] = 7; S.ro = null; w.done('pronto'); }
     this.mixP(S.q0, S.q, ease(t / 0.4)); const v = Math.max(0, w.v()), T = clamp(w.T() / 9810, 0, 1); this.sway = (this.sway || 0) + ((v ? 1 : 0) - (this.sway || 0)) * Math.min(1, dt * 5);
     // mani: hp quanto è arrivata indietro la mano che tiene (m), hb tempo da quando ha lasciato (-1: tiene)
     const hp = this.hp, hb = this.hb; for (let i = 0; i < 2; i++) { if (hb[i] >= 0) { hb[i] += dt; if (hb[i] >= TORNA) { hb[i] = -1; hp[i] = 0; } } else hp[i] = Math.min(TRATTO * 1.12, hp[i] + v * dt); } for (let i = 0; i < 2; i++) if (hb[i] < 0 && hp[i] >= TRATTO && hb[1 - i] < 0) hb[i] = 0;
@@ -177,7 +181,7 @@ export class Tiro {
   // la coda: tesa fino alla mano davanti, poi scende a terra e si ammucchia
   coda(G, F, D, u, l) { const P = this.tools.pose, f = fw(P[YAW]), e = D.clone().addScaledVector(u, 0.12), g = (a, s, y) => new V(P[PX], y, P[PZ]).addScaledVector(f, a).addScaledVector(l, s); this.tl = [G, F, D, e, g(0.12, -0.24, 0.62), g(0.16, -0.32, 0.16), g(0.3, -0.42, 0.012), g(0.12, -0.62, 0.012), g(-0.12, -0.42, 0.014), g(0.1, -0.3, 0.016), g(0.28, -0.55, 0.012)]; }
   // la coda lasciata: scende dall'anello e resta a terra accanto al verricello
-  lay0() { const G = new V(...VERR.guida).applyMatrix4(this.g.win.matrix), f = this.w.Cf, s = this.w.Cs, r = this.w.C.r + 0.12, g = (a, b, y = 0.012) => new V(this.w.Cp.x, y, this.w.Cp.z).addScaledVector(f, a).addScaledVector(s, b + r); this.tl = [G, g(-0.18, -0.1 - r * 0.6, 0.15), g(-0.34, -0.1), g(-0.6, 0.12), g(-0.4, 0.34), g(-0.15, 0.17), g(-0.42, 0.05), g(-0.66, 0.3)]; }
+  lay0() { if (this.w.tf) return; const G = new V(...VERR.guida).applyMatrix4(this.g.win.matrix), f = this.w.Cf, s = this.w.Cs, r = this.w.C.r + 0.12, g = (a, b, y = 0.012) => new V(this.w.Cp.x, y, this.w.Cp.z).addScaledVector(f, a).addScaledVector(s, b + r); this.tl = [G, g(-0.18, -0.1 - r * 0.6, 0.15), g(-0.34, -0.1), g(-0.6, 0.12), g(-0.4, 0.34), g(-0.15, 0.17), g(-0.42, 0.05), g(-0.66, 0.3)]; }
   // lascia la coda fermata e torna alla motosega
   leave() { this.w.done('lascia'); const J = this.tools.job; this.lay0();
     const q = this.oper.goal(J.Mr || J.M || J.M0, { vert: true }, new Float64Array(16)), r = Math.hypot(q[PX], q[PZ]) || 1, a = [q[PX] / r, q[PZ] / r]; this.go({ x: q[PX] + a[0] * 0.25, z: q[PZ] + a[1] * 0.25, yaw: q[YAW] }); this.next('torna1'); }
@@ -197,20 +201,20 @@ export class Tiro {
   // è già al verricello, con la coda in mano
   now() { this.layPole(); this.jump(); const P = this.tools.pose; P.set(FERMO); P[PX] = this.w.E.x; P[PZ] = this.w.E.z; P[YAW] = this.w.E.yaw; this.oper.place(P); this.tools.hands = null; this.tools.out = { pose: P }; this.next('tira'); this.s.snap = {}; }
   // tutto al suo posto senza passaggi
-  jump() { this.make(); this.band = { y: this.w.h, k: 1 }; this.up = true; this.bOk = true; this.kb = this.kc = 1; this.setWin(this.ground()); if (!this.laid) this.lay(); }
+  jump() { this.make(); this.band = { y: this.w.h, k: 1 }; this.up = true; this.bOk = true; this.kb = this.kc = 1; if (this.w.tf) { this.posaTF(); this.tubo = 'leva'; this.tf.manico.userData.apri(1); this.restoTF(); } else this.setWin(this.ground()); if (!this.laid) this.lay(); }
 
   // ---------------------------------------------------------------- fune, fasce, carrucola
   draw(cam) {
     const g = this.g, w = this.w; if (!g || !w) return; const b = this.band; g.fascia.visible = !!b && b.k > 0; if (b) { const D = w.dirL(), r = w.rA(b.y), key = [r.toFixed(3), D.x.toFixed(2), D.z.toFixed(2), b.k.toFixed(2)].join(); if (key !== this.bk) { this.bk = key; sling(g.fascia, { x: 0, z: 0, r: r + 0.004 }, 0, D, D.clone().multiplyScalar(r + 0.1), null, 0.05, b.k); } g.fascia.matrix.copy(w.band(b.y)); g.fascia.matrixWorldNeedsUpdate = true; }
     const hook = b && b.k >= 1 ? w.hook(b.y) : null, on = this.up && hook; g.A.visible = !!on; g.B.visible = !!on && !!w.B && !!this.bOk; g.pul.visible = g.sB.visible = !!w.B && this.kb > 0; g.sC.visible = this.up && this.kc > 0; g.coda.visible = !!this.laid && !!this.tl || !!on && !this.laid;
     if (w.B && this.kb > 0) { const k = this.kb.toFixed(2); if (this.sbk !== k) { this.sbk = k; const e = w.Bp.clone().addScaledVector(w.Bn, 0.105); sling(g.sB, w.B, w.Bp.y, w.Bn.clone().negate(), e, null, 0.05, this.kb); alongM(w.Bp, new V().crossVectors(w.Bn, w.Bz), w.Bn, g.pul.matrix); g.pul.matrixWorldNeedsUpdate = true; } g.pul.visible = this.kb > 0.6; }
-    if (this.up && this.kc > 0) { const k = this.kc.toFixed(2); if (this.sck !== k) { this.sck = k; const m = this.ground(), e = [-0.105, -0.027].map((z) => new V(-0.316, -0.03, z).applyMatrix4(m)); sling(g.sC, w.C, Math.min(0.2, w.C.h - 0.08), w.Cf, e[1], e[0], 0.05, this.kc); } }
+    if (w.tf) { if (this.up) this.drawTF(cam); } else if (this.up && this.kc > 0) { const k = this.kc.toFixed(2); if (this.sck !== k) { this.sck = k; const m = this.ground(), e = [-0.105, -0.027].map((z) => new V(-0.316, -0.03, z).applyMatrix4(m)); sling(g.sC, w.C, Math.min(0.2, w.C.h - 0.08), w.Cf, e[1], e[0], 0.05, this.kc); } }
     if (!on) return;
     if (this.laid) { // montata: due tratti con la loro pancia, che si posano a terra quando la fune è lenta
-      const T = w.T(), D = w.drum(); arc(g.A, hook, w.B ? w.Bp : D, T, cam); if (w.B) arc(g.B, w.Bp, D, T, cam); if (this.tl) ropeSet(g.coda, this.tl, 1, cam);
+      const T = w.T(), D = w.tf ? this.bocca : w.drum(), m = w.tf ? TF : VE; arc(g.A, hook, w.B ? w.Bp : D, T, cam, m); if (w.B) arc(g.B, w.Bp, D, T, cam, m); if (this.tl) ropeSet(g.coda, this.tl, 1, cam);
     } else { // srotolata: scende dalla fascia, resta a terra dove è passato, risale alla mano
       const a = this.hand || hook, L = this.trail || [], G = [hook], c0 = w.B && this.bOk ? null : L[0]; if (c0) { const d = new V(c0[0] - hook.x, 0, c0[1] - hook.z), l = d.length() || 1; G.push(hook.clone().addScaledVector(d, 0.10 * Math.min(1, 1 / l)).setY(hook.y * 0.5), hook.clone().addScaledVector(d, Math.min(1, 0.3 / l)).setY(0.03)); }
-      const flat = (q) => new V(q[0], 0.012, q[1]); if (w.B && this.bOk) { arc(g.A, hook, w.Bp, 14, cam); const R = [w.Bp.clone()]; for (const q of L.slice(1)) if (Math.hypot(q[0] - a.x, q[1] - a.z) > 2.2) R.push(flat(q)); this.rise(R, a, cam); ropeSet(g.B, R, R.length > 2 ? 1 : 0, cam); }
+      const flat = (q) => new V(q[0], 0.012, q[1]); if (w.B && this.bOk) { arc(g.A, hook, w.Bp, w.tf ? 160 : 14, cam, w.tf ? TF : VE); const R = [w.Bp.clone()]; for (const q of L.slice(1)) if (Math.hypot(q[0] - a.x, q[1] - a.z) > 2.2) R.push(flat(q)); this.rise(R, a, cam); ropeSet(g.B, R, R.length > 2 ? 1 : 0, cam); }
       else { for (const q of L) if (Math.hypot(q[0] - a.x, q[1] - a.z) > 2.2 && Math.hypot(q[0] - hook.x, q[1] - hook.z) > 0.6) G.push(flat(q)); this.rise(G, a, cam); ropeSet(g.A, G, G.length > 2 ? 1 : 0, cam); }
     }
   }
@@ -221,10 +225,13 @@ export class Tiro {
 }
 const CORRE = Object.assign(CAMMINA.slice(), { [LEAN]: 13, [PH]: 0.875 });
 // tratto teso fra a e b col tiro T: la pancia del suo peso; dove toccherebbe terra ci si appoggia
-function arc(m, a, b, T, cam) { const f = Math.min(6, pancia(a.distanceTo(b), T)); ropeCurve(m, (u, p) => { p.lerpVectors(a, b, u); p.y = Math.max(0.012, p.y - 4 * f * u * (1 - u)); }, cam); }
+function arc(m, a, b, T, cam, d) {
+  if (d && d.terra) { const D = Math.hypot(a.x - b.x, a.z - b.z), x1 = Math.sqrt(2 * T * Math.max(a.y, 0.02) / d.w), x2 = Math.sqrt(2 * T * Math.max(b.y, 0.02) / d.w); if (x1 + x2 < D) return ropeCurve(m, (u, p) => { p.lerpVectors(a, b, u); const x = u * D; p.y = 0.011 + (x < x1 ? a.y * (1 - x / x1) ** 2 : D - x < x2 ? b.y * (1 - (D - x) / x2) ** 2 : 0); }, cam); }
+  const f = Math.min(6, pancia(a.distanceTo(b), T, d)); ropeCurve(m, (u, p) => { p.lerpVectors(a, b, u); p.y = Math.max(0.012, p.y - 4 * f * u * (1 - u)); }, cam); }
 // Fascia attorno a un tronco A alla quota y, larga 2 h, coi due capi in e1 ed e2 (o tutti e due in e1). k: quanta se ne vede, da dietro in avanti
 function sling(m, A, y, f, e1, e2, h, k) {
   const P = [], I = [], a0 = Math.atan2(f.z, f.x), n = 30, r = A.r + 0.006, d = Math.hypot(e1.x - A.x, e1.z - A.z), q = Math.acos(clamp(r / Math.max(d, r * 1.02), 0, 1)) || 0.5, g = Math.PI - (Math.PI - q) * k, put = (x, yy, z, w) => { P.push(x, yy - w, z, x, yy + w, z); }; e2 = e2 || e1;
   if (k >= 1) put(e1.x, e1.y, e1.z, h * 0.35); for (let i = 0; i <= n; i++) { const a = a0 + g + (2 * Math.PI - 2 * g) * i / n; put(A.x + r * Math.cos(a), y, A.z + r * Math.sin(a), h * 0.5); } if (k >= 1) put(e2.x, e2.y, e2.z, h * 0.35);
   for (let i = 1; i < P.length / 6; i++) { const c = 2 * i; I.push(c - 2, c - 1, c, c, c - 1, c + 1); } const G = m.geometry; G.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); G.setIndex(I); G.computeVertexNormals();
 }
+Object.assign(Tiro.prototype, metodi, { sling: (...a) => sling(...a) });

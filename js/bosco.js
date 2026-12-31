@@ -216,12 +216,16 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   }
   // Vecchi ceppi fra gli 11 e i 16 m dal centro del bosco: ci si lega il verricello. Tutti insieme sono tre oggetti soli da disegnare
   // (corteccia, facce, ombre)
+  // mis: diametro di sempre, e quello quando la pianta scelta è da 60 cm in su: dove crescono piante così anche i ceppi dei tagli vecchi sono grossi
   oldOnes(k) {
-    const R = this.rand, D = [14, 16, 18, 22, 25, 28, 32, 32, 36, 40, 44, 48], out = [], a0 = R() * 6.283; for (let i = D.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [D[i], D[j]] = [D[j], D[i]]; }
-    D.forEach((d, i) => { for (let n = 0; n < 40; n++) { const a = a0 + (i + 0.7 * (R() - 0.5)) * 6.283 / D.length, l = 11 + 5 * R(), x = Math.cos(a) * l, z = Math.sin(a) * l; if (this.trees.every((t) => Math.hypot(t.x - x, t.z - z) > 1.7 + t.d / 200)) { out.push({ x, z, d, kind: k, h: 0.3 + 0.16 * R(), old: true }); return; } } }); return out;
+    const R = this.rand, S = [14, 16, 18, 22, 25, 28, 32, 32, 36, 40, 44, 48], B = [22, 25, 30, 34, 38, 42, 46, 50, 52, 56, 60, 66], D = S.map((d, i) => i), out = [], a0 = R() * 6.283, q = this.grosso ? 1 : 0; for (let i = D.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [D[i], D[j]] = [D[j], D[i]]; }
+    D.forEach((m, i) => { const mis = [S[m], B[m]]; for (let n = 0; n < 40; n++) { const a = a0 + (i + 0.7 * (R() - 0.5)) * 6.283 / D.length, l = 11 + 5 * R(), x = Math.cos(a) * l, z = Math.sin(a) * l; if (this.trees.every((t) => Math.hypot(t.x - x, t.z - z) > 1.7 + t.d / 200)) { out.push({ x, z, d: mis[q], mis, kind: k, h: 0.3 + 0.16 * R(), old: true }); return; } } }); return out;
   }
+  // cambia misura ai ceppi vecchi, negli stessi posti; si ridisegnano con fill()
+  ceppi(grosso) { if (this.grosso === !!grosso) return; this.grosso = !!grosso; for (const c of this.old || []) if (!c.rotto) c.d = c.mis[grosso ? 1 : 0]; this.viaOld(); }
+  viaOld() { if (!this.oldG) return; this.g.remove(this.oldG); for (const c of this.oldG.children) if (c.geometry !== this.blobGeo) c.geometry.dispose(); this.oldG = null; }
   buildOld() {
-    const L = this.old, k = L[0].kind, bark = [], top = [], G = this.oldG = new THREE.Group(); G.rotation.x = -Math.PI / 2;
+    const L = this.old.filter((c) => !c.rotto), k = this.old[0].kind, bark = [], top = [], G = this.oldG = new THREE.Group(); G.rotation.x = -Math.PI / 2;
     for (const c of L) { const o = this.oldStump(k, c.d / 200, c.h, 1), [a, b, t] = o.children[0].children; bark.push([a.geometry, c], [b.geometry, c]); top.push([t.geometry, c]); c.v = []; }
     const join = (list) => { // stesse proprietà, spostate al loro posto
       const names = Object.keys(list[0][0].attributes), g = new THREE.BufferGeometry(); for (const n of names) { const s = list[0][0].attributes[n].itemSize, A = new Float32Array(list.reduce((q, [e]) => q + e.attributes[n].count * s, 0)); let o = 0; for (const [e, c] of list) { const v = e.attributes[n].array; A.set(v, o); if (n === 'position') for (let i = 0; i < v.length; i += 3) { A[o + i] += c.x; A[o + i + 1] -= c.z; } if (n === 'position') c.v.push([list === bark ? 1 : 2, o / s, (o + v.length) / s]); o += v.length; } g.setAttribute(n, new THREE.BufferAttribute(A, s)); }
@@ -330,7 +334,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     const spazio = (t) => Math.min(...out.filter((o) => o !== t).map((o) => Math.hypot(o.x - t.x, o.z - t.z)));
     out.slice(1).filter((t) => Math.hypot(t.x - out[0].x, t.z - out[0].z) > 5.5).sort((a, b) => spazio(b) - spazio(a)).slice(0, 2).forEach((t, i) => { t.d = (i ? [70, 80] : [60, 70])[Math.floor(R() * 2)]; const l = Math.hypot(...t.lean), m = Math.min(1, 0.105 / Math.max(l, 1e-6)); t.lean = [t.lean[0] * m, t.lean[1] * m]; });
     out.forEach((t) => { t.state = 'su'; t.seed = t.seed || 1 + Math.floor(R() * 1e6); t.g = t.relic = null; });
-    this.trees = out; if (this.oldG) { this.g.remove(this.oldG); for (const c of this.oldG.children) if (c.geometry !== this.blobGeo) c.geometry.dispose(); this.oldG = null; } this.old = this.oldOnes(kinds[0]);
+    this.trees = out; this.viaOld(); this.grosso = out[0].d >= 60; this.old = this.oldOnes(kinds[0]);
     this.scatter();
   }
   // pendenze: metà quasi dritte (fino a 1,5°), una su tre fra 2° e 6°, le altre fra 8° e 16°, in una direzione qualsiasi
@@ -339,7 +343,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     return { kind: kinds[Math.floor(R() * kinds.length)], d: D[Math.floor(R() * D.length)], lean: [Math.cos(a) * l, Math.sin(a) * l] };
   }
   // piante delle specie già scaricate
-  fill(ready) { if (!this.oldG && this.old && this.old.length && ready(this.old[0].kind)) this.buildOld(); for (const t of this.trees) if (t.state === 'su' && t !== this.active && !t.g && ready(t.kind)) this.build(t); }
+  fill(ready) { if (!this.oldG && this.old && this.old.some((c) => !c.rotto) && ready(this.old[0].kind)) this.buildOld(); for (const t of this.trees) if (t.state === 'su' && t !== this.active && !t.g && ready(t.kind)) this.build(t); }
   go(t) {
     if (this.active && this.active !== t && this.active.relic) this.active.relic.visible = true;
     this.active = t;
