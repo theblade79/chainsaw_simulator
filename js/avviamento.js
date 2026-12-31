@@ -39,7 +39,12 @@ export class Avviamento {
     this.filo = new THREE.Mesh(new THREE.CylinderGeometry(1.7e-3, 1.7e-3, 1, 7), new THREE.MeshStandardMaterial({ color: 0xc9c4b4, roughness: 0.8 })); this.filo.castShadow = true; this.filo.visible = false; this.filo.frustumCulled = false; x.barG.add(this.filo);
     this.P = new Float64Array(NQ); this.pose = this.P.subarray(0, 16); this.B = new Float64Array(NQ); this.G = { ahead: new V(), top: new V(), k: 0, on: 1 }; this.Tc = new M4(); this.H = { L: null, R: null };
     for (const b of document.querySelectorAll('#avvLev button')) b.onclick = () => this.leva(b.dataset.l, true);
+    // Il telefono a volte non dice che il dito si è alzato (strappo che esce dallo schermo, notifica, cambio di app): il cordino restava teso per sempre
+    const via = (e) => { if (!e || e.touches ? !e || !e.touches.length : this.dito && e.pointerId === this.dito.id) this.perso(); }; for (const k of ['pointerup', 'pointercancel', 'touchend', 'touchcancel']) addEventListener(k, via, { capture: true, passive: true });
+    addEventListener('blur', () => this.perso()); addEventListener('pagehide', () => this.perso()); document.addEventListener('visibilitychange', () => { if (document.hidden) this.perso(); });
   }
+  // il dito non c'è più: la mano accompagna il cordino a posto
+  perso() { this.forse = null; const d = this.dito; if (d && d.fine == null) d.fine = Math.max(ora(), d.coda[d.coda.length - 1][0]); }
   // motorino d'avviamento di quella motosega, con la benzina che ha in corpo
   motore(T) { const m = this.x.scheda(), k = m.nome; const c = this.C[k] || (this.C[k] = new Cordino(m, T)); c.T = T; return c; }
   // la leva la muove lui, da solo quando serve; se la tocca chi gioca, da lì in poi decide chi gioca
@@ -97,14 +102,14 @@ export class Avviamento {
     if (vicino(this.c.s)) this.prende(e, this.c.s, [[quando(e), e.clientY]]); else if (vicino(0)) this.prende(e, 0, [[quando(e), e.clientY]]); else { this.forse = { id: e.pointerId, x: e.clientX, y: e.clientY, tr: [[quando(e), e.clientY]] }; return false; } return true;
   }
   // tr: traccia del dito [istante, y] da quando ha toccato lo schermo. Si può riprendere la manopola anche mentre il cordino rientra
-  prende(e, s0, tr) { if (this.str) this.fine(); const y0 = tr[0][1], k = 1.15 / this.ppm(); this.dito = { id: e.pointerId, y0, k, s0, coda: tr.map(([t, y]) => [t, Math.max(0, s0 + (y0 - y) * k)]), fine: null }; this.forse = null; this.mai = false; this.c.nuovo(); this.str = { rpm: 0, ev: [], t: 0 }; this.scatto = 0; this.x.tocco(12); }
+  prende(e, s0, tr) { if (this.str) this.fine(); const y0 = tr[0][1], k = 1.15 / this.ppm(); this.dito = { id: e.pointerId, y0, k, s0, coda: tr.map(([t, y]) => [t, Math.max(0, s0 + (y0 - y) * k)]), fine: null, vivo: ora() }; this.forse = null; this.mai = false; this.c.nuovo(); this.str = { rpm: 0, ev: [], t: 0 }; this.scatto = 0; this.x.tocco(12); }
   muovi(e) {
     const L = e.getCoalescedEvents ? e.getCoalescedEvents() : [], E = L.length ? L : [e], f = this.forse;
     if (f && f.id === e.pointerId) {
       for (const q of E) { const t = quando(q); if (t > f.tr[f.tr.length - 1][0] + 5e-4) f.tr.push([t, q.clientY]); } const dx = Math.abs(e.clientX - f.x), su = f.y - e.clientY;
       if (su > 9 && su > 1.2 * dx && this.ph === 'pronto' && !this.dito) { this.prende(e, this.c.s, f.tr); return true; } if (dx > 9 || su < -9) this.forse = null; return !!this.forse;
     }
-    const d = this.dito; if (!d || d.id !== e.pointerId) return false; if (d.fine == null) for (const q of E) { const t = quando(q); if (t > d.coda[d.coda.length - 1][0] + 5e-4) d.coda.push([t, Math.max(0, d.s0 + (d.y0 - q.clientY) * d.k)]); }
+    const d = this.dito; if (!d || d.id !== e.pointerId) return false; d.vivo = ora(); if (d.fine == null) for (const q of E) { const t = quando(q); if (t > d.coda[d.coda.length - 1][0] + 5e-4) d.coda.push([t, Math.max(0, d.s0 + (d.y0 - q.clientY) * d.k)]); }
     return true;
   }
   su(e) { if (this.forse && this.forse.id === e.pointerId) this.forse = null; const d = this.dito; if (!d || d.id !== e.pointerId) return false; if (d.fine == null) d.fine = Math.max(quando(e), d.coda[d.coda.length - 1][0]); return true; }
@@ -121,7 +126,8 @@ export class Avviamento {
 
   tick(dt) {
     if (!this.on) return; const c = this.c, x = this.x, F = x.freno, op = x.oper.on; this.t += dt; dt = Math.min(dt, 0.05); const adesso = ora(), ph = this.ph;
-    if (ph !== 'pronto') this.tp = adesso;
+    if (ph !== 'pronto') this.tp = adesso; else if (this.dito && this.dito.fine == null && adesso - this.dito.vivo > 3) this.perso(); // fermo da tre secondi a cordino tirato: il dito non c'è più
+    if (c.s > 0 && (ph === 'mette' || ph === 'leva')) { c.passo(dt, null); c.ev.length = 0; } // il cordino finisce di rientrare anche mentre muove la leva
     if (ph === 'frena') {
       if (this.volta('freno', 0.35) && !F.on()) F.metti(); if (this.t > 0.5 && !F.fa()) { this.next('giu'); this.consiglio(true); }
     } else if (ph === 'giu') { if (this.t >= 0.95) { this.next('mette'); this.consiglio(true); } }
@@ -200,6 +206,7 @@ export class Avviamento {
   piega(s, q = new Q()) { const d = this.g.clone().addScaledVector(this.u, s).sub(this.e).normalize(); return q.slerp(_q.setFromUnitVectors(this.gambo, d), clamp(s / 0.12, 0, 1)); }
   terna(s, e, out = new M4()) { return alongM(this.g.clone().addScaledVector(this.u, s).applyMatrix4(e), new V(1, 0, 0).applyQuaternion(this.piega(s)).transformDirection(e), UP, out); }
   disegna() {
+    if (!this.on) return;
     const h = this.x.moto().maniglia, s = this.c.s; if (!h) return; const a = this.e, g1 = this.g.clone().addScaledVector(this.u, s), d = g1.clone().sub(a).normalize(), q = this.piega(s); h.quaternion.copy(q); h.position.copy(g1).sub(this.g.clone().applyQuaternion(q));
     // il cordino va dal foro del carter al gambo della manopola
     const l0 = this.g.distanceTo(a), piede = g1.clone().addScaledVector(d, -0.92 * l0), v = piede.clone().sub(a), L = v.length(); this.filo.visible = s > 0.004; if (this.filo.visible) { this.filo.position.copy(a).addScaledVector(v, 0.5); this.filo.scale.set(1, L, 1); this.filo.quaternion.setFromUnitVectors(UP, v.normalize()); }

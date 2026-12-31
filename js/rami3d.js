@@ -41,11 +41,14 @@ function legnoMat(tex, kind, tratto = false) {
 }
 // Contorni dei sei rametti (tex/rametti.webp) in 6 fasce: sinistra, destra, altezza, da 0 a 1 (scripts/sagome.py, con sagoma() di forma.js)
 const SAG = new Float32Array([0.481, 0.52, 0, 0.364, 0.593, 0.162, 0.123, 0.662, 0.325, 0.034, 0.924, 0.487, 0.034, 0.924, 0.649, 0.228, 0.734, 0.812, 0.513, 0.569, 0.974, 0.487, 0.518, 0, 0.38, 0.616, 0.162, 0.055, 0.751, 0.324, 0.034, 0.891, 0.486, 0.034, 0.891, 0.648, 0.284, 0.7, 0.809, 0.565, 0.606, 0.971, 0.486, 0.515, 0, 0.327, 0.604, 0.162, 0.094, 0.938, 0.325, 0.094, 0.938, 0.487, 0.263, 0.685, 0.649, 0.263, 0.69, 0.812, 0.3, 0.69, 0.974, 0.417, 0.53, 0, 0.417, 0.625, 0.158, 0.428, 1, 0.315, 0.078, 1, 0.473, 0.078, 0.945, 0.63, 0.339, 0.932, 0.788, 0.4, 0.424, 0.945, 0.443, 0.604, 0, 0.443, 0.604, 0.13, 0.468, 0.654, 0.26, 0.201, 0.924, 0.391, 0.201, 0.924, 0.521, 0.426, 0.648, 0.651, 0.499, 0.551, 0.781, 0.485, 0.516, 0, 0.366, 0.532, 0.159, 0.206, 0.715, 0.318, 0.206, 0.862, 0.477, 0.272, 0.862, 0.635, 0.274, 0.61, 0.794, 0.47, 0.604, 0.953]);
+// Le foglie fra chi guarda e la barra non si disegnano, sfumando ai bordi: così si vede sempre dove taglia. x, y: centro (pixel dello schermo, dal basso), z: raggio,
+// w: fin dove (m dalla telecamera; 0: niente)
+export const BUCO = { value: new THREE.Vector4(0, 0, 1, 0) };
 function foglieMat(map, atlante) {
   // la luce del cielo si calcola nei vertici: nella chioma le foto dei rametti si coprono decine di volte e ogni punto disegnato deve costare poco
   const M = new THREE.MeshBasicMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide });
   M.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, TURN); sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + SKY_GLSL).replace('#include <project_vertex>', '{ vec3 cn = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * vec3(0.0, 0.0, 1.0)); cn *= cn.y < 0.0 ? -1.0 : 1.0; vColor.rgb *= skyD(normalize(cn * 0.55 + vec3(0.0, 0.7, 0.0))); }\n#include <project_vertex>');
+    Object.assign(sh.uniforms, TURN, { buco: BUCO }); sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 buco; varying float vPro;'); sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + SKY_GLSL).replace('#include <project_vertex>', '{ vec3 cn = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * vec3(0.0, 0.0, 1.0)); cn *= cn.y < 0.0 ? -1.0 : 1.0; vColor.rgb *= skyD(normalize(cn * 0.55 + vec3(0.0, 0.7, 0.0))); }\n#include <project_vertex>');
     // abete: sei foto in una, ognuna col suo contorno. position.x: lato (0 o 1), position.y: fascia
     if (atlante) { sh.uniforms.sag = { value: SAG }; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 sag[42];').replace('#include <uv_vertex>', `float vr = floor((instanceColor.b / max(instanceColor.g, 1e-4) - 0.8) / 0.04 + 0.5); vec3 sg = sag[int(vr + 0.5) * 7 + int(position.y + 0.5)]; vec2 cu = vec2(position.x < 0.5 ? sg.x : sg.y, sg.z); vMapUv = vec2((mod(vr, 3.0) + cu.x) / 3.0, (vr > 2.5 ? 0.0 : 0.5) + cu.y * 0.5);`)
       .replace('#include <color_vertex>', '#include <color_vertex>\n  vColor.b = vColor.g * 0.95;').replace('#include <begin_vertex>', 'vec3 transformed = vec3((cu.x - 0.5) * 0.98, cu.y, 0.0);'); }
@@ -53,13 +56,14 @@ function foglieMat(map, atlante) {
     sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `vec4 wp = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
   vec4 h4 = fract(sin(vec4(0.0, 1.7, 3.1, 4.9) + dot(instanceMatrix[3].xyz, vec3(12.9, 78.2, 37.7))) * 43758.5); float hh = mix(mix(h4.x, h4.y, cu.x), mix(h4.z, h4.w, cu.x), cu.y);
   if (wp.y < 0.25) wp.y = 0.02 + 0.23 * exp((wp.y - 0.25) * 1.6) * (0.4 + 0.6 * hh);
-  vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;`)
+  vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition; vPro = -mvPosition.z;`).replace('#include <common>', '#include <common>\nvarying float vPro;')
       .replace('#include <worldpos_vertex>', '');
     // da lontano gli aghi sottili sparirebbero nelle versioni piccole della foto
     sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', `{ vec2 dx = dFdx(vMapUv) * ${atlante ? 'vec2(1152.0, 768.0)' : 'vec2(512.0, 1024.0)'}, dy = dFdy(vMapUv) * ${atlante ? 'vec2(1152.0, 768.0)' : 'vec2(512.0, 1024.0)'}; diffuseColor.a *= 1.0 + 0.28 * max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy)))); }
-#include <alphatest_fragment>`);
+#include <alphatest_fragment>
+  if (vPro < buco.w) { float d = distance(gl_FragCoord.xy, buco.xy) / buco.z; if (d < 1.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > smoothstep(0.45, 1.0, d)) discard; }`);
   };
-  M.customProgramCacheKey = () => 'fogliaV' + !!atlante; return M;
+  M.customProgramCacheKey = () => 'fogliaVb' + !!atlante; return M;
 }
 // faccia di un ramo tagliato: legno chiaro, anelli stretti, parte bruna di legno di compressione, midollo, corteccia attorno
 let facTex = null;

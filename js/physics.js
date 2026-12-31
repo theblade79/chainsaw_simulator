@@ -602,6 +602,7 @@ export class Saw {
   // Motore, frizione centrifuga e catena. th: acceleratore (0-1); Fc: forza di taglio sulla catena (N).
   // Acceleratore parziale: la farfalla del carburatore fa passare circa th^1,5 della carica (stima); a farfalla chiusa
   // il motore frena (0,35 N m più l'attrito che cresce coi giri) e la vite del minimo lo tiene a 2.500 giri/min.
+  // fuori: quello che la catena sega oltre al tronco (rami a terra o ancora attaccati, N)
   drive(dt2, th, Fc) {
     // motore spento: i giri li decide il cordino (avviamento.js), la catena si ferma e non riparte
     if (this.off) { this.thEff = this.Te = 0; this.wc = Math.max(0, this.wc - 900 * dt2); this.v = this.wc * SAW.rs; return; }
@@ -613,7 +614,7 @@ export class Saw {
     const Te = f * torque(this.ne) + (1 - f) * closed;
     this.thEff = f;
     this.Te = Te;
-    const Tl = (SAW.F0 + SAW.kCH * Fc + this.extraF + (this.pinchF || 0)) * SAW.rs;
+    const Tl = (SAW.F0 + SAW.kCH * (Fc + (this.fuori || 0)) + this.extraF + (this.pinchF || 0)) * SAW.rs;
     const cap = we > wE ? SAW.Kcl * (we * we - wE * wE) : 0;
     // freno inserito e tamburo già fermo: il nastro lo tiene, qualunque coppia passi dalla frizione, che slitta
     if (this.brake && c0 <= 0) { this.ne = clamp(we + (Te - cap) / J * dt2, 0, wM) * 30 / Math.PI; this.wc = this.v = 0; return; }

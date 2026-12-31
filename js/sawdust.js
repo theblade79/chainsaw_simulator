@@ -211,6 +211,21 @@ void main() {
   m.renderOrder = 1;
   return m;
 }
+// Segatura rimasta indietro lungo il fusto: la forma vera del mucchio, ferma (vedi Pile.lembo)
+const lemboMats = [];
+function lemboMat(tint) {
+  let m = lemboMats.find((q) => q.uniforms.tint.value.equals(tint)); if (m) return m;
+  m = groundMat({ ...chipTex(), ...SHADE, tint: { value: tint.clone() } }, 'varying vec2 vXZ; varying float vH; varying vec3 vWN, vP; void main() { vXZ = uv; vH = position.y; vec4 w = modelMatrix * vec4(position.x, position.y + 3e-4, position.z, 1.0); vP = w.xyz; vWN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }', `varying vec2 vXZ; varying float vH; varying vec3 vWN, vP;
+void main() {
+  if (vH < 2e-5) discard;
+  vec4 diffuseColor = vec4(1.0);
+  float csh = contactShade(vP.xz);
+  CHIPS(vXZ, vH)
+  CHIPN(vWN)
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`, { depthWrite: false }); lemboMats.push(m); return m;
+}
 // Mucchio a terra: griglia di altezze. Ogni truciolo che arriva aggiunge il suo volume sciolto; dove la pendenza supera
 // l'angolo di riposo la segatura scivola verso il basso.
 class Pile {
@@ -230,24 +245,27 @@ class Pile {
     const g = new THREE.PlaneGeometry((this.nx - 1) * this.cell, (this.nz - 1) * this.cell, this.nx - 1, this.nz - 1).rotateX(-Math.PI / 2);
     g.translate(this.x0 + (this.nx - 1) * this.cell / 2, 0, this.z0 + (this.nz - 1) * this.cell / 2);
     this.tint = { value: new THREE.Color(1, 1, 1) };
-    const mat = groundMat({ ...chipTex(), ...SHADE, tint: this.tint, hMap: { value: this.tex }, grid: { value: new THREE.Vector4(this.x0, this.z0, this.cell, 0) }, dims: { value: new THREE.Vector2(this.nx, this.nz) } }, `
-uniform sampler2D hMap; uniform vec4 grid; uniform vec2 dims; varying float vH; varying vec2 vXZ; varying vec3 vWN, vP;
+    // off: di quanto la griglia sta spostata (meno di una cella); orig: quanto è scorso il mondo da quando è vuota, perché la trama resti ferma sul terreno
+    this.off = { value: new THREE.Vector2() }; this.orig = { value: new THREE.Vector2() };
+    const mat = groundMat({ ...chipTex(), ...SHADE, tint: this.tint, hMap: { value: this.tex }, grid: { value: new THREE.Vector4(this.x0, this.z0, this.cell, 0) }, dims: { value: new THREE.Vector2(this.nx, this.nz) }, off: this.off, orig: this.orig }, `
+uniform sampler2D hMap; uniform vec4 grid; uniform vec2 dims, off; varying float vH; varying vec2 vXZ; varying vec3 vWN, vP;
 void main() {
   ivec2 t = ivec2(round((position.x - grid.x) / grid.z), round((position.z - grid.y) / grid.z)), hi = ivec2(dims) - 1;
   float hC = texelFetch(hMap, t, 0).r;
   float hL = texelFetch(hMap, clamp(t - ivec2(1, 0), ivec2(0), hi), 0).r, hR = texelFetch(hMap, clamp(t + ivec2(1, 0), ivec2(0), hi), 0).r;
   float hD = texelFetch(hMap, clamp(t - ivec2(0, 1), ivec2(0), hi), 0).r, hU = texelFetch(hMap, clamp(t + ivec2(0, 1), ivec2(0), hi), 0).r;
   vWN = normalize(vec3(hL - hR, 2.0 * grid.z, hD - hU));
-  vP = position + vec3(0.0, hC + 4e-4, 0.0); vH = hC; vXZ = position.xz;
+  vP = position + vec3(off.x, hC + 4e-4, off.y); vH = hC; vXZ = vP.xz;
   gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
 }`, `
-varying float vH; varying vec2 vXZ; varying vec3 vWN, vP;
+varying float vH; varying vec2 vXZ; varying vec3 vWN, vP; uniform vec2 orig;
 void main() {
   // fuori dallo strato non c'è niente da disegnare
   if (vH < 2e-5) discard;
   vec4 diffuseColor = vec4(1.0);
   float csh = contactShade(vXZ);
-  CHIPS(vXZ, vH)
+  vec2 suolo = vXZ - orig;
+  CHIPS(suolo, vH)
   CHIPN(vWN)
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -260,7 +278,7 @@ void main() {
   reset() {
     this.h.fill(0);
     this.tex.needsUpdate = true;
-    this.active = 0;
+    this.active = 0; this.off.value.set(0, 0); this.orig.value.set(0, 0);
     this.j0 = this.nz; this.j1 = -1; this.rows();
   }
   // si disegnano solo le righe della griglia dove c'è segatura
@@ -270,12 +288,12 @@ void main() {
     g.setDrawRange(this.any ? a * k : 0, this.any ? (b - a) * k : 0);
   }
   height(x, z) {
-    const i = Math.round((x - this.x0) / this.cell), j = Math.round((z - this.z0) / this.cell);
+    const i = Math.round((x - this.off.value.x - this.x0) / this.cell), j = Math.round((z - this.off.value.y - this.z0) / this.cell);
     if (i < 0 || j < 0 || i >= this.nx || j >= this.nz) return 0;
     return this.h[j * this.nx + i];
   }
   add(x, z, vol) {
-    const fx = (x - this.x0) / this.cell, fz = (z - this.z0) / this.cell, i = Math.floor(fx), j = Math.floor(fz);
+    const fx = (x - this.off.value.x - this.x0) / this.cell, fz = (z - this.off.value.y - this.z0) / this.cell, i = Math.floor(fx), j = Math.floor(fz);
     if (i < 0 || j < 0 || i >= this.nx - 1 || j >= this.nz - 1) return;
     const ax = fx - i, az = fz - j, dh = vol / (this.cell * this.cell), H = this.h, n = this.nx;
     H[j * n + i] += dh * (1 - ax) * (1 - az);
@@ -285,6 +303,25 @@ void main() {
     this.active = 1.5;
     if (j < this.j0) this.j0 = j;
     if (j + 1 > this.j1) this.j1 = j + 1;
+  }
+  // Il mondo scorre di (dx, dz) (chi taglia va avanti lungo il fusto, o il fusto rotola): la segatura a terra va con lui, resta dov'è caduta. Quella che esce dalla
+  // griglia si stacca come superficie ferma, da lasciare lì (restituita, o null)
+  scorre(dx, dz) {
+    const o = this.off.value; o.x += dx; o.y += dz; this.orig.value.x += dx; this.orig.value.y += dz; const di = Math.trunc(o.x / this.cell + 1e-6 * Math.sign(o.x)), dj = Math.trunc(o.y / this.cell + 1e-6 * Math.sign(o.y)); if (!di && !dj) return null;
+    const n = this.nx, m = this.nz, H = this.h, via = this.any ? this.lembo((i, j) => i + di < 0 || i + di >= n || j + dj < 0 || j + dj >= m) : null; o.x -= di * this.cell; o.y -= dj * this.cell;
+    if (this.any) { const N = new Float32Array(n * m); let j0 = m, j1 = -1; for (let j = Math.max(0, this.j0 - 1); j <= Math.min(m - 1, this.j1 + 1); j++) { const J = j + dj; if (J < 0 || J >= m) continue; for (let i = Math.max(0, -di); i < Math.min(n, n - di); i++) { const h = H[j * n + i]; if (h > 0) { N[J * n + i + di] = h; if (J < j0) j0 = J; if (J > j1) j1 = J; } } } H.set(N); this.j0 = j0; this.j1 = j1; this.rows(); this.tex.needsUpdate = true; }
+    return via;
+  }
+  // la segatura delle celle scelte come superficie a sé, a maglie di 4 cm, già spostata dove sta adesso; null se non ce n'è
+  lembo(scelta) {
+    const q = Math.max(1, Math.round(0.04 / this.cell)), n = Math.ceil(this.nx / q) + 1, m = Math.ceil(this.nz / q) + 1, A = new Float32Array(n * m), H = this.h; let tot = 0;
+    for (let j = Math.max(0, this.j0); j <= Math.min(this.nz - 1, this.j1); j++) for (let i = 0; i < this.nx; i++) { const h = H[j * this.nx + i]; if (h > 1e-6 && scelta(i, j)) { const x = i / q, z = j / q, a = Math.floor(x), b = Math.floor(z), u = x - a, v = z - b, k = h / (q * q); A[b * n + a] += k * (1 - u) * (1 - v); A[b * n + a + 1] += k * u * (1 - v); A[(b + 1) * n + a] += k * (1 - u) * v; A[(b + 1) * n + a + 1] += k * u * v; tot += h; } }
+    if (tot * this.cell * this.cell < 1e-7) return null; // meno di un decimo di centimetro cubo
+    const P = [], N = [], U = [], I = [], id = new Int32Array(n * m).fill(-1), c = q * this.cell, x0 = this.x0 + this.off.value.x, z0 = this.z0 + this.off.value.y, g = this.orig.value, at = (a, b) => a < 0 || b < 0 || a >= n || b >= m ? 0 : A[b * n + a];
+    const nodo = (a, b) => { const k = b * n + a; if (id[k] < 0) { id[k] = P.length / 3; const x = x0 + a * c, z = z0 + b * c, nx = at(a - 1, b) - at(a + 1, b), nz = at(a, b - 1) - at(a, b + 1), l = Math.hypot(nx, 2 * c, nz); P.push(x, at(a, b), z); N.push(nx / l, 2 * c / l, nz / l); U.push(x - g.x, z - g.y); } return id[k]; };
+    for (let b = 0; b < m - 1; b++) for (let a = 0; a < n - 1; a++) if (at(a, b) + at(a + 1, b) + at(a, b + 1) + at(a + 1, b + 1) > 2e-5) { const p = nodo(a, b), r = nodo(a + 1, b), s = nodo(a, b + 1), t = nodo(a + 1, b + 1); I.push(p, s, r, r, s, t); }
+    if (!I.length) return null; const G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); G.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); G.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); G.setIndex(I);
+    const M = new THREE.Mesh(G, lemboMat(this.tint.value)); M.renderOrder = 1; return M;
   }
   // scivolamento: fra due celle vicine la differenza di quota non supera cella·tan(angolo di riposo)
   relax(dt) {
@@ -784,6 +821,15 @@ void main() {
     this.restData[r] = { on, x: d.position.clone(), len, wid, th: this.th[i], k: this.k[i], c: [C[o], C[o + 1], C[o + 2]], w: this.w[i] };
     this.restDirty = 1;
   }
+  // Il mondo scorre di (dx, dz): trucioli in volo e a terra vanno con lui, quelli posati sul fusto solo lungo il fusto. Restituisce la segatura che esce dalla zona calcolata, da
+  // lasciare ferma sul terreno, o null
+  scorre(dx, dz) {
+    const P = this.aPos.array, M = this.rest.instanceMatrix.array; for (let i = 0; i < this.n; i++) { P[3 * i] += dx; P[3 * i + 2] += dz; }
+    for (let i = 0; i < this.restData.length; i++) { const r = this.restData[i]; if (!r || r.on < 0) continue; const x = r.on ? 0 : dx; r.x.x += x; r.x.z += dz; M[16 * i + 12] += x; M[16 * i + 14] += dz; }
+    if (this.restN) this.rest.instanceMatrix.needsUpdate = true; return this.pile.scorre(dx, dz);
+  }
+  // tutta la segatura a terra, da lasciare lì quando si va via
+  stacca() { return this.pile.any ? this.pile.lembo(() => true) : null; }
   // il tronco scorre sul cavalletto: la segatura posata sopra va con lui
   shiftOnLog(dz) {
     if (!dz) return;

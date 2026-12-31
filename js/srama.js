@@ -16,7 +16,10 @@ const RD = Math.PI / 180, cl = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (
 const MANI = [-0.29, 0.17], LONTANO = 0, SOPRA = 1, VICINO = 2, DELTA = 0.011; // DELTA: la barra passa a poco più di un centimetro dalla corteccia
 const GIRO = [[62, 97], [-16, 34], [-99, -56]]; // quanto può girare il piano della barra attorno al fusto in ogni posizione (gradi)
 // da che posizione si taglia un ramo
-const zonaDi = (b) => b.th > 0.77 ? LONTANO : b.th < -0.5 ? VICINO : SOPRA;
+// A che angolo del fusto si trova quello che c'è da tagliare. Un ramo spezzato passando sotto il fusto pende di lato, disteso sulla corteccia: la barra lo prende dove se ne stacca,
+// non dove nasce (cercandolo lì passava parallela al ramo e non lo toccava mai)
+const dove = (b) => { if (!b.rott) return b.th; const R = b.R, x = Math.sin(b.th) * R, y = Math.cos(b.th) * R, [dx, dy] = b.D, A = dx * dx + dy * dy, B = x * dx + y * dy, C = R * R - (R + DELTA) ** 2, t = (-B + Math.sqrt(Math.max(0, B * B - A * C))) / A; return Math.atan2(x + dx * t, y + dy * t); };
+const zonaDi = (b) => { const a = dove(b); return a > (b.rott ? 0.7 : 0.77) ? LONTANO : a < -0.5 ? VICINO : SOPRA; };
 export const ZONE = ['lato lontano', 'sopra', 'lato vicino'];
 const comb = (O, l) => { const o = [...O]; for (const [v, k] of l) for (let i = 0; i < 3; i++) o[i] += v[i] * k; return o; };
 const lin = (l) => { const o = [0, 0, 0]; for (const [v, k] of l) for (let i = 0; i < 3; i++) o[i] += v[i] * k; return o; };
@@ -41,7 +44,7 @@ export class Sramatura {
   // da dove si entra tornando indietro (r) e dove si finisce (i). Larghezza della barra compresa: il bordo che taglia parte prima del primo ramo e finisce dopo l'ultimo.
   archi(R, alto = 1) {
     const g1 = mix(8, -16, cl((alto - 0.03) / 0.22, 0, 1)), am = this.am, k = this._ar; if (k && Math.abs(k.R - R) < 1e-4 && Math.abs(k.g1 - g1) < 0.05 && k.am === am) return k.v;
-    const v = [[119, 42, 54, 115], [50, -34, -33, 48], [-27, -123, -121, -25]].map(([a, b, d, e], n) => { if (am && n === zonaDi(am)) { const t = am.th / RD, w = Math.asin(Math.min(0.8, am.r / R)) / RD + 5; a = Math.max(a, Math.min(t + w, 125)); e = Math.max(e, Math.min(t + w, 121)); b = Math.min(b, Math.max(t - w, -129)); d = Math.min(d, Math.max(t - w, -127)); } const G = n === 1 ? [g1, GIRO[1][1]] : GIRO[n], A = this.centro(a, -1, G, R), C = this.centro(b, -1, G, R); return { G, a: A, c: C, r: (this.centro(d, 1, G, R) - A) / (C - A), i: (this.centro(e, 1, G, R) - A) / (C - A) }; }); this._ar = { R, g1, am, v }; return v;
+    const v = [[119, 42, 54, 115], [50, -34, -33, 48], [-27, -123, -121, -25]].map(([a, b, d, e], n) => { if (am && n === zonaDi(am)) { const t = dove(am) / RD, w = Math.asin(Math.min(0.8, am.r / R)) / RD + 5; a = Math.max(a, Math.min(t + w, 125)); e = Math.max(e, Math.min(t + w, 121)); b = Math.min(b, Math.max(t - w, -129)); d = Math.min(d, Math.max(t - w, -127)); } const G = n === 1 ? [g1, GIRO[1][1]] : GIRO[n], A = this.centro(a, -1, G, R), C = this.centro(b, -1, G, R); return { G, a: A, c: C, r: (this.centro(d, 1, G, R) - A) / (C - A), i: (this.centro(e, 1, G, R) - A) / (C - A) }; }); this._ar = { R, g1, am, v }; return v;
   }
   // angolo del centro della barra quando un suo bordo (q: +1 quello verso il lato lontano) sta sopra il punto della corteccia all'angolo t
   centro(t, q, [lo, hi], R) { const D = R + DELTA, h = SAW.barH / 2; let g = cl(t, lo, hi), o = t; for (let n = 0; n < 4; n++) { o = g + Math.atan((D * Math.tan(cl(t - g, -62, 62) * RD) - q * h) / D) / RD; g = cl(o, lo, hi); } return o; }
@@ -170,12 +173,14 @@ export class Sramatura {
   // ---------------- da solo: i sei passi. Un palco dal lato lontano a quello vicino, quello dopo tornando indietro, senza muovere i piedi; poi si va avanti con la
   // barra dall'altra parte del fusto e la catena ferma
   // rami che la barra può raggiungere: quelli di sotto aspettano che si giri il fusto
-  basso(b) { return Math.abs(b.th) > 2.1; }
+  basso(b) { return b.giu || Math.abs(b.th) > 2.1; }
   restano(sotto = false) { return this.rami.filter((b) => !b.via && !b.salta && b.z > this.x.z0 && (sotto || !this.basso(b))); }
   // quanto davanti ai ramponi lavora la barra in ogni posizione
   avanti(zona) { return [0.58, 0.5, 0.62][zona] * this.nx; }
+  // scelti: quando i rami li sceglie il dito (tocco.js) si lavora solo a quelli.
+  // Da solo non torna indietro apposta per i monconi secchi rimasti verso il ceppo.
   // I rami grossi (oltre 5 cm) si tagliano uno alla volta, dalla parte dove le fibre tirano, cioè dall'alto: così il taglio si apre invece di stringere la barra
-  palco() { const L = this.restano(); if (!L.length) return null; const b0 = L.reduce((a, b) => b.z > a.z ? b : a); if (b0.r > 0.024) return { g: [b0], z: b0.z, volte: 0, grosso: true }; const zM = Math.max(...L.map((b) => b.z)), w = 0.4 * this.nx, g = L.filter((b) => b.z >= zM - w && b.r <= 0.024), z0 = Math.min(...g.map((b) => b.z)); return { g, z: (zM + z0) / 2, volte: 0 }; }
+  palco() { const L = this.scelti ? this.scelti.filter((b) => !b.via && !b.salta && !this.basso(b)) : this.restano().filter((b) => !b.stub || b.z < this.z + 0.2); if (!L.length) return null; const b0 = L.reduce((a, b) => b.z > a.z ? b : a); if (b0.r > 0.024) return { g: [b0], z: b0.z, volte: 0, grosso: true }; const zM = Math.max(...L.map((b) => b.z)), w = 0.4 * this.nx, g = L.filter((b) => b.z >= zM - w && b.r <= 0.024), z0 = Math.min(...g.map((b) => b.z)); return { g, z: (zM + z0) / 2, volte: 0 }; }
   // comandi del taglio da solo. Restituisce il gas voluto (0-1); null quando ha finito
   daSolo(dt) {
     this.ariaT = this.piano = 0; const A = this.auto || (this.auto = { ph: 'cerca', verso: 1, t: 0 }), DG = 180 / Math.PI; A.t += dt;
@@ -219,18 +224,18 @@ export class Sramatura {
   scegli(A) {
     const P = A.P, Z = P.g.map(zonaDi), DG = 180 / Math.PI; this.ampia(P.grosso ? P.g[0] : null); if (P.grosso) { this.grosso(A); A.fine = A.zona; } else { const lo = Math.min(...Z), hi = Math.max(...Z); if (A.verso < 0 && hi !== VICINO) A.verso = 1; // tornando indietro si parte solo dal lato vicino
       A.zona = A.verso > 0 ? lo : hi; A.fine = A.verso > 0 ? hi : lo; }
-    const v = A.verso, R = this.x.R(P.z), T = P.g.filter((b, i) => Z[i] === A.zona).map((b) => b.th * DG + v * (9 + Math.asin(Math.min(0.9, b.r / R)) * DG)), t = v > 0 ? Math.max(...T) : Math.min(...T); // venendo dall'alto o da sinistra ci si avvicina con la barra alta e lungo il fusto, così la punta non urta il ramo di fronte
+    const v = A.verso, R = this.x.R(P.z), T = P.g.filter((b, i) => Z[i] === A.zona).map((b) => dove(b) * DG + v * (9 + Math.asin(Math.min(0.9, b.r / R)) * DG)), t = v > 0 ? Math.max(...T) : Math.min(...T); // venendo dall'alto o da sinistra ci si avvicina con la barra alta e lungo il fusto, così la punta non urta il ramo di fronte
     A.q0 = v < 0 && A.zona !== VICINO ? this.arco()[A.zona].r : this.qDi(A.zona, t, v);
   }
-  grosso(A) { const t = A.P.g[0].th, v = A.P.volte % 2 ? -1 : 1; A.zona = zonaDi(A.P.g[0]); A.verso = (t > 0 ? -1 : 1) * v; }
-  // un tentativo in più: quasi staccato lo si spezza, dopo tre volte lo si lascia
-  riprova(b) { if (b.via) return; b.prove = (b.prove || 0) + 1; if (b.quanto > 0.7 && b.prove > 1) { this.stacca(b, null, 0); this.ev.push({ t: 'spezza', b }); } else if (b.prove > 3) { b.salta = true; if (b.stub && b.quanto < 0.05) { b.via = true; this.vivi--; } } } // moncone più corto di dove passa la barra: è già a filo
+  grosso(A) { const t = dove(A.P.g[0]), v = A.P.volte % 2 ? -1 : 1; A.zona = zonaDi(A.P.g[0]); A.verso = (t > 0 ? -1 : 1) * v; }
+  // un tentativo in più: quasi staccato, o già spezzato e appeso per le fibre, lo si strappa; se dopo tre volte la barra non ci arriva resta per quando si gira il fusto
+  riprova(b) { if (b.via) return; b.prove = (b.prove || 0) + 1; if ((b.quanto > 0.7 || b.rott) && b.prove > 1) { this.stacca(b, null, 0); this.ev.push({ t: 'spezza', b }); } else if (b.prove > 3) { if (!b.stub) b.giu = true; else { b.salta = true; if (b.quanto < 0.05) { b.via = true; this.vivi--; } } } } // moncone più corto di dove passa la barra: è già a filo
   // vuole andare avanti nel giro di d da dov'è adesso
   spingi(d) { if (this.tr) { this.Q = this.tr.a + (d > 0 ? 0.4 : 0.6); return; } this.Q = d > 0 ? this.zona + Math.max(this.q + d, this.zona === VICINO ? 0 : Math.min(this.q + d, 1.06)) : this.zona + Math.min(this.q + d, 0.97); }
   // c'è un ramo a meno di d dalla catena?
   presso(d = 0.1) { const M = this.M; for (const b of this.vicini()) if (tocca(M, this.bordo, b, this.x.y(b.z), {}).g < d) return true; return false; }
   // Il fusto è stato girato di fi verso chi taglia (giratronchi.js): i rami di sotto passano di lato e sopra
-  ruota(fi) { for (const b of this.rami) { if (b.via) continue; b.th = Math.atan2(Math.sin(b.th - fi), Math.cos(b.th - fi)); this.versi(b); b.asse(); b.sezione(); b.M = null; b.salta = false; b.fi = b.om = 0; } }
+  ruota(fi) { for (const b of this.rami) { if (b.via) continue; b.th = Math.atan2(Math.sin(b.th - fi), Math.cos(b.th - fi)); this.versi(b); b.asse(); b.sezione(); b.M = null; b.salta = b.giu = false; b.prove = 0; b.fi = b.om = 0; } }
   // direzione all'attacco e della corda. Uno spezzato passando sotto il fusto pende verso terra dal lato lontano
   versi(b) { const c = Math.cos(b.th), s = Math.sin(b.th), v = (k) => { const l = Math.hypot(1, k); return [s / l, c / l, -k / l]; }; if (b.rott) { const h = Math.max(0.05, this.x.y(b.z) + c * b.R - 0.05), y = -Math.min(0.93, Math.max(0.3, h / Math.max(0.3, b.L))), o = Math.sqrt(1 - y * y), z = -0.35 * (b.slope < 0 ? -1 : 1); const l = Math.hypot(1, z); b.D = b.C = [Math.max(0.25, Math.sign(s) || 1) * o / l, y, o * z / l]; } else { b.D = v(b.s0 ?? b.slope); b.C = v(b.slope); } }
 
