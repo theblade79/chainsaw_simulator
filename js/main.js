@@ -14,6 +14,10 @@ import { Crollo } from './crollo.js';
 import { noiseTile, VN_GLSL, VN_NZ, FBM_NZ, skyTurn, luceFoglie } from './luce.js';
 import { TreeFall, section, sweep } from './fall.js';
 import { Haptics, Gyro, framed, vibraMoto } from './sensori.js';
+import { Girata, GT, presaGT } from './giro.js';
+import { Giratronchi } from './giratronchi.js';
+import { GiroFune } from './girofune.js';
+import { LV } from './tirfor.js';
 import { SHAPE, heightOf, trunkAt, crownAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor, breakBranch, dropBranch, takeBranches } from './chioma.js';
 import { Hand, dir } from './mano.js';
 import { Bosco, loadFern, noiseMap, NORTH, BARK_GLSL, barkMap, barkNormal } from './bosco.js';
@@ -22,7 +26,7 @@ import { Operatore } from './operatore.js';
 import { OmbraCielo } from './ombra.js';
 import { Ritirata, RIT } from './ritirata.js';
 import { Traversa, TRA, SOPRA, strada, lontano, Linea, davantiA } from './traversa.js';
-import { Attrezzi } from './attrezzi.js';
+import { Attrezzi, lerpM } from './attrezzi.js';
 import { forza } from './cunei.js';
 import { Lavoro } from './lavoro.js';
 import { Prove } from './prove.js';
@@ -1078,8 +1082,8 @@ function operTick(dt, look) {
   if (J && J.vert) oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, vert: true, trunk: J.trunk, pose: J.pose, hands: J.hands, rigid: true, gaze: J.gaze, piedi: J.piedi, torci: J.torci, anca: J.anca, gas: rig.thEff || 0, cam: camera.position, look: camera.position });
   else if (LOG.vertical && trav && trav.T && trav.ph === 'va') { const T = trav.T; oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, vert: true, trunk: { x: 0, z: 0, r: rad }, rigid: true, pose: T.P, passi: T.passi, gaze: T.gaze, gas: rig.thEff || 0, cam: camera.position, look: camera.position }); }
   else if (LOG.vertical) oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, vert: true, trunk: { x: 0, z: 0, r: rad }, flee: !!flee, meta: meta(), pose: J ? J.pose : flee && flee.P, aim: J && J.aim, hands: J ? J.hands : flee ? flee.hands : A, rigid: !!(J && J.pose || flee), passi: flee && flee.passi, piedi: J && J.piedi || null, gaze: J ? J.gaze : flee && flee.gaze, gas: rig.thEff || 0, cam: camera.position, look: flee || J ? camera.position : look });
-  else if (trav && trav.T && trav.ph === 'va') { const T = trav.T; oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, rigid: true, pose: T.P, passi: T.passi, polo: T.polo, gaze: T.gaze, r: T.r, lato: trav.lato, gas: rig.thEff || 0, cam: camera.position, look: camera.position }); }
-  else oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, meta: meta(), pose: J && J.pose, hands: J && J.hands, gaze: J && J.gaze, r: pz ? rig.r : rad, lato: LOG.lato, wall: muroPiedi(), gas: rig.thEff || 0, cam: camera.position, look });
+  else if (trav && trav.T && trav.ph === 'va') { const T = trav.T; oper.update(dt, barG, { ...ramiTerra(), freno: freno.fa ? freno.mano : null, rigid: true, pose: T.P, passi: T.passi, polo: T.polo, gaze: T.gaze, r: T.r, lato: trav.lato, gas: rig.thEff || 0, cam: camera.position, look: camera.position }); }
+  else oper.update(dt, barG, { ...ramiTerra(), freno: freno.fa ? freno.mano : null, meta: meta(), pose: J && J.pose, hands: J && J.hands, gaze: J && J.gaze, r: pz ? rig.r : rad, lato: LOG.lato, wall: muroPiedi(), gas: rig.thEff || 0, cam: camera.position, look });
   tools.after(flee && flee.tool, dt, camera.position); if (zeppe.length) zeppeTick(dt);
 }
 
@@ -1438,7 +1442,7 @@ function flexible(m, needles, bend = 0) {
   lp.xy += leanU * sweepAt(lp.z);
   wp = modelMatrix * lp;
   wp.xyz -= lag * rr * rr * 0.05 * clamp(lp.z / 10.0, 0.0, 2.0);
-  float hh = fract(sin(dot(${needles ? 'lp.xyz' : 'instanceMatrix[3].xyz'}, vec3(12.9, 78.2, 37.7))) * 43758.5);
+  ${needles ? 'vec4 h4 = fract(sin(vec4(0.0, 1.7, 3.1, 4.9) + dot(instanceMatrix[3].xyz, vec3(12.9, 78.2, 37.7))) * 43758.5); float hh = mix(mix(h4.x, h4.y, uv.x), mix(h4.z, h4.w, uv.x), uv.y);' : 'float hh = fract(sin(dot(instanceMatrix[3].xyz, vec3(12.9, 78.2, 37.7))) * 43758.5);'}
   ${needles ? 'if (wp.y < 0.25) wp.y = 0.02 + 0.23 * exp((wp.y - 0.25) * 1.6) * (0.4 + 0.6 * hh);'
     // legno: ogni ramo si schiaccia a terra tutto intero, senza spezzare la sua superficie; all'attacco segue il fusto
     : 'if (wp.y < 0.25) { float dy = 0.25 - wp.y; wp.y = max(0.004, mix(wp.y, 0.02 + 0.23 * exp(-1.6 * dy) * mix(1.0, 0.4 + 0.6 * hh, smoothstep(0.0, 0.5, dy)), smoothstep(0.0, 0.3, position.x)' + (bend ? '' : ' * 0.0') + ')); }'}
@@ -1661,7 +1665,7 @@ function freezeTree() {
     (o.isInstancedMesh ? o : g).boundingSphere.radius += Math.hypot(...leanV) * TREE.H + 1;
     o.frustumCulled = true;
   }
-  if (shade.visible) { const m = new THREE.Mesh(shade.geometry.clone(), shade.material); m.renderOrder = 0; m.frustumCulled = false; a.add(m); }
+  if (shade.visible) { const m = new THREE.Mesh(shade.geometry.clone(), shade.material); m.renderOrder = 0; m.frustumCulled = false; a.add(m); root.userData.ombra = m; }
   for (const p of pieces) root.add(p.group);
   pieces = [];
   if (tree.phase === 'fermo') lagU.value.set(0, 0, 0);
@@ -1929,7 +1933,7 @@ function woodUniforms() {
 // comandi e sfondo secondo la scena
 function sceneUi() {
   const V = LOG.vertical;
-  sky.geometry = V || pz ? skyNear : skyFar;
+  sky.geometry = V || pz ? skyNear : skyFar; sky.renderOrder = V || pz ? 9 : -5; // nel bosco il cielo si disegna per ultimo, solo dove resta scoperto
   sawbuck.visible = sceneName === 'cavalletto';
   sleepers.visible = sceneName === 'terra';
   $('#incl').hidden = $('#side').hidden = $('#leanL').hidden = !V;
@@ -2081,7 +2085,14 @@ function pzAxis(s, z) {
 const pzSeg = (z) => { const S = segmentsOf(); return S.find((s) => z > s.z0 && z < s.z1) || S.sort((a, b) => Math.min(Math.abs(a.z0 - z), Math.abs(a.z1 - z)) - Math.min(Math.abs(b.z0 - z), Math.abs(b.z1 - z)))[0]; };
 // quanto resta fra la quota scelta e l'estremità libera (verso il piede), piede compreso
 function pzLen(z = zTarget) { const e = segmentAt(rig, z)[1]; return e - z - KH + (e > LOG.end - 1e-6 ? pz.foot : 0); }
+// Il fusto gira di fi attorno al suo asse (verso chi taglia): numeri, rami e segni subito; la maglia della corteccia si gira com'è e si rifà alla prossima occasione
+function pzGira(fi) {
+  const m = new THREE.Matrix4().makeRotationZ(fi), c = Math.cos(fi), s = Math.sin(fi); for (const h of pz.crown.children) if (!h.matrixAutoUpdate) { h.matrix.premultiply(m); h.matrixWorldNeedsUpdate = true; } pz.crown.rotation.z = 0; pz.Q.premultiply(m); pz.R3.gira(m); pz.a0 += fi; pz.giro = (pz.giro || 0) + fi; for (const b of pz.br) { const x = b.c; b.c = x * c - b.s * s; b.s = x * s + b.s * c; } pzGiraV(0);
+}
+// di quanto è girato adesso, in più, il fusto disegnato
+function pzGiraV(fi) { for (const g of logs.children) if (g.userData.seg) g.rotation.z = (pz.giro || 0) + fi; pz.crown.rotation.z = fi; }
 function pzBuild() {
+  if (pz.giro) { const m = new THREE.Matrix4().makeRotationZ(pz.giro); for (const h of pz.butt.children) if (!h.matrixAutoUpdate) { h.matrix.premultiply(m); h.matrixWorldNeedsUpdate = true; } pz.giro = 0; }
   logs.position.set(0, 0, 0);
   for (const s of segmentsOf()) { const g = new THREE.Group(); g.userData.seg = s; logs.add(g); pzSegment(s, g, 0, false); }
   pzPlace(0);
@@ -2097,7 +2108,7 @@ function pzPlace(dt) {
     g.position.y = g.userData.y == null || !dt ? t : g.position.y + (t - g.position.y) * k; g.userData.y = 1;
     if (q.z0 < pz.zC && q.z1 > pz.zC) pz.crown.position.y = g.position.y;
   }
-  pz.crown.position.z = pz.terra.position.z = logOff;
+  pz.crown.position.z = pz.terra.position.z = logOff; if (pz.S) pz.terra.position.x = pz.S.G.gx;
 }
 const barOut = () => !rig.inLog() && !rig.touch;
 function pzTick(dt) {
@@ -2277,60 +2288,65 @@ function sraAlto(z) {
   const S = pz.S, R = sraR(z), basso = R + (S.giri ? 0.035 : 0.012); if (S.giri) return basso; const s = pzSeg(z + logOff), y = s ? pzAxis(s, clamp2(z + logOff, s.z0, s.z1)) : basso; if (z + logOff > pz.zC + 1.5) return y; let a = 0, n = 0; for (const b of S.sotto) if (b.z > z - 1.5 && b.z < z + 2.5) { n += b.reg; if (!b.via) a += b.reg; } return Math.max(basso, basso + (pz.hC - trunkR(TREE.crown0)) * Math.cbrt(n ? a / n : 0));
 }
 function sraApri(dice = true) {
+  Object.assign(fSra, { t: 0, n: 0, s: 0, k: 0, peggio: 0 });
   if (sra || !pz || !pz.S || trav || moving) return; const S = pz.S, G = S.G, L = G.restano(true); if (!L.length) return; if (arm.on) stopArm(); stop(); setGas(0); throttle = 0; closePanels(); if (LOG.lato < 0) { LOG.lato = 1; latoA = 0; }
-  const z1 = pzSeg(pz.zC); G.x.F = MOTO[motoId].F; G.x.massa = MOTO[motoId].massa; Object.assign(G, new Sramatura(G.x), { rami: pz.rami, tagliati: G.tagliati, frasca: G.frasca, caduti: G.caduti }); const primo = Math.max(...(G.restano().length ? G.restano() : L).map((b) => b.z));
+  const z1 = pzSeg(pz.zC); G.x.F = MOTO[motoId].F; G.x.massa = MOTO[motoId].massa; Object.assign(G, new Sramatura(G.x), { rami: pz.rami, tagliati: G.tagliati, ram: G.ram, gx: G.gx }); const primo = Math.max(...(G.restano().length ? G.restano() : L).map((b) => b.z));
   S.zMax = (z1 ? z1.z1 : LOG.end) - logOff; G.x.z1 = S.zMax; G.zona = 0; G.q = G.Q = 0.85; G.z = G.zt = Math.min(S.zMax, primo + G.avanti(0) + 0.35); S.auto = S.gas = false; S.dito = null; S.corpo.piedi = null; sra = S; S.cam = S.cam || { y: 0, p: 0, z: 1, v: 0 }; S.camZ = G.z; S.primo = true;
   buildLog(); pzShift(-(G.z + logOff)); cy = sraAlto(G.z); oper.snap(); document.body.classList.add('sra'); sceneUi(); sraUi(); if (dice) { doneMsg = 'Un dito muove la barra: di lato gira attorno al fusto, in su va avanti · due dita: visuale'; status(doneMsg); hintHold = 6; }
 }
 function sraChiudi() {
-  if (!sra) return; const S = sra, G = S.G; S.auto = false; S.gas = false; setGas(0); throttle = 0; sra = null; document.body.classList.remove('sra'); logs.position.z = 0; const z = clamp2(pz.count ? pzEnd() + 0.02 - (pz.len || 1) : logOff + 0.35 + pz.foot - 1, LOG.start + 0.4, LOG.end - 0.02);
+  if (!sra || sra.gt) return; const S = sra, G = S.G; S.su = null; S.riparti = false; if (freno.on) { freno.poni(false); rig.brake = rig.brakeM = false; } S.auto = false; S.gas = false; setGas(0); throttle = 0; sra = null; document.body.classList.remove('sra'); logs.position.z = 0; const z = clamp2(pz.count ? pzEnd() + 0.02 - (pz.len || 1) : logOff + 0.35 + pz.foot - 1, LOG.start + 0.4, LOG.end - 0.02);
   rig.contact = rig.touch = false; rig.Fc = 0; rig.a = rig.st = rig.kd = 0; rig.A = null; rig.q = [0, 0, 0]; rig.z = zTarget = z; rig.setR(pzR(z)); rig.x = -rig.r - rig.gapX; rig.y = rig.r + 0.09; pz.zp = z; pz.hC = G.restano(true).length ? pz.hC : trunkR(TREE.crown0) + 0.03; pzShift(-z); cy = LOG.cy = pzAxis(pzSeg(rig.z), rig.z); buildLog(); setDepth(rig.z); oper.snap(); sceneUi(); sraUi(); goView(angle, true);
 }
-function sraVia() { if (sra) { sra = null; document.body.classList.remove('sra'); } sraUi(); }
+function sraVia() { if (sra) { if (sra.gt && gfune) gfune.chiudi(); sra.gt = sra.su = null; if (gtro) gtro.via(); sra = null; document.body.classList.remove('sra'); } sraUi(); }
 const sraMondo = (M, out) => { const k = M.O, X = M.X, Y = M.Y, Z = M.Z; return out.set(X[0], Y[0], Z[0], k[0], X[1], Y[1], Z[1], k[1], X[2], Y[2], Z[2], k[2] + logOff, 0, 0, 0, 1); };
 // spostamento rigido che porta l'attacco del ramo da P0 a p con la rotazione q
 const sraRigido = (P0, q, p) => sraK.makeRotationFromQuaternion(q).multiply(sraW.makeTranslation(-P0[0], -P0[1], -P0[2])).premultiply(sraW.makeTranslation(p[0], p[1], p[2]));
-const sraLibera = (b) => pz.R3.libera(b, sraW.makeTranslation(0, cy, 0).multiply(pz.Q).clone());
+const sraLibera = (b) => pz.R3.liberi.get(b.i) || pz.R3.libera(b, sraW.makeTranslation(-pz.S.G.gx, cy, 0).multiply(pz.Q).clone());
 // rami che si piegano sul taglio, cadono, si posano; rumori e segni sul legno
 function sraRami(dt) {
   const G = pz.S.G, R3 = pz.R3;
   for (const e of G.ev.splice(0)) {
     const b = e.b || e.c && e.c.b, k = b ? clamp2(b.m / 2, 0.1, 1.6) : 1;
     if (e.t === 'stacca') {
-      b.q.off = true; if (b.stub) R3.via(b); else sraLibera(b); const D = b.D, A = [Math.sin(b.th) * b.R, Math.cos(b.th) * b.R, b.z], r = b.r * 1.02 * colletto(b.moncone + 0.08 * b.R); R3.facce(b, [A[0], A[1] + cy, A[2]], D, b.E1, b.E2, e.n, b.moncone, r, b.base); R3.abbassa(b, cy);
-      const c = e.c; c.q = new THREE.Quaternion(); if (b.fi) { const l = Math.hypot(D[0], D[2]) || 1; c.q.setFromAxisAngle(sraV[0].set(-D[2] / l, 0, D[0] / l), b.fi); } c.d0 = c.dir(); const C = b.C, f = -C[2]; c.N = new THREE.Vector3(-C[0] * f, -C[1] * f, -1 - C[2] * f).normalize().applyQuaternion(c.q);
+      b.q.off = true; if (b.stub) R3.via(b); else e.c.o = sraLibera(b); const D = b.D, A = [Math.sin(b.th) * b.R, Math.cos(b.th) * b.R, b.z], r = b.r * 1.02 * colletto(b.moncone + 0.08 * b.R); R3.facce(b, [A[0], A[1] + cy, A[2]], D, b.E1, b.E2, e.n, b.moncone, r, b.base, G.gx); R3.abbassa(b, cy);
+      const c = e.c; c.C0 = b.C; c.q = new THREE.Quaternion(); if (b.fi) { const l = Math.hypot(D[0], D[2]) || 1; c.q.setFromAxisAngle(sraV[0].set(-D[2] / l, 0, D[0] / l), b.fi); } c.d0 = c.dir(); const C = b.C, f = -C[2]; c.N = new THREE.Vector3(-C[0] * f, -C[1] * f, -1 - C[2] * f).normalize().applyQuaternion(c.q);
       pz.S.kg += b.m; pz.limbs++; if (sra) { sra.ultimo = b; sra.detto = 1.6; } noise(0.6, 'bandpass', 2600 + 900 * Math.random(), 0.6, 0.05 + 0.09 * k, 0.4);
       if (b.r > 0.012 && (b.lato === undefined || b.fi)) crack(0.12 + 0.16 * k, 1300);
     } else if (e.t === 'spezza') { crack(0.35, 1500); haptics.aBody = 18; }
     else if (e.t === 'tonfo') { const v = Math.min(1, e.v / 5); noise(0.5, 'bandpass', 3000, 0.5, 0.1 * k * v, 0.3); noise(0.3, 'lowpass', 260, 0.7, 0.35 * k * v, 0.16); }
     else if (e.t === 'contraccolpo') { rig.brake = true; brakeT = 0; haptics.aBody = 60; haptics.colpo && haptics.colpo(40); if (sra) { viewSay = ['Contraccolpo: il quarto superiore della punta ha preso un ramo \u00B7 freno della catena inserito', 3, 1]; } }
-    else if (e.t === 'fermo') { const p = e.c.base(), d = e.c.dir(); if (!b.stub) { pz.S.ombre.push([p, p.map((x, i) => x + d[i] * b.L * 0.85), b.L]); if (pz.S.ombre.length > 40) pz.S.ombre.shift(); } }
+    else if (e.t === 'mozza') { // la catena ha tagliato in due un ramo a terra
+      const c = e.c, d = e.d; d.o = R3.mozza(c.o, c.P0, c.C0, e.q); d.C0 = c.C0; d.P0 = c.P0.map((x, i) => x + c.C0[i] * e.q); d.q = c.q.clone(); d.N = c.N.clone(); d.d0 = c.d0.slice(); d.giu = c.giu; G.ram.posti--; crack(0.12 + 0.12 * k, 1500);
+    }
   }
   // il taglio di traverso si apre: il ramo si piega prima di staccarsi
-  if (sra) for (const b of G.vicini(0.9)) if (b.fi && !b.stub) { if (!R3.liberi.has(b.i)) sraLibera(b); const l = Math.hypot(b.D[0], b.D[2]) || 1, P = [Math.sin(b.th) * b.R, cy + Math.cos(b.th) * b.R, b.z]; R3.muovi(b, sraRigido(P, sraQ[0].setFromAxisAngle(sraV[0].set(-b.D[2] / l, 0, b.D[0] / l), b.fi), P)); }
-  if (!G.caduti.length) return; const corpi = []; if (oper.on && oper.live) oper.capsules((a, b, ra) => { if (Math.min(a.y, b.y) < 0.75) corpi.push([[a.x, a.y, a.z - logOff], [b.x, b.y, b.z - logOff], Math.min(0.09, ra)]); });
-  const vivi = G.caduti.slice(); G.cadono(dt, corpi);
-  for (const c of vivi) {
+  if (sra) for (const b of G.vicini(0.9)) if (b.fi && !b.stub) { const o = sraLibera(b), l = Math.hypot(b.D[0], b.D[2]) || 1, P = [Math.sin(b.th) * b.R - G.gx, cy + Math.cos(b.th) * b.R, b.z]; R3.muovi(o, sraRigido(P, sraQ[0].setFromAxisAngle(sraV[0].set(-b.D[2] / l, 0, b.D[0] / l), b.fi), P)); }
+  // chi taglia, la motosega e il fusto che rotola spostano i rami che toccano: gambe di lato, suola in giù
+  const corpi = []; if (oper.on && oper.live) oper.capsules((a, b, ra, rb, k) => { if (Math.min(a.y, b.y) > 0.8) return; const w = k === 'polpaccio' ? 0.72 : 1; corpi.push({ k: k === 'piede' ? k : 'gamba', a: [a.x - G.gx, a.y, a.z - logOff], u: [(b.x - a.x) * w, (b.y - a.y) * w, (b.z - a.z) * w], r: Math.min(0.085, rb) }); });
+  if (!corpi.length && !G.ram.vivi.length && !(sra && G.M.O[1] < 0.9)) return; const primi = new Set(G.ram.vivi); G.cadono(dt, corpi, sra && !sra.gt && !sra.su ? rig.v : null, !!(sra && sra.gt && Math.abs(sra.gt.N.om) > 1e-3)); for (const c of G.ram.vivi) primi.add(c);
+  for (const c of primi) {
     if (!c.q) continue; const d = c.dir(), q = sraQ[0].setFromUnitVectors(sraV[0].fromArray(c.d0), sraV[1].fromArray(d)); c.q.premultiply(q); c.N.applyQuaternion(q); c.d0 = d;
     // il ventaglio dei rametti, a terra, si mette in piano
     if (c.toc) { const h = sraV[2].set(-d[2], 0, d[0]).normalize(), s = c.N.y < 0 ? -1 : 1, a = Math.asin(clamp2(c.N.dot(h) * s, -1, 1)), w = clamp2(-a * 6, -5, 5) * Math.min(dt, 0.05) * s; sraQ[1].setFromAxisAngle(sraV[3].fromArray(d), w * (sraV[4].crossVectors(sraV[3], c.N).dot(h) > 0 ? 1 : -1)); c.q.premultiply(sraQ[1]); c.N.applyQuaternion(sraQ[1]); }
-    if (c.toc || c.dorme) c.giu = Math.min(1, (c.giu || 0) + dt * 2.5); if (!c.b.stub) pz.R3.muovi(c.b, sraRigido(c.P0, c.q.normalize(), c.base()), c.giu);
+    if (c.toc || c.dorme) c.giu = Math.min(1, (c.giu || 0) + dt * 2.5); if (c.o) pz.R3.muovi(c.o, sraRigido(c.P0, c.q.normalize(), c.base()), c.giu);
   }
 }
 // ---- comandi: un dito porta la barra attorno al fusto (di lato) e lungo il fusto (in su); due dita girano la visuale e ingrandiscono
 function sraPx() { const G = sra.G, y = cy + sraR(G.z), z = G.z + logOff - 0.2, a = toPx(sraV[0].set(0, y, z)), b = toPx(sraV[1].set(0, y, z - 0.3)), x = (b[0] - a[0]) / 0.3, w = (b[1] - a[1]) / 0.3, l = Math.hypot(x, w) || 1, k = Math.max(l, 150); return { ax: x / l, ay: w / l, m: k, q: clamp2(0.24 * Math.min(vw(), vh()), 72, 120), o: a }; }
 const sraDita = new Map();
-function sraGiu(e) { closePanels(); if (viewGo) viewGo = null; sraDita.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (sraDita.size === 1) { if (sra.auto) { sra.auto = false; sra.G.auto = null; sra.G.tieni = false; } sra.dito = { id: e.pointerId, x: e.clientX, y: e.clientY, Q: Math.min(sra.G.tr ? sra.G.tr.a + sra.G.tr.q1 : sra.G.zona + sra.G.q, 3.6), z: sra.G.z, t: 0 }; } else { sra.dito = null; sra.due = sraDue(); } }
+function sraGiu(e) { closePanels(); if (viewGo) viewGo = null; sraDita.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (sra.gt || sra.su) { const g = sra.gt; if (sraDita.size === 1) { if (g && sraTira()) { if (g.solo) { g.solo = false; sra.riparti = false; sraUi(); } g.dito = { id: e.pointerId, b: g.fune ? gfune.f.a || 0 : g.N.b }; } } else { if (g) g.dito = null; sra.due = sraDue(); } return; } if (sraDita.size === 1) { if (sra.auto) { sra.auto = false; sra.G.auto = null; sra.G.tieni = false; } sra.dito = { id: e.pointerId, x: e.clientX, y: e.clientY, Q: Math.min(sra.G.tr ? sra.G.tr.a + sra.G.tr.q1 : sra.G.zona + sra.G.q, 3.6), z: sra.G.z, t: 0 }; } else { sra.dito = null; sra.due = sraDue(); } }
 const sraDue = () => { const [a, b] = [...sraDita.values()]; return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) } : null; };
 function sraMuovi(e) {
   const p = sraDita.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY; const S = sra, C = S.cam;
   if (sraDita.size === 2 && S.due) { const n = sraDue(); C.z = clamp2(C.z * S.due.d / n.d, 0.45, 1.9); C.y -= (n.x - S.due.x) * 0.008; C.p = clamp2(C.p + (n.y - S.due.y) * 0.006, -0.6, 1); S.due = n; return; }
+  if (S.gt) { if (S.gt.dito && S.gt.dito.id === e.pointerId) sraLeva(dx, dy); return; }
   const f = S.dito; if (!f || f.id !== e.pointerId) return; const J = sraPx(), su = dx * J.ax + dy * J.ay, la = -dx * J.ay + dy * J.ax; f.Q -= la / J.q * (J.ay < 0 ? 1 : -1); f.z -= su / J.m; f.mosso = 0.7; f.lat = (f.lat || 0) * 0.8 + Math.abs(la); f.lon = (f.lon || 0) * 0.8 + Math.abs(su);
 }
-function sraSu(e) { sraDita.delete(e.pointerId); if (sra) { if (sra.dito && sra.dito.id === e.pointerId) sra.dito = null; sra.due = null; } }
+function sraSu(e) { sraDita.delete(e.pointerId); if (sra) { if (sra.gt && sra.gt.dito && sra.gt.dito.id === e.pointerId) sra.gt.dito = null; if (sra.dito && sra.dito.id === e.pointerId) sra.dito = null; sra.due = null; } }
 function sraComandi(dt) {
   const S = sra, G = S.G, f = S.dito, k = keyAxis('W', 'S'), h = keyAxis('A', 'D'), cap = 2 + G.arco()[2].r; if ((k || h) && S.auto) { S.auto = false; G.auto = null; G.tieni = false; }
-  if (S.auto) { const g = acceso && !rig.brake ? G.daSolo(dt) : 0; if (g == null) return sraFinita(); return g; }
+  if (S.auto) { if (!acceso || rig.brake) { G.Q = G.tr ? G.tr.a + G.tr.q1 : G.zona + G.q; G.zt = G.z; return 0; } const g = G.daSolo(dt); if (g == null) return sraFinita(); return g; } // col freno inserito si sta fermi
   if (k || h) { G.zt = clamp2(G.z - k * 0.35, G.x.z0, S.zMax); G.spingi(h * 0.35); if (!h) G.Q = G.zona + G.q; return h || G.presso(0.12) ? 1 : 0; }
   if (!f) { G.Q = G.tr ? G.tr.a + G.tr.q1 : G.zona + G.q; if (S.fu) { S.fu = false; G.zt = G.z; } return gasB.id != null || space ? 1 : 0; }
   // il dito non corre via: oltre un tanto la barra non lo segue e quello che avanza si perde
@@ -2343,17 +2359,71 @@ function sraFinita() {
   const S = sra, L = sraResta(); S.auto = false; if (S.giri < 3 && L.some((b) => S.G.basso(b))) { S.riparti = true; sraGira(); return 0; }
   S.G.salti = 0; const n = pz.limbs; doneMsg = L.length ? 'Restano ' + L.length + ' rami: finiscili col dito' : 'Pianta sramata: ' + n + ' rami, ' + Math.round(S.kg) + ' kg di ramaglia in ' + (S.t < 90 ? Math.round(S.t) + ' s' : decimal(S.t / 60) + ' minuti') + ' \u00B7 il cimale sotto i 7 cm si lascia'; status(doneMsg); hintHold = 8; sraUi(); return 0;
 }
-// Mezzo giro del fusto col giratronchi: i rami di sotto vengono sopra
-function sraGira() {
-  const S = sra; if (!S || moving) return; if (S.G.restano().filter((b) => !b.stub).length > 6) { doneMsg = 'Prima taglia i rami di fianco e sopra: così il fusto non si gira'; status(doneMsg); hintHold = 3; return; } stop(); S.gas = 0;
-  toolCut(() => {
-    if (sra !== S || !pz) return; const G = S.G, m = new THREE.Matrix4().makeRotationZ(Math.PI); G.gira(); S.giri++; for (const o of [pz.crown, pz.butt]) for (const h of o.children) if (!h.matrixAutoUpdate) { h.matrix.premultiply(m); h.matrixWorldNeedsUpdate = true; } pz.Q.premultiply(m); pz.R3.gira(m); pz.a0 += Math.PI; for (const b of pz.br) { b.c = -b.c; b.s = -b.s; }
-    buildLog(); const L = G.restano(true), z = L.length ? Math.max(...L.map((b) => b.z)) : G.z; G.zona = 0; G.q = G.Q = 0.85; G.tr = null; G.auto = null; G.z = G.zt = Math.min(S.zMax, z + G.avanti(0) + 0.35); S.corpo.piedi = null; S.camZ = G.z; pzShift(-(G.z + logOff)); cy = sraAlto(G.z); oper.snap(); noise(0.5, 'lowpass', 220, 0.7, 0.8, 0.4); thud(1.2); haptics.aBody = 20;
-    doneMsg = 'Fusto girato di mezzo giro col giratronchi: i rami di sotto ora sono sopra'; status(doneMsg); hintHold = 4; if (S.riparti) { S.riparti = false; S.auto = true; } sraUi();
-  });
+// ---- mezzo giro del fusto col giratronchi: i rami di sotto passano di lato e sopra. Quanto pesa è in giro.js, i gesti di chi lo fa in giratronchi.js
+// S.gt: { N: numeri, z: dove morde (quota del fusto), ph: 'freno' (inserisce il freno), 'via' (tutto il resto, vedi gtro.ph), solo: tira da solo, dito: leva col dito }
+let gtro = null, gfune = null;
+// massa del tratto dove si lavora, e della parte che sta sui rami (la chioma)
+function sraMassa(z) {
+  const s = pzSeg(z + logOff), a = s.z0 - logOff, e = s.z1 - logOff, rho = species[kind].rho, cro = pz.h0 - TREE.crown0; let M = 0, Mc = 0; for (let q = a; q < e; q += 0.1) { const k = rho * Math.PI * sraR(q) ** 2 * 0.1; M += k; if (q < cro) Mc += k; }
+  for (const b of pz.rami) if (!b.via && b.z > a && b.z < e) { M += b.m; Mc += b.m; } return [M, Mc];
 }
+// dove morde il gancio: subito prima della chioma, dalla parte del piede; se il fusto finisce lì, nel posto più libero fra i palchi
+function sraPosto(L) {
+  const a = sra.zMax - 0.45, z1 = Math.max(...L.map((b) => b.z)) + 0.55; if (z1 <= a) return z1; const V = pz.rami.filter((b) => !b.via).map((b) => b.z); let z = a, m = -1; for (let q = a; q > a - 5; q -= 0.08) { const d = V.reduce((t, w) => Math.min(t, Math.abs(w - q)), 0.5) - 0.03 * (a - q); if (d > m) { m = d; z = q; } } return z;
+}
+function sraGira() {
+  const S = sra; if (!S || moving || S.gt || S.su) return; const G = S.G, L = sraResta(); if (!L.length) return; if (G.restano().filter((b) => !b.stub).length > 6) { doneMsg = 'Prima taglia i rami di fianco e sopra: così il fusto non si gira'; status(doneMsg); hintHold = 3; return; }
+  const solo = !!S.riparti; stop(); setGas(0); S.gas = 0; S.riparti = solo; closePanels(); G.tr = null; G.Q = G.zona + G.q; G.zt = G.z;
+  const z = sraPosto(L); pzShift(-(z + logOff)); const R = sraR(z), s = pzSeg(z + logOff), [M, Mc] = sraMassa(z), N = new Girata({ rami: pz.rami.filter((b) => b.z > s.z0 - logOff && b.z < s.z1 - logOff), resta: L, M, Mc, R, h0: sraAlto(z), hb: R + 0.035 });
+  const pesa = N.massimo() > 0.97 * GT.F, FF = pesa ? GiroFune.serve(N, R) : 0; if (pesa && !gfune) gfune = new GiroFune({ oper, tools, scene, R, alberi: sraAlberi, cy: () => cy, quota: (y) => { cy = LOG.cy = y; }, rotola: sraRotola, fade: (f) => toolCut(f), presa: (k) => { noise(0.03, 'bandpass', 2300 - 500 * k, 2.4, 0.3 + 0.35 * k, 0.011); noise(0.1, 'bandpass', 640 - 120 * k, 5, 0.35 + 0.75 * k, 0.03 + 0.03 * k); thud(0.12 + 0.3 * k); haptics.tick(); }, motore: (on, load) => { winM.to = on; winM.load = load; } });
+  const legato = pesa && gfune.scegli(FF); if (pesa && !legato || !operHere() || !oper.live) { toolCut(() => { if (sra === S && pz) { S.gt = { N, z, pesa }; N.fi = N.meta(); sraGirato(true); } }); return; }
+  if (!gtro) gtro = new Giratronchi({ oper, tools, scene, R, cy: () => cy, quota: (y) => { cy = LOG.cy = y; }, rotola: sraRotola, colpo: () => { noise(0.05, 'bandpass', 900, 1.4, 0.3, 0.02); thud(0.25); } });
+  if (gfune) gfune.x.R = R; gtro.x.R = R; S.gt = { N, z, M, ph: 'freno', solo, fune: pesa ? { F: FF, d: Math.hypot(legato.x, legato.z), tf: FF > 0.8 * 9810, ceppo: !legato.su } : null, dito: null, sotto: N.tutti.concat(N.rami.filter((b) => !N.tutti.includes(b))), fi: 0, y: cy }; sraUi();
+}
+// alberi e ceppi attorno, nel mondo: a cosa si può legare il verricello
+function sraAlberi() { const L = [], add = (t, d, h, su) => { const [x, z] = bosco.at(t.x, t.z); L.push({ x, z, d: d / 100, r: d / 200, h, su }); }; for (const t of bosco.trees) if (t !== pz.t) { if (t.state === 'su' && !t.down) add(t, t.d, 9, true); else if (t.state === 'giu') add(t, t.d, 0.36, false); } for (const c of bosco.old || []) if (!c.rotto) add(c, c.d, c.h, false); return L; }
+// il fusto rotola verso chi tira: resta fermo lui (è l'origine di tutto) e scorre il bosco
+function sraRotola(d) { sra.G.gx += d; pz.terra.position.x = sra.G.gx; const g = bosco.g.position; bosco.place(g.x + d, g.z, bosco.g.rotation.y); for (const p of pieces) { p.body.x[0] += d; p.group.position.x += d; }
+  // l'ombra lunga del fusto sta nel terreno: il terreno scorre, lei resta sotto il fusto
+  const o = pz.t.relic && pz.t.relic.userData.ombra; if (o) o.position.add(sraV[0].set(-d, 0, 0).applyQuaternion(o.parent.getWorldQuaternion(sraQ[0]).invert())); }
+// quello che sta sotto l'orologio: fusto e rami girati come sono adesso
+function sraMostra(forza) {
+  const g = sra.gt, N = g.N; if (!forza && Math.abs(N.fi - g.fi) < 0.004 && Math.abs(cy - g.y) < 0.004) return; g.fi = N.fi; g.y = cy; pzGiraV(N.fi); if (N.fi) for (const b of g.sotto) if (b.rott) { const t = b.th; b.th = t - N.fi; sra.G.versi(b); b.th = t; }
+  pz.R3.aTerra(sraW.makeRotationZ(N.fi).setPosition(0, cy, 0).multiply(pz.Q).clone(), g.sotto);
+}
+function sraGiroTick(dt) {
+  const S = sra, g = S.gt, N = g.N, A = gtro; g.t = (g.t || 0) + dt; throttle = Math.max(0, throttle - dt * 8); { const n = Math.max(1, Math.ceil(dt * 480 - 0.05)), h = dt / n; for (let i = 0; i < n; i++) { rig.drive(h, throttle, 0); phase += rig.v * h; } } S.G.Fc = 0;
+  if (g.ph === 'freno') {
+    if (!g.f) { g.f = true; if (!freno.on && !freno.fa) freno.metti(() => { rig.brake = rig.brakeM = true; brakeT = 0; }); } if (!freno.on || freno.fa) return; g.ph = 'via'; barG.updateWorldMatrix(true, false);
+    const T = []; for (let q = Math.floor((sra.fine + logOff) / 1.5) * 1.5; q < LOG.end; q += 1.5) T.push({ z0: q, z1: q + 1.5, y0: cy, y1: cy, ra: sraR(q - logOff), rb: sraR(q + 1.5 - logOff) }); A.comincia(N, { M: barG.matrixWorld, tronchi: T, barra: SAW.noseX + SAW.noseR, muro: A.x.R + 0.1, fune: !!g.fune, alza: sraAlza, lento: (x, z) => 1 - 0.42 * clamp2(S.G.ram.h(x - S.G.gx, z - logOff) / 0.2, 0, 1) }); sraUi();
+  }
+  const ph = A.ph; if (ph === 'cammina') { const y = sraAlto(clamp2(oper.p[1] - logOff, S.fine, S.zMax)); cy += clamp2(y - cy, -0.5 * dt, 0.5 * dt); LOG.cy = cy; } else if (ph !== 'tira' && !N.fi) { cy += clamp2(N.y - cy, -0.5 * dt, 0.5 * dt); LOG.cy = cy; }
+  const F = g.fune ? gfune : null, tira = g.solo || gasB.id != null || space; if (F && F.ph) { const s = F.t.ph, p = F.tira; g.out = F.tick(dt, barG.matrixWorld, g.dito ? g.dito.b : null, tira || !F.tf && !!g.dito); g.tools = true; if (s !== F.t.ph || p !== F.tira) sraUi(); if (F.ph === 'finito') { const q = Float64Array.from(F.qg); A.alSega(F.Mg, q); F.chiudi(); g.tools = false; g.out = A.tick(0, null, false); sraUi(); } }
+  else { g.out = A.tick(dt, g.dito ? g.dito.b : null, tira); if (A.ph !== ph) { sraUi(); if (A.ph === 'posa') haptics.tick(); } if (F && A.ph === 'pronto' && !F.ph) { if (!F.comincia(N, A.Mg.clone(), Float64Array.from(A.qg))) { N.fi = N.meta(); sraGirato(true); return; } sraUi(); } }
+  for (const e of N.ev.splice(0)) {
+    if (e.t === 'morde') { noise(0.04, 'bandpass', 1500, 1.8, 0.35, 0.015); haptics.tick(); }
+    else if (e.t === 'parte') { noise(0.7, 'bandpass', 1900, 0.6, 0.22, 0.5); noise(0.5, 'lowpass', 180, 0.8, 0.5 * Math.min(1.5, g.M / 900), 0.35); }
+    else if (e.t === 'ramo') { e.b.rott = true; crack(0.25 + Math.min(0.7, e.b.r * 22), 1500 - Math.min(700, e.b.r * 24000)); haptics.aBody = Math.max(haptics.aBody, 14); }
+    else if (e.t === 'atterra') { thud(Math.min(2.2, 0.5 + e.v * g.M / 700)); noise(0.6, 'lowpass', 200, 0.7, Math.min(1, 0.25 + e.v * 0.6), 0.4); haptics.aBody = 24; }
+  }
+  // rami e terra che scricchiolano mentre rotola
+  g.fr = (g.fr || 0) + Math.abs(N.om) * dt; if (g.fr > 0.09) { g.fr = 0; noise(0.22, 'bandpass', 1500 + 1800 * Math.random(), 0.7, 0.05 + 0.1 * Math.min(1, Math.abs(N.om)), 0.14); }
+  sraMostra(); if ((F ? F.tira : A.ph === 'tira') && !g.solo && N.fatto && !g.dito && Math.abs(N.om) < 0.03) { if ((g.fine = (g.fine || 0) + dt) > 0.9) (F || A).basta(); } else g.fine = 0; if (A.ph === 'finito') sraGirato();
+}
+// girato: i rami di sotto adesso sono a portata; si riprende la motosega e si ricomincia dal primo
+function sraGirato(subito = false) {
+  const S = sra, g = S.gt, N = g.N, G = S.G; for (const b of g.sotto || []) if (b.rott) N.rotti = (N.rotti || 0) + 1; if (subito) { sraRotola(N.hb * N.fi); cy = LOG.cy = N.hb; } G.ruota(N.fi); pzGira(N.fi); S.giri++; S.gt = null; if (gfune) gfune.chiudi(); if (gtro) subito || g.fune ? gtro.via() : gtro.lascia(pz.terra, G.gx, logOff); pz.R3.aTerra(sraW.makeTranslation(0, cy, 0).multiply(pz.Q).clone(), pz.rami.filter((b) => !b.via && !b.stub));
+  const L = sraResta(), z = L.length ? Math.max(...L.map((b) => b.z)) : G.z; G.zona = 0; G.q = G.Q = 0.85; G.tr = null; G.auto = null; G.rov = 0; G.vz = 0; G.z = G.zt = Math.min(S.zMax, z + G.avanti(0) + 0.35); G.M = G.adesso(); S.corpo.piedi = null; S.corpo.z = null; S.camZ = G.z;
+  doneMsg = g.pesa ? 'Per un uomo solo \u00E8 troppo: alla leva servirebbero ' + Math.round(N.massimo() / 98.1) * 10 + ' kg. Il fusto si gira col verricello' : 'Fusto girato di ' + Math.round(N.fi * 57.3) + '\u00B0 col giratronchi' + (N.corse ? ' in ' + N.corse + (N.corse === 1 ? ' tirata' : ' tirate') : '') + ': i rami di sotto ora sono a portata'; status(doneMsg); hintHold = 5;
+  if (subito) { oper.snap(); thud(1.2); if (S.riparti) { S.riparti = false; S.auto = true; } } else S.su = { t: 0, T: 1.25, M: gtro.Mg.clone() }; sraUi();
+}
+// sta tirando, col giratronchi o con la fune? E c'è qualcosa da saltare?
+const sraTira = () => !!(sra && sra.gt) && (sra.gt.fune && gfune && gfune.ph ? gfune.tira : !!gtro && gtro.ph === 'tira'), sraSalta = () => sra.gt.ph !== 'freno' && (sra.gt.fune && gfune && gfune.ph ? true : gtro.ph === 'cammina');
+// leva col dito: si trascina lungo l'arco che fa sullo schermo
+function sraLeva(dx, dy) { const g = sra.gt, N = g.N, f = g.dito; if (g.fune) { f.b = clamp2(f.b - dy / 170 * (LV.max - LV.min), LV.min, LV.max); return; } const P = (b) => { const m = presaGT(b, gtro.x.R).mani; return toPx(sraV[0].set((m[0][0] + m[1][0]) / 2, cy + (m[0][1] + m[1][1]) / 2, 0)); }, a = P(N.b), c = P(N.b + 0.05), ux = (c[0] - a[0]) / 0.05, uy = (c[1] - a[1]) / 0.05, l2 = Math.max(60 ** 2, ux * ux + uy * uy); f.b = clamp2(clamp2(f.b + (dx * ux + dy * uy) / l2, N.b - 0.5, N.b + 0.5), N.b1, N.b0); }
 function sraUi() {
-  const on = !!pz && !!pz.S, c = $('#sraC'), g = $('#giraC'), t = $('#temC'); c.hidden = !on || !sra && !sraResta().length; c.querySelector('b').textContent = sra ? 'Fai a pezzi' : 'Srama'; g.hidden = !sra || !sraResta().some((b) => sra.G.basso(b)); t.hidden = !sra || !sra.auto; if (sra) t.querySelector('b').textContent = '\u00D7' + sra.tempo; cut.textContent = label(); cut.classList.toggle('active', !!(sra && sra.auto));
+  { const t = $('#gasB').firstChild, v = sra && sra.gt ? 'TIRA' : 'GAS'; if (t.data !== v) t.data = v; } // col giratronchi, il verricello o il tirfor in mano lo stesso tasto tira
+  const on = !!pz && !!pz.S, c = $('#sraC'), g = $('#giraC'), t = $('#temC'); c.hidden = !on || !sra && !sraResta().length; c.querySelector('b').textContent = sra ? 'Fai a pezzi' : 'Srama'; const gt = sra && sra.gt; if (gt) c.hidden = true; g.hidden = !sra || !!gt || !!sra.su || !sraResta().some((b) => sra.G.basso(b)); t.hidden = !sra || !sra.auto && !(gt && gt.solo); if (sra) t.querySelector('b').textContent = '\u00D7' + sra.tempo; cut.textContent = label(); cut.classList.toggle('active', !!(sra && sra.auto));
 }
 $('#sraC button').onclick = () => { closePanels(); sra ? toolCut(sraChiudi) : toolCut(() => sraApri()); };
 $('#giraC button').onclick = () => { closePanels(); sraGira(); };
@@ -2363,43 +2433,58 @@ const sraTrucioli = (dt) => {
   for (const o of S.values()) { const { M, x, y, tx, ty } = o.t; sprayExit.set(M.O[0] + M.X[0] * x + M.Y[0] * y, M.O[1] + M.X[1] * x + M.Y[1] * y, M.O[2] + M.X[2] * x + M.Y[2] * y + logOff); sprayDir.set(M.X[0] * tx + M.Y[0] * ty, M.X[1] * tx + M.Y[1] * ty, M.X[2] * tx + M.Y[2] * ty); sprayAx.set(...M.Z); dust.emit(o.vol, o.d / Math.max(o.vol, 1e-12), species[kind].rho * 1.3, sprayExit, sprayDir, rig.v, sprayAx, dt); }
 };
 function sraFrame(dt, now) {
-  const S = sra, G = S.G, giri = S.auto ? S.tempo : 1; let gas = 0;
-  if (rig.brake) { brakeT += dt; if ((!rig.brakeM || S.auto) && brakeT > 0.8 && !G.kd && !freno.fa) freno.togli(freeBrake); } else brakeT = 0;
+  const S = sra, G = S.G, giri = S.auto || S.gt && S.gt.solo ? S.tempo : 1; let gas = 0;
+  if (S.gt) brakeT = 0; else if (rig.brake) { brakeT += dt; if ((!rig.brakeM || S.auto) && brakeT > 0.8 && !G.kd && !freno.fa) freno.togli(freeBrake); } else brakeT = 0;
   for (let g = 0; g < giri && sra === S; g++) {
-    gas = sraComandi(dt); if (!acceso || rig.brake) gas = 0; throttle += clamp2((gas ? 1 : 0) - throttle, -dt * 8, dt * 8);
-    // a orecchio: se il motore scende sotto i 9.500 giri si alleggerisce la mano, e sotto i 5.600 si smette di spingere finché la catena non riprende
-    const n = Math.max(1, Math.ceil(dt * 480 - 0.05)), h = dt / n; for (let i = 0; i < n; i++) { rig.drive(h, throttle, G.Fc); const e = clamp2((rig.ne - 5600) / 3900, 0, 1); S.ear = (S.ear ?? 1) + (e - (S.ear ?? 1)) * Math.min(1, h * 14); G.passo(h, rig.v, S.ear); phase += rig.v * h; }
+    if (S.gt) { S.t += dt; sraGiroTick(dt); if (sra !== S) return; sraRami(dt); frenoTick(dt); if (giri > 1 && g < giri - 1) sraCorpo(dt); continue; }
+    if (S.su) { S.t += dt; if ((S.su.t += dt) >= S.su.T && !S.su.f) { S.su.f = true; freno.togli(() => { freeBrake(); if (S.riparti) { S.riparti = false; S.auto = true; } sraUi(); }); } if (S.su.f && !freno.fa) S.su = null; }
+    gas = S.su ? 0 : sraComandi(dt); if (!acceso || rig.brake) gas = 0; throttle += clamp2((gas ? 1 : 0) - throttle, -dt * 8, dt * 8);
+    // a orecchio: se il motore scende sotto i 9.500 giri si alleggerisce la mano, e sotto i 5.600 si smette di spingere finché la catena non riprende. Con la barra libera
+    // il motore non c'entra: la motosega si sposta anche al minimo
+    const n = Math.max(1, Math.ceil(dt * 480 - 0.05)), h = dt / n; for (let i = 0; i < n; i++) { rig.drive(h, throttle, G.Fc + G.ram.Fc); const e = G.tocca || G.Fc0 > 5 ? clamp2((rig.ne - 5600) / 3900, 0, 1) : 1; S.ear = (S.ear ?? 1) + (e - (S.ear ?? 1)) * Math.min(1, h * 14); G.passo(h, rig.v, S.ear); phase += rig.v * h; }
     if (gas || G.Fc > 1) S.t += dt; cy += clamp2(sraAlto(G.z) - cy, -0.9 * dt, 0.6 * dt); LOG.cy = cy; sraRami(dt); sraTrucioli(dt); frenoTick(dt); if (giri > 1 && g < giri - 1) sraCorpo(dt);
   }
   if (sra !== S) return;
   // il mondo scorre perché chi taglia resti vicino all'origine
-  if (Math.abs(G.z + logOff) > 1.05) pzShift(-(G.z + logOff));
+  if (!S.gt && Math.abs(G.z + logOff) > 1.05) pzShift(-(G.z + logOff));
   const zS = G.z + logOff, R = sraR(G.z), M = G.M, fermo = rig.off || rig.brake; rig.z = zTarget = zS; rig.setR(R); rig.x = M.O[0]; rig.y = M.O[1] - cy; rig.a = M.ang; rig.contact = G.Fc > 1; rig.touch = !!G.tocca; rig.Fc = G.Fc; rig.push = G.spinta; rig.contactBody = false; elapsed = S.t;
-  for (const g of logs.children) if (g.userData.seg) g.position.y = cy; pz.crown.position.y = cy; pz.crown.position.z = pz.terra.position.z = logOff;
+  for (const g of logs.children) if (g.userData.seg) g.position.y = cy; pz.crown.position.y = cy; pz.crown.position.z = pz.terra.position.z = logOff; pz.terra.position.x = pz.S.G.gx;
   sraCorpo(dt, true); if (rig.off && rig.ne > 0) rig.ne = Math.max(0, rig.ne - dt * (900 + 3.2 * rig.ne)); moto.gira(phase, clamp2((rig.v / 120 / moto.dls - 0.6) / 1.6, 0, 1));
   dust.step(dt, { log: { cy, r: R, z0: LOG.start, z1: LOG.end, zCut: 9, zc: 0, sl: 0 }, body: oper.solid(), saw: { x: 0, y: -9, z: 0, a: 0, l: 1, box: SAW_BOX } });
   barG.updateWorldMatrix(true, false); fumo.tick(dt, barG.matrixWorld, MOTO[motoId], rig.ne, rig.thEff || 0, smokeOut, [cy, R, false, LOG.start, LOG.end]); updateAudio(dt); trembling(dt);
-  { const w = oper.on && oper.wrist ? oper.wrist.R : saw.position; haptics.update(dt, rig.ne, rig.Te || 0, rig.off ? -2 : rig.brake ? -1 : rig.ne < 4200 ? 0 : rig.contact ? 2 : 1, w.x + w.z, w.y, now); if (!rig.contact && !rig.brake) haptics.aBody = Math.min(haptics.aBody, 6); }
+  { const w = oper.on && oper.wrist ? oper.wrist.R : saw.position; haptics.update(dt, rig.ne, rig.Te || 0, rig.off || S.gt && S.gt.out && !['cammina', 'posaS'].includes(gtro.ph) ? -2 : rig.brake ? -1 : rig.ne < 4200 ? 0 : rig.contact ? 2 : 1, w.x + w.z, w.y, now); if (!rig.contact && !rig.brake) haptics.aBody = Math.min(haptics.aBody, 6); }
   bosco.tick(Math.min(dt, 0.05)); sraDati(dt, gas); sraVista(dt); bosco.near(camera.position); if (window.__blind) return;
   sawShadow(); if (shadowMoved(dt)) renderContactShadow(); camera.updateMatrixWorld(); dust.light(camera, renderer.domElement.height); renderer.render(scene, camera);
 }
+// rami a terra sotto i piedi: quota della suola, e quanto alzare il piede per passarci sopra
+// anche facendo la pianta a pezzi si cammina sui rami rimasti a terra
+const ramiTerra = () => pz && pz.S ? { suola: sraSuola, ostacolo: sraAlza } : null;
+const sraSuola = (x, z, d) => pz.S.G.ram.suola(x - pz.S.G.gx, z - logOff, d), sraAlza = (x0, z0, x1, z1) => { const g = pz.S.G.gx; return pz.S.G.ram.ostacolo(x0 - g, z0 - logOff, x1 - g, z1 - logOff); };
 // motosega e chi la tiene
 function sraCorpo(dt) {
-  const S = sra, G = S.G, zS = G.z + logOff, R = sraR(G.z), C = S.corpo; sraMondo(G.M, sraM); sraM.decompose(saw.position, saw.quaternion, saw.scale); saw.position.x += tremor.x; saw.position.y += tremor.y; saw.position.z += tremor.x * 0.6; saw.updateMatrixWorld(true); barG.updateWorldMatrix(true, false);
+  if (sra.gt && sra.gt.out) { // col giratronchi in mano, o mentre ci va: la postura è già scritta istante per istante
+    const o = sra.gt.out, A = gtro; drawSaw(o.saw); saw.updateMatrixWorld(true); barG.updateWorldMatrix(true, false); const G1 = o.gaze || sra.gaze || (sra.gaze = { ahead: new THREE.Vector3(), top: new THREE.Vector3(), k: 0, on: 0 }); if (!o.gaze) { G1.ahead.lerp(A.look, G1.on < 0.05 ? 1 : 1 - Math.exp(-dt * 7)); G1.top.copy(G1.ahead); G1.on = Math.min(1, G1.on + dt * 4); }
+    oper.on = true; SAWSH.aoMK.value = oper.u.near.value; oper.update(dt, barG, { suola: sraSuola, ostacolo: sraAlza, rigid: true, pose: o.pose, anca: o.anca || 0, hands: o.hands, passi: o.passi, piedi: o.piedi, gaze: G1, wall: A.x.R + 0.1, lato: 1, r: A.x.R, gas: 0, aim: o.aim || null, vert: !!sra.gt.tools, cam: camera.position, look: camera.position }); if (sra.gt.tools) tools.after(null, dt, camera.position); return;
+  }
+  const S = sra, G = S.G, zS = G.z + logOff, R = sraR(G.z), C = S.corpo; sraMondo(G.M, sraM); sraM.decompose(saw.position, saw.quaternion, saw.scale); if (S.su && S.su.t < S.su.T) { saw.updateMatrixWorld(true); barG.updateWorldMatrix(true, false); drawSaw(lerpM(S.su.M, barG.matrixWorld.clone(), smo(clamp2(S.su.t / S.su.T, 0, 1)), sraK)); } saw.position.x += tremor.x; saw.position.y += tremor.y; saw.position.z += tremor.x * 0.6; saw.updateMatrixWorld(true); barG.updateWorldMatrix(true, false);
   const on = operHere(); if (on !== oper.on) { oper.on = on; oper.snap(); oper.u.fade.value = oper.u.near.value = 0; } SAWSH.aoMK.value = on ? oper.u.near.value : 0; if (!on) { oper.group.visible = tools.axe.visible = false; return; }
-  const w = S.w || (S.w = [1, 0, 0]), m = [0, 0, 0]; let g0 = 0, g1 = 0, kg = 0; if (G.tr) { const k = G.tr.k * G.tr.k * (3 - 2 * G.tr.k); m[G.tr.da] += 1 - k; m[G.tr.a] += k; g0 = sraGiro(G.tr.da, G.tr.q0); g1 = sraGiro(G.tr.a, G.tr.q1); if (Math.abs(G.tr.da - G.tr.a) > 1) kg = k; else g0 += (g1 - g0) * k; } else { m[G.zona] = 1; g0 = sraGiro(G.zona, G.q); } for (let i = 0; i < 3; i++) w[i] = m[i];
+  const w = S.w || (S.w = [1, 0, 0, 0]), m = [0, 0, 0, 0], ix = (n, r) => n === 1 && r ? 3 : n; let g0 = 0, g1 = 0, kg = 0; if (G.tr) { const k = G.tr.k * G.tr.k * (3 - 2 * G.tr.k); m[ix(G.tr.da, G.tr.r0)] += 1 - k; m[ix(G.tr.a, G.tr.r1)] += k; g0 = sraGiro(G.tr.da, G.tr.q0); g1 = sraGiro(G.tr.a, G.tr.q1); if (Math.abs(G.tr.da - G.tr.a) > 1) kg = k; else g0 += (g1 - g0) * k; } else { m[ix(G.zona, G.rov)] = 1; g0 = sraGiro(G.zona, G.q); } for (let i = 0; i < 4; i++) w[i] = m[i];
+  // motosega rovesciata: le mani cambiano presa mentre gira; se la sinistra serve al freno torna al suo posto
+  C.kr = m[3]; C.kl = freno.fa ? Math.max(0, (C.kl || 0) - dt / 0.22) : C.kr > (C.kl || 0) ? Math.min(C.kr, (C.kl || 0) + dt / 0.2) : C.kr; { const r = G.tr ? G.tr.r1 || G.tr.r0 : G.zona === 1 && G.rov; C.kp = clamp2((C.kp || 0) + (r ? 1 : -1) * dt / 0.45, 0, 1); }
   // chi taglia sa dove sta andando: il corpo si prepara un po' prima delle mani
   { const a = clamp2(G.Q, 0, 2.999), v = kg ? 0 : clamp2(sraGiro(Math.floor(a), a % 1) - g0, -0.45, 0.45); S.gb = (S.gb || 0) + (v - (S.gb || 0)) * (1 - Math.exp(-dt / 0.12)); g0 = clamp2(g0 + S.gb, 0, 3.6); }
   // piedi piantati finché si lavora allo stesso posto; poi un passo per piede, dritti dove serviranno; se c'è da andare lontano cammina
   const dove = Math.abs(G.zt - G.z) > 0.12 ? G.zt : G.z, dz = C.z == null ? 0 : dove - C.z; if (Math.abs(dz) > 0.95 || !C.piedi && Math.abs(G.zt - G.z) > 0.4) { C.piedi = null; C.z = G.z; } else if (!C.piedi || Math.abs(dz) > 0.42) { C.z = dove + 0.12 * Math.sign(dz); C.piedi = C.posto(C.z, R); }
   const P = C.piedi, piedi = P && { L: { ...P.L, z: P.L.z + logOff }, R: { ...P.R, z: P.R.z + logOff } };
-  oper.update(dt, barG, { freno: freno.fa ? freno.mano : null, segue: true, pose: C.posa(barG.matrixWorld, w, R, cy, zS, C.piedi ? C.z + logOff : zS, G, g0, g1, kg), piedi, fianco: -(R + 0.075), wall: R + 0.13, lato: 1, r: R, gas: rig.thEff || 0, cam: camera.position, look: camera.position });
+  oper.update(dt, barG, { suola: sraSuola, ostacolo: sraAlza, freno: freno.fa ? freno.mano : null, hands: C.mani(barG.matrixWorld, C.kr, C.kl, G.tr ? G.tr.r1 ? G.tr.q1 : G.tr.q0 : G.q), segue: true, pose: C.posa(barG.matrixWorld, w, R, cy, zS, C.piedi ? C.z + logOff : zS, G, g0, g1, kg), piedi, fianco: -(R + 0.075), wall: R + 0.13, lato: 1, r: R, gas: rig.thEff || 0, cam: camera.position, look: camera.position });
 }
 // numeri e consigli
 function sraDati(dt, gas) {
   const S = sra, G = S.G; hudT += dt; if (hudT > 0.1) { hudT = 0; const L = sraResta().length, p = S.tot ? 1 - L / S.tot : 1; $('#bar').value = p; $('#pct').textContent = Math.floor(p * 100) + '%'; $('#depth').textContent = Math.round(rig.ne / 100) * 100 + ' giri'; $('#rate').textContent = decimal(rig.v); $('#time').textContent = decimal(S.t); if (cut.textContent !== label()) sraUi(); }
   S.detto -= dt; const zn = G.tr ? G.tr.a : G.zona;
+  if (S.gt) { sraDatiG(dt); return; }
   if (viewSay) { status(viewSay[0], viewSay[2]); if ((viewSay[1] -= dt) <= 0) viewSay = null; }
+  else if (S.su) status(S.su.f ? 'Toglie il freno della catena' : 'Riprende la motosega');
   else if (!acceso) status('Motore spento: tocca Accendi');
   else if (rig.brake) status('Freno della catena inserito: lo toglie e riparte');
   else if (G.tocca && G.tocca.fermo && G.spinta > 30) status('La barra preme su un ramo a catena ferma: dai gas');
@@ -2412,19 +2497,36 @@ function sraDati(dt, gas) {
   else status(['Lato lontano: motosega appoggiata sul fusto, si alza facendo leva \u00B7 dito a sinistra', 'Sopra: motosega sul fianco, la barra gira in avanti \u00B7 dito a sinistra', 'Lato vicino: fra il fusto e la gamba, si preme in gi\u00F9 \u00B7 poi in su, al palco dopo'][zn]);
   hintTick(dt, rig.contact);
 }
+// mentre gira il fusto: che cosa fa, quanto tira, quanto manca
+function sraDatiG(dt) {
+  const S = sra, g = S.gt, N = g.N, ph = g.ph === 'freno' ? 'freno' : gtro.ph, gr = Math.round(N.fi * 57.3), kg = Math.round(N.kg / 5) * 5; g.kg = (g.kg || 0) + (N.kg - (g.kg || 0)) * Math.min(1, dt * 6); if (ph === 'tira') { $('#pct').textContent = Math.round(100 * Math.min(1, N.fi / N.serve[0])) + '%'; $('#bar').value = Math.min(1, N.fi / N.serve[0]); $('#depth').textContent = Math.round(g.kg) + ' kg'; }
+  if (viewSay) { status(viewSay[0], viewSay[2]); if ((viewSay[1] -= dt) <= 0) viewSay = null; return; }
+  if (g.fune && ph !== 'freno' && ph !== 'cammina' && ph !== 'posaS' && ph !== 'alSega') { const F = gfune, t = F.t.ph, ch = g.fune.tf ? 'tirfor' : 'verricello', T = Math.round(F.f ? F.f.T / 98.1 : 0) * 10, d = decimal(g.fune.d); $('#depth').textContent = T + ' kg'; $('#pct').textContent = Math.round(100 * Math.min(1, N.fi / N.serve[0])) + '%'; $('#bar').value = Math.min(1, N.fi / N.serve[0]);
+    if (!F.tira) status(t === 'torna1' ? 'Fatto: torna alla motosega' : t === 'vaPianta' || t === 'lega' ? 'Avvolge la fune tre o quattro volte attorno al fusto' : 'Porta il ' + ch + ' a un ' + (g.fune.ceppo ? 'ceppo' : 'albero') + ' a ' + d + ' m e lo monta'); else if (N.fatto) status('Girato di ' + gr + '\u00B0: tutti i rami rimasti sono a portata'); else if (F.f.recupera) status('Il fusto \u00E8 andato avanti da solo: apre le ganasce e riprende a mano la fune lenta'); else if (F.tf ? g.dito || g.solo || gasB.id != null : g.dito || g.solo || gasB.id != null || space) status('Fune a ' + T + ' kg' + (F.tf ? ', ' + Math.round(N.kg) + ' alla leva' : '') + ' \u00B7 fusto girato di ' + gr + '\u00B0 su ' + Math.round(N.serve[0] * 57.3)); else status(F.tf ? 'Trascina su e gi\u00F9: muovi la leva del tirfor, il fusto rotola verso di lui' : 'Tieni premuto: il verricello tira e il fusto rotola verso di lui'); return; }
+  const ora = { freno: g.fune ? 'Troppo pesante per un uomo: alla leva servirebbero ' + Math.round(N.massimo() / 98.1) * 10 + ' kg. Lo gira col ' + (g.fune.tf ? 'tirfor' : 'verricello') : 'Restano ' + N.tutti.length + ' rami sotto il fusto: mette il freno e va a prendere il giratronchi', cammina: g.fune ? 'Torna indietro: il fusto pesa ' + Math.round(g.M / 50) * 50 + ' kg, serve la fune' : 'Torna indietro a prendere il giratronchi', alSega: 'Riprende la motosega', posaS: 'Posa la motosega in disparte, col freno inserito', prende: 'Prende il giratronchi', aggancia: 'Il gancio morde la corteccia dalla parte lontana', posa: 'Fatto: i rami di sotto sono a portata', riprende: 'Riprende la motosega' }[ph];
+  if (ora) status(ora); else if (N.duro > 0.5) status('Non si muove: tira con tutto il peso, ' + Math.round(N.kg) + ' kg, ma non basta'); else if (N.fatto) status('Girato di ' + gr + '\u00B0: tutti i rami rimasti sono a portata' + (g.dito ? ' \u00B7 lascia la leva' : '')); else if (N.preso) status('Tira ' + (kg ? kg + ' kg' : 'piano') + ' \u00B7 fusto girato di ' + gr + '\u00B0 su ' + Math.round(N.serve[0] * 57.3)); else if (g.solo) status('Riporta su la leva: il gancio striscia e riprende pi\u00F9 in l\u00E0');
+  else status(N.b < N.b1 + 0.12 ? 'Riporta la leva verso il fusto: il gancio striscia e riprende pi\u00F9 in l\u00E0' : 'Trascina la leva verso di lui, a sinistra e in gi\u00F9: il fusto gira');
+}
+// vista mentre lavora con la fune: lo segue quando cammina; mentre tira, da dietro di lui verso il fusto che gli rotola incontro
+function sraVistaF(F, port) {
+  const w = F.w, P = oper.p, q = F.t.ph; if (q === 'vaPianta' || q === 'lega') return [-(F.x.R + 0.5), 0.75, 0.05, port ? 0.35 : 0.2, 0.16, port ? 2.9 : 3.3]; if (q !== 'tira' && q !== 'monta' && q !== 'prende') { const y = P[3] / 57.3, a = -w.Cf.x, b = -w.Cf.z; return [P[0] + 0.5 * a, port ? 0.85 : 0.95, P[1] + 0.5 * b, Math.atan2(-a + 0.9 * Math.abs(b) + 0.35, 1.1), 0.2, port ? 2.9 : 3.3]; }
+  const l = w.lato || 1; return [w.Cp.x + 1.5 * w.Cf.x, port ? 0.8 : 0.85, w.Cp.z + 1.5 * w.Cf.z, Math.atan2(-w.Cf.x - 0.3 * w.Cs.x, -w.Cf.z - 0.3 * w.Cs.z), port ? 0.24 : 0.2, port ? 4.3 : 4.6];
+}
 // vista: da dietro la spalla destra lungo il fusto; di fianco; dall'alto; dagli occhi di chi srama
 const SRAV = [[0.3, 0.5, 2.5], [0.95, 0.34, 2.3], [0.1, 1.12, 2.6], [0.05, 0.72, 1.25]];
 function sraVista(dt) {
   const S = sra, C = S.cam, port = camera.aspect < 1, V = SRAV[C.v], g = C.g || (C.g = V.slice()), k = 1 - Math.exp(-dt * 6); for (let i = 0; i < 3; i++) g[i] += (V[i] - g[i]) * k; const zG = S.G.z; S.camZ += (zG - S.camZ) * (1 - Math.exp(-dt * 3.2)); if (Math.abs(zG - S.camZ) > 1.5) S.camZ = zG;
-  const y = g[0] + C.y, p = clamp2(g[1] + C.p, 0.04, 1.45), d = g[2] * C.z * (port ? 1.12 : 1), c = sraV[0].set(port ? -0.06 : -0.1, cy + (port ? 0.16 : 0.12), S.camZ + logOff - 0.12); camera.position.set(c.x + d * Math.cos(p) * Math.sin(y), Math.max(0.2, c.y + d * Math.sin(p)), c.z + d * Math.cos(p) * Math.cos(y)); camera.lookAt(c);
+  // mentre gira il fusto: dalla parte del piede, si vede chi tira e il fusto di testa
+  const A = S.gt && S.gt.out ? gtro : null, w = S.vw = clamp2((S.vw || 0) + (A ? 1 : -1) * dt / 0.9, 0, 1), kw = smo(w), vg = S.vg || (S.vg = [0, 0, 0, 0.2, 0.2, 4]); if (A) { const F = S.gt.fune && gfune.ph ? gfune : null, va = !F && A.ph === 'cammina', R = A.x.R, T = F ? sraVistaF(F, port) : va ? [oper.p[0] * 0.8, port ? 0.8 : 0.92, oper.p[1], 0.12, 0.2, port ? 2.9 : 3.3] : [-(R + (port ? 0.5 : 0.62)), port ? 0.72 : 0.86, 0.1, port ? 0.12 : -0.05, 0.12, port ? 2.75 : 3.3], q = w < 0.02 ? 1 : 1 - Math.exp(-dt * 2.6); for (let i = 0; i < 6; i++) vg[i] += (T[i] - vg[i]) * (va && i === 2 && w > 0.02 ? 1 - Math.exp(-dt * 5) : q); }
+  const m1 = (a, b) => a + (b - a) * kw, y = m1(g[0], vg[3]) + C.y, p = clamp2(m1(g[1], vg[4]) + C.p, 0.04, 1.45), d = m1(g[2] * (port ? 1.12 : 1), vg[5]) * C.z, c = sraV[0].set(m1(port ? -0.06 : -0.1, vg[0]), m1(cy + (port ? 0.16 : 0.12), vg[1]), m1(S.camZ + logOff - 0.12, vg[2])); camera.position.set(c.x + d * Math.cos(p) * Math.sin(y), Math.max(0.2, c.y + d * Math.sin(p)), c.z + d * Math.cos(p) * Math.cos(y)); camera.lookAt(c);
   if (camFix) { camera.position.fromArray(camFix, 0); camera.lookAt(camFix[3], camFix[4], camFix[5]); } camera.updateMatrixWorld(); bosco.unblock(camera.position, c);
-  const on = !S.auto && !S.dito && !moving && S.G.vivi > 0, el = $('#fing'); if (el.hidden === on) el.hidden = !on; $('#fingT').hidden = true; if (on) { const M = S.G.M, o = toPx(sraV[1].set(M.O[0] + M.X[0] * 0.2 + M.Y[0] * 0.05, M.O[1] + M.X[1] * 0.2 + M.Y[1] * 0.05, M.O[2] + M.X[2] * 0.2 + M.Y[2] * 0.05 + logOff)), t = `translate(${clamp2(o[0], 30, vw() - 30).toFixed(0)}px,${clamp2(o[1], 90, vh() - 40).toFixed(0)}px)`; if (el.dataset.t !== t) { el.dataset.t = t; el.style.transform = t; } }
+  const lv = sraTira() && !S.gt.solo && !S.gt.dito, on = lv || !S.gt && !S.su && !S.auto && !S.dito && !moving && S.G.vivi > 0, el = $('#fing'); if (el.hidden === on) el.hidden = !on; $('#fingT').hidden = true; if (on) { const M = S.G.M, o = lv && S.gt.fune ? toPx(sraV[1].copy(oper.wrist.L).lerp(oper.wrist.R, 0.5)) : lv ? (([a, b]) => toPx(sraV[1].set((a[0] + b[0]) / 2, cy + (a[1] + b[1]) / 2, 0)))(presaGT(S.gt.N.b, gtro.x.R).mani) : toPx(sraV[1].set(M.O[0] + M.X[0] * 0.2 + M.Y[0] * 0.05, M.O[1] + M.X[1] * 0.2 + M.Y[1] * 0.05, M.O[2] + M.X[2] * 0.2 + M.Y[2] * 0.05 + logOff)), t = `translate(${clamp2(o[0], 30, vw() - 30).toFixed(0)}px,${clamp2(o[1], 90, vh() - 40).toFixed(0)}px)`; if (el.dataset.t !== t) { el.dataset.t = t; el.style.transform = t; } }
 }
-window.__sra = () => sra; window.__sraApri = () => sraApri(); window.__sraChiudi = () => sraChiudi(); window.__sraGira = () => sraGira();
+window.__gtro = () => gtro; window.__gfune = () => gfune; window.__sra = () => sra; window.__sraApri = () => sraApri(); window.__sraChiudi = () => sraChiudi(); window.__sraGira = () => sraGira();
 function turnSky(f) { sky.rotation.y = 2.35 + f; scene.environmentRotation.y = sky.rotation.y; skyTurn(f); }
 // si lascia il fusto: quello che resta (pezzi, tratti, rami) passa al bosco, che torna nel suo verso
 function leavePz() {
-  sraVia();
+  sraVia(); fumo.via();
   const root = pz.t.relic, W = [];
   const put = (z0, z1, r0, r1, y) => { const [ax, az] = bosco.back(0, z1), [bx, bz] = bosco.back(0, z0); W.push({ r: r1, rb: r0, a: [ax, az, y], b: [bx, bz, y] }); };
   for (const g of logs.children) if (g.userData.seg) { const q = g.userData.seg; put(q.z0, q.z1, pzR(q.z0), pzR(q.z1), g.position.y); }
@@ -4179,7 +4281,7 @@ function stop() {
   cut.classList.remove('active');
   cut.textContent = label();
 }
-const label = () => sra ? !acceso ? 'Accendi' : sra.auto ? 'Ferma' : sraResta().length ? 'Srama da solo' : 'Fai a pezzi' : trav ? trav.poi === 'auto' ? 'Ferma' : 'Salta' : avv && avv.on ? avv.ph === 'via' ? 'Colpo di gas' : 'Salta' : !acceso && !moving && !(tree && tree.phase !== 'su') ? 'Accendi' : canPz() ? 'Fai a pezzi' : !auto && lav && lav.win.due ? 'Vai al ' + lav.win.kind : tree && tree.poised ? 'Spingi la pianta' : tree && tree.lodged || !auto && lav && lav.win.manca ? 'Usa il ' + lav.win.meglio() : rig.brake ? 'Sblocca freno' : rig.stuck ? (!LOG.vertical ? 'Metti un cuneo' : canWedge() ? 'Batti il cuneo' : 'Spingi la pianta') : auto ? 'Ferma' : canWedge() ? 'Batti il cuneo' : canKnock() ? 'Togli il cuneo' : 'Taglio auto';
+const label = () => sra ? !acceso && !sra.gt ? 'Accendi' : sra.gt ? !sraTira() && sraSalta() ? 'Salta' : sra.gt.N.fatto && !sraTira() ? 'Un attimo\u2026' : sra.gt.solo ? 'Tiro io' : sraTira() && sra.gt.N.fatto ? 'Basta cos\u00EC' : 'Tira da solo' : sra.auto ? 'Ferma' : sraResta().length ? 'Srama da solo' : 'Fai a pezzi' : trav ? trav.poi === 'auto' ? 'Ferma' : 'Salta' : avv && avv.on ? avv.ph === 'via' ? 'Colpo di gas' : 'Salta' : !acceso && !moving && !(tree && tree.phase !== 'su') ? 'Accendi' : canPz() ? 'Fai a pezzi' : !auto && lav && lav.win.due ? 'Vai al ' + lav.win.kind : tree && tree.poised ? 'Spingi la pianta' : tree && tree.lodged || !auto && lav && lav.win.manca ? 'Usa il ' + lav.win.meglio() : rig.brake ? 'Sblocca freno' : rig.stuck ? (!LOG.vertical ? 'Metti un cuneo' : canWedge() ? 'Batti il cuneo' : 'Spingi la pianta') : auto ? 'Ferma' : canWedge() ? 'Batti il cuneo' : canKnock() ? 'Togli il cuneo' : 'Taglio auto';
 $('#lean').onchange = (e) => { leanSel = e.target.selectedIndex; reset(); };
 $('#species').onchange = async (e) => {
   const k = e.target.selectedIndex;
@@ -4245,7 +4347,9 @@ function freeBrake() {
   if (fingerHeld()) fingerCatch();
   if (avv.on) return; doneMsg = colpo ? 'Freno della catena tolto: puoi riprendere' : 'Freno tolto: la catena \u00E8 libera'; status(doneMsg); hintHold = 2;
 }
-const frenoOccupato = () => !!trav || freno.fa || avv.on || moving || woodOn || tools.busy || !!flee;
+// mentre gira il fusto la motosega è posata a terra
+const sraMani = () => !!(sra && (sra.gt || sra.su));
+const frenoOccupato = () => !!trav || freno.fa || avv.on || moving || woodOn || tools.busy || !!flee || sraMani();
 function frenoTasto() {
   if (frenoOccupato()) return; closePanels();
   if (freno.on) { setGas(0); stop(); freno.togli(freeBrake); return; }
@@ -4451,6 +4555,8 @@ $('#diLa').onclick = () => { closePanels(); const D = dietroP(), v = notchOf(); 
 $('#latoC > button').onclick = () => { if (trav) { $('#latoC').classList.toggle('open'); return; } closePanels($('#latoC')); passa(); };
 for (const e of document.querySelectorAll('#latoC .vie button')) e.onclick = () => { if (trav) cambiaVia(e.dataset.v); else { closePanels($('#latoC')); passa(e.dataset.v); } };
 cut.onclick = () => {
+  if (sra && sra.gt) { const g = sra.gt, F = g.fune && gfune && gfune.ph ? gfune : null; if (!sraTira() && sraSalta()) { if (F) F.salta(); else gtro.salta(); } else if (!g.solo && sraTira() && g.N.fatto) (F || gtro).basta(); else if (sraTira() || !g.N.fatto) { g.solo = !g.solo; g.dito = null; if (!g.solo) sra.riparti = false; } sraUi(); return; }
+  if (sra && sra.su) return;
   if (sra && acceso) { if (!sraResta().length) { toolCut(sraChiudi); return; } sra.auto = !sra.auto; sra.dito = null; sra.G.auto = null; sra.G.tieni = false; if (sra.auto) for (const b of pz.rami) { b.salta = false; b.prove = 0; } sraUi(); return; }
   if (trav) { if (trav.poi === 'auto') { trav.poi = null; cut.textContent = label(); } else saltaLato(); return; }
   if (avv.on) { if (avv.ph === 'via') avv.gas(); else avv.salta(); return; }
@@ -4741,12 +4847,14 @@ const dens0 = dens;
 try { sharp = localStorage.getItem('nitidezza') === 'alta'; } catch {}
 // fluidità da leggere in fondo al menu: adesso e mentre taglia (medie sugli ultimi secondi)
 let fAll = 16.7, fCut = 0, fT = 0;
+const fSra = { t: 0, n: 0, s: 0, k: 0, peggio: 0 }; // mentre si srama, dentro la chioma: tutto il lavoro, e il secondo più lento
 function fluid(ms) {
   if (ms > 1500 || ms <= 0) return;
   fAll += (ms - fAll) * 0.03;
+  if (sra) { fSra.t += ms; fSra.n++; fSra.s += ms; if (++fSra.k && fSra.s > 1000) { fSra.peggio = Math.max(fSra.peggio, fSra.s / fSra.k); fSra.s = fSra.k = 0; } }
   if (rig.contact && rig.v > 1) fCut = fCut ? fCut + (ms - fCut) * 0.03 : ms;
   if ($('#sensp').hidden || (fT += ms) < 500) return;
-  fT = 0; $('#fps').textContent = 'immagini al secondo: ' + Math.round(1e3 / fAll) + (fCut ? ' \u00B7 mentre taglia ' + Math.round(1e3 / fCut) : '') + ' \u00B7 nitidezza ' + decimal(renderer.getPixelRatio());
+  fT = 0; $('#fps').textContent = 'immagini al secondo: ' + Math.round(1e3 / fAll) + (fCut ? ' \u00B7 mentre taglia ' + Math.round(1e3 / fCut) : '') + (fSra.peggio ? ' \u00B7 mentre srama ' + Math.round(1e3 * fSra.n / fSra.t) + ' (minimo ' + Math.round(1e3 / fSra.peggio) + ')' : '') + ' \u00B7 nitidezza ' + decimal(renderer.getPixelRatio());
 }
 function watchSpeed(ms) {
   if (ms > 400 || navigator.webdriver || sharp) return;
@@ -4963,6 +5071,7 @@ function motoUi() {
 document.querySelectorAll('#motos button').forEach((b) => b.onclick = () => {
   const id = b.dataset.m; if (id === motoId || moving || motoBusy) return;
   // pianta a terra: si posa una motosega e si prende l'altra (per sramare si usa quella piccola), il lavoro fatto resta
+  if (sraMani()) { closePanels(); doneMsg = 'Finisci di girare il fusto, poi cambi motosega'; status(doneMsg); hintHold = 3; return; }
   if (pz && (trav || !sra && (rig.deep() || rig.stuck))) { closePanels(); doneMsg = 'Togli la barra dal legno, poi cambi motosega'; status(doneMsg); hintHold = 3; return; }
   motoBusy = true; $('#fade').classList.add('on');
   setTimeout(async () => {
@@ -5019,7 +5128,7 @@ function affSuono(k, v = 1) {
 }
 aff = new Affilatura({ renderer, ambiente: () => ({ luce: scene.environment, giro: scene.environmentRotation.y }), ver, tex: (u, c) => { const t = tex(u, c); t.flipY = false; return t; }, scheda: () => MOTO[motoId], id: () => motoId, filo: () => filoDi(motoId), status: (t, w) => status(t, w), suono: affSuono, tocco: (ms) => haptics.colpo(ms), cambio: (fn) => toolCut(fn), misura: () => [vw(), vh()], nitido: () => onResize(), salva: () => filoSalva(),
   pannello: { riga: $('#affG'), dove: $('#affT b'), quanto: $('#affT em'), tacche: $('#affR'), auto: $('#affAuto'), fine: $('#affEsci') } });
-const affNo = () => sra ? sra.auto || freno.fa ? 'Finisci quello che stai facendo, poi affili la catena' : '' : trav ? 'Aspetta che sia dall’altra parte' : avv.on ? 'Prima finisci di accendere la motosega' : woodOn ? 'Torna alla motosega, poi affili la catena' : flee || moving || tree && !['su', 'fermo'].includes(tree.phase) ? 'Aspetta che la pianta sia ferma' : freno.fa || tools.busy || auto ? 'Finisci quello che stai facendo, poi affili la catena' : rig.inLog() ? 'Togli la barra dal legno, poi affili la catena' : '';
+const affNo = () => sra ? sra.auto || freno.fa || sraMani() ? 'Finisci quello che stai facendo, poi affili la catena' : '' : trav ? 'Aspetta che sia dall’altra parte' : avv.on ? 'Prima finisci di accendere la motosega' : woodOn ? 'Torna alla motosega, poi affili la catena' : flee || moving || tree && !['su', 'fermo'].includes(tree.phase) ? 'Aspetta che la pianta sia ferma' : freno.fa || tools.busy || auto ? 'Finisci quello che stai facendo, poi affili la catena' : rig.inLog() ? 'Togli la barra dal legno, poi affili la catena' : '';
 function affila() {
   if (aff.on || affApre || !rig) return; closePanels(); if (arm.on) stopArm(); const no = affNo(); if (no) { doneMsg = no; status(no); hintHold = 3; return; }
   affApre = true; affDen = clamp2(renderer.getPixelRatio() * 1.25, 1.4, mobile ? 2.3 : 2); affMs = 20; affT = 0; affPrima = acceso; stop(); setGas(0); if (acceso) { acceso = false; rig.off = true; avvSuono('leva'); } finger.id = finger.tip = finger.T = null; doneMsg = 'Motore spento: stringe la barra nella morsa e prende la lima'; status(doneMsg); hintHold = 4;
@@ -5039,7 +5148,7 @@ function affFrame(dt) {
   aff.tick(dt); rig.ne = Math.max(0, rig.ne - dt * (900 + 3.2 * rig.ne)); updateAudio(dt); if (aff.on) aff.disegna();
 }
 // motore acceso subito, senza cordino
-function accendiSubito() { acceso = true; if (rig) { rig.off = false; rig.ne = SAW.nIdle; if (rig.brakeM) { rig.brake = rig.brakeM = false; freno.poni(false); } } fumo.film = Math.max(fumo.film, 0.03); }
+function accendiSubito() { acceso = true; if (rig) { rig.off = false; rig.ne = SAW.nIdle; if (rig.brakeM && !(sra && sra.gt)) { rig.brake = rig.brakeM = false; freno.poni(false); } } fumo.film = Math.max(fumo.film, 0.03); }
 function accendi() {
   if (acceso || avv.on || motoBusy || trav) return; if (pz || arm.on || woodOn || moving || !moto.maniglia) return accendiSubito();
   setGas(0); stop(); closePanels(); toolCut(() => { if (acceso || moving || avv.on) return; tools.drop(); finger.id = finger.tip = finger.T = null; Object.assign(avvV, { y: yaw, p: pitch, z: zoom, x: panX, h: panY }); avv.apri(clamp2(1 - fumo.cold, 0, 1)); drawSaw(avv.saw); barG.updateWorldMatrix(true, false); if (oper.on && oper.live) { tools.job = { kind: 'avvia', ph: 'avvia', t: 0 }; const J = avv.corpo(0); oper.place(J.pose, { vert: true, piedi: J.piedi }); } });
@@ -5784,7 +5893,7 @@ function step(now) {
     saw: { x: saw.position.x, y: saw.position.y, z: saw.position.z, a: F.th, l: LOG.lato, box: SAW_BOX }
   });
   // fumo di scarico: esce dalla marmitta della motosega disegnata e gira attorno al legno e al terreno
-  barG.updateWorldMatrix(true, false); fumo.tick(dt, barG.matrixWorld, MOTO[motoId], avv.on && !(avv.voce > 0) ? 0 : rig.ne, rig.thEff || 0, smokeOut, [cy, pz ? rig.r : rad, LOG.vertical, LOG.vertical ? -1 : LOG.start, LOG.vertical ? (tree && tree.phase !== 'su' ? tree.hb : TREE.H) : LOG.end]);
+  barG.updateWorldMatrix(true, false); fumo.tick(dt, barG.matrixWorld, MOTO[motoId], woodOn && !saw.visible || avv.on && !(avv.voce > 0) ? 0 : rig.ne, rig.thEff || 0, smokeOut, [cy, pz ? rig.r : rad, LOG.vertical, LOG.vertical ? -1 : LOG.start, LOG.vertical ? (tree && tree.phase !== 'su' ? tree.hb : TREE.H) : LOG.end]);
   updateAudio(dt);
   // vibrazione: motore (prova DLG) più l'accelerazione dell'impugnatura posteriore (~40 cm dietro i ramponi, 9 cm sopra)
   {

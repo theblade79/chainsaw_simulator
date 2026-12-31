@@ -10,7 +10,8 @@
 // fusto senza entrarci. Chi taglia spinge verso il punto voluto con una forza limitata; i rami la trattengono finché la catena non li taglia.
 // Solo numeri: disegno, suoni e comandi stanno in main.js e rami3d.js. Assi come in rami.js.
 import { SAW, POLY } from './physics.js';
-import { Caduta, Frasca, tocca, taglia, larghezza, forze, cerniera, bordoDi, area, regge } from './rami.js';
+import { tocca, taglia, larghezza, forze, cerniera, bordoDi, area, regge } from './rami.js';
+import { Caduta, Ramaglia } from './ramaglia.js';
 const RD = Math.PI / 180, cl = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, k) => a + (b - a) * k, ease = (k) => { k = cl(k, 0, 1); return k * k * (3 - 2 * k); };
 const MANI = [-0.29, 0.17], LONTANO = 0, SOPRA = 1, VICINO = 2, DELTA = 0.011; // DELTA: la barra passa a poco più di un centimetro dalla corteccia
 const GIRO = [[62, 97], [-16, 34], [-99, -56]]; // quanto può girare il piano della barra attorno al fusto in ogni posizione (gradi)
@@ -33,8 +34,8 @@ export class Sramatura {
     this.x = x; this.bordo = bordoDi(POLY, SAW.noseX, SAW.noseY); this.nx = SAW.noseX; this.Lb = SAW.noseX + SAW.noseR; this.Y0 = SAW.noseY;
     // contorno di sotto e davanti del corpo macchina: basta per sapere dove tocca il fusto
     const H = SAW.hull, G = []; for (let x0 = -0.44; x0 < 0.02; x0 += 0.05) { let y = 9; for (const [a, b] of H) if (Math.abs(a - x0) < 0.035) y = Math.min(y, b); if (y < 0.2) G.push([x0, y]); } this.sotto = [...G, [SAW.box[2], SAW.box[1] ?? 0], [0, 0.01]]; this.largo = -0.155 * Math.sqrt(x.massa / 8.1); this.frizione = 0.034;
-    this.rami = x.rami; this.vivi = x.rami.length; this.caduti = []; this.frasca = new Frasca(); this.ev = []; this.trucioli = [];
-    this.zona = VICINO; this.q = 0.5; this.z = x.z1; this.vq = this.vz = 0; this.tr = null; this.Q = 2.5; this.zt = this.z; this.kd = this.kv = 0; this.urto = 0; this.auto = null; this.tagliati = 0; this.Fc = 0; this.spinta = 0; this.M = this.posa(this.zona, this.q, this.z);
+    this.rami = x.rami; this.vivi = x.rami.length; this.ram = new Ramaglia(); this.gx = 0; this.ev = []; this.trucioli = [];
+    this.zona = VICINO; this.rov = 0; this.q = 0.5; this.z = x.z1; this.vq = this.vz = 0; this.tr = null; this.Q = 2.5; this.zt = this.z; this.kd = this.kv = 0; this.urto = 0; this.auto = null; this.tagliati = 0; this.Fc = 0; this.spinta = 0; this.M = this.posa(this.zona, this.q, this.z);
   }
   // Il centro della barra gira attorno al fusto a filo della corteccia: angoli (gradi, 0 sopra, + verso il lato lontano) da dove comincia a dove finisce ogni posizione,
   // da dove si entra tornando indietro (r) e dove si finisce (i). Larghezza della barra compresa: il bordo che taglia parte prima del primo ramo e finisce dopo l'ultimo.
@@ -55,7 +56,8 @@ export class Sramatura {
   largh(z, zona = this.zona) { const R = this.x.R(z), A = this.arco(z)[zona]; return Math.abs(A.c - A.a) * RD * (R + DELTA); }
 
   // Dove sta la motosega nella posizione `zona`, a che punto del giro (q: 0 inizio, 1 fine; oltre 1 dove si entra tornando indietro), coi ramponi alla quota z
-  posa(zona, q, z) {
+  // rov: sopra il fusto, tornando dal lato vicino, la motosega si rovescia col lato frizione in giù: così a tagliare è ancora il lato di sopra della barra (catena che spinge)
+  posa(zona, q, z, rov = this.rov) {
     const x = this.x, R = x.R(z), yA = x.y(z), A = [0, yA, z], Rb = R + 0.004, D = R + DELTA, P = this.sotto, G = this.archi(R, yA - R)[zona], tc = G.a + (G.c - G.a) * q, u = Math.max(0, D + this.largo), s0 = Math.sqrt(Math.max(0, Rb * Rb - u * u)), Y0 = this.Y0;
     if (zona === LONTANO) {
       // diritta, appoggiata sopra il fusto, barra dall'altra parte con la punta in giù: si alza facendo leva
@@ -66,11 +68,12 @@ export class Sramatura {
       const s = Math.sin(a), c = Math.cos(a); return { O: comb(A, [[n, D], [e, b]]), X: lin([[F, c], [e, -s]]), Y: lin([[F, s], [e, c]]), Z: n, ang: a };
     }
     if (zona === SOPRA) {
-      // coricata sul fianco sinistro, corpo accanto al fusto dalla parte di chi taglia, barra di traverso a filo della corteccia: gira in avanti
-      const tg = cl(tc, ...G.G), tz = tg * RD, n = [Math.sin(tz), Math.cos(tz), 0], t = [Math.cos(tz), -Math.sin(tz), 0], f = 0.5 * this.nx, bc = D * Math.tan(cl(tc - tg, -62, 62) * RD);
-      const sta = (p) => { let m = -9; const s = Math.sin(p), c = Math.cos(p); for (const [px, py] of P) m = Math.max(m, px * s - py * c); return -s0 - m - 0.004; }, centro = (p) => sta(p) + f * Math.tan(p) - Y0 / Math.cos(p);
+      // coricata sul fianco sinistro, corpo accanto al fusto dalla parte di chi taglia, barra di traverso a filo della corteccia: gira in avanti. Rovesciata sta sul fianco
+      // destro: toccano il fusto il carter frizione, il manico o il paramano (SAW.rov), che sporgono poco oltre la barra, quindi il corpo gli sta quasi sopra
+      const tg = cl(tc, ...G.G), tz = tg * RD, n = [Math.sin(tz), Math.cos(tz), 0], t = [Math.cos(tz), -Math.sin(tz), 0], f = 0.5 * this.nx, bc = D * Math.tan(cl(tc - tg, -62, 62) * RD), v = rov ? -1 : 1, V = this.appoggi(R, rov);
+      const sta = (p) => { let m = -9; const s = Math.sin(p), c = Math.cos(p); if (v > 0) { for (const [px, py] of P) m = Math.max(m, px * s - py * c); m += s0; } for (const [px, py, w] of V) m = Math.max(m, w + px * s - v * py * c); return -m - 0.004; }, centro = (p) => sta(p) + f * Math.tan(p) - v * Y0 / Math.cos(p);
       let lo = 5 * RD, hi = 84 * RD; if (bc <= centro(lo)) hi = lo; else if (bc >= centro(hi)) lo = hi; else for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (centro(m) < bc) lo = m; else hi = m; } const p = (lo + hi) / 2, s = Math.sin(p), c = Math.cos(p);
-      return { O: comb(A, [[n, D], [t, sta(p)]]), X: lin([[F, c], [t, s]]), Y: lin([[t, -c], [F, s]]), Z: n, ang: p };
+      return { O: comb(A, [[n, D], [t, sta(p)]]), X: lin([[F, c], [t, s]]), Y: lin([[t, -c * v], [F, s * v]]), Z: v > 0 ? n : n.map((k) => -k), ang: p };
     }
     // diritta fra il fusto e la gamba, barra lungo il fusto dalla parte di chi taglia: si preme in giù. Il carter della frizione sta verso il fusto, quindi la barra
     // converge di qualche grado: la metà verso la punta è a filo
@@ -79,10 +82,12 @@ export class Sramatura {
     const s = Math.sin(a), c = Math.cos(a), X0 = lin([[F, c], [e, -s]]), Y = lin([[F, s], [e, c]]), Zn = n.map((v) => -v);
     return { O: comb(A, [[n, D + lt * sy], [e, b]]), X: lin([[X0, cy], [Zn, sy]]), Y, Z: lin([[Zn, cy], [X0, -sy]]), ang: a };
   }
+  // quanto deve stare di fianco al centro del fusto ogni punto che sporge oltre la barra, perché non entri nel legno
+  appoggi(R, rov) { const k = this._ap; if (k && k.rov === rov && Math.abs(k.R - R) < 2e-4) return k.V; const V = (rov ? SAW.rov : SAW.cor).map(([x, y, w]) => [x, y, Math.sqrt(Math.max(0, (R + 0.004) ** 2 - Math.max(0, R + DELTA - w) ** 2))]); this._ap = { R, rov, V }; return V; }
   mezzo() { for (const b of this.rami) if (!b.via && b.zt === this.zona && b.quanto > 0.03 && b.z < this.z - 0.02 && b.z > this.z - this.Lb) return b; return null; }
   // posizione adesso, anche mentre passa da una parte all'altra del fusto
   adesso(q = this.q, z = this.z) {
-    const T = this.tr; let M; if (T) { const A = this.posa(T.da, T.q0 + T.v0 * 0.13 * (1 - Math.exp(-T.k * T.T / 0.13)), z), B = this.posa(T.a, T.q1, z), k = ease(T.k), S = assi(slerp(quat(A), quat(B), k)), w = Math.sin(Math.PI * k), v = Math.abs(T.da - T.a) > 1 ? [0, 0.2, 0.12] : T.da + T.a === 3 ? [-0.08, 0.06, -0.04] : [-0.05, 0.1, 0.06]; M = { ...S, O: A.O.map((o, i) => mix(o, B.O[i], k) + v[i] * w), ang: 0 }; } else M = this.posa(this.zona, q, z);
+    const T = this.tr; let M; if (T) { const A = this.posa(T.da, T.q0 + T.v0 * 0.13 * (1 - Math.exp(-T.k * T.T / 0.13)), z, T.r0), B = this.posa(T.a, T.q1, z, T.r1), k = ease(T.k), S = assi(slerp(quat(A), quat(B), k)), w = Math.sin(Math.PI * k), v = T.v; M = { ...S, O: A.O.map((o, i) => mix(o, B.O[i], k) + v[i] * w), ang: 0 }; } else M = this.posa(this.zona, q, z);
     if (this.aria) M = { ...M, O: [M.O[0], M.O[1] + (0.16 + (this.am ? 1.6 * this.am.r : 0)) * ease(this.aria), M.O[2]] }; // sollevata dal fusto per passare sopra i rami
     if (this.kd) { const s = Math.sin(this.kd), c = Math.cos(this.kd), px = -0.38, X = lin([[M.X, c], [M.Y, s]]), Y = lin([[M.Y, c], [M.X, -s]]); M = { O: comb(M.O, [[M.X, px], [X, -px]]), X, Y, Z: M.Z, ang: M.ang }; }
     return M;
@@ -109,7 +114,7 @@ export class Sramatura {
     const x = this.x, W = this.largh(this.z), dz = 1e-3, dq = 1e-3 / W; this.Fc = 0; this.spinta = 0; this.tocca = null;
     if (this.kd || this.kv) { this.kv += (-900 * this.kd - 34 * this.kv) * h; this.kd += this.kv * h; if (Math.abs(this.kd) < 1e-3 && Math.abs(this.kv) < 0.01) this.kd = this.kv = 0; }
     // passaggio da una parte all'altra: la motosega si stacca dal fusto, si gira e si riappoggia
-    const vuole = cl(this.Q, 0, 2 + this.arco()[2].r); if (this.tr) { const T = this.tr; T.k += h / T.T * (Math.abs(T.a - T.da) > 1 || Math.sign(vuole - Math.max(T.da, T.a)) === Math.sign(T.a - T.da) ? 1 : 0.55); this.muoviZ(h, 0.5); if (T.k >= 1) { this.zona = T.a; this.q = T.q1; this.vq = 0; this.tr = null; } this.M = this.adesso(); return; }
+    const vuole = cl(this.Q, 0, 2 + this.arco()[2].r); if (this.tr) { const T = this.tr; T.k += h / T.T * (Math.abs(T.a - T.da) > 1 || Math.sign(vuole - Math.max(T.da, T.a)) === Math.sign(T.a - T.da) ? 1 : 0.55); this.muoviZ(h, 0.5); if (T.k >= 1) { this.zona = T.a; this.q = T.q1; this.rov = T.r1; this.vq = 0; this.tr = null; } this.M = this.adesso(); return; }
     let qT = vuole - this.zona; const Ar = this.arco()[this.zona], qa = 0, qb = Ar.r;
     if (!this.auto) { const m = this.mezzo(); this.ampia(m && m.r > 0.024 ? m : null); }
     // un ramo tagliato a metà: prima lo si finisce, anche se la barra va un po' oltre il suo posto; poi si cambia parte
@@ -150,7 +155,8 @@ export class Sramatura {
     this.Fc0 = this.Fc; this.M = M;
   }
   muoviZ(h, k = 1) { const v = cl((this.zt - this.z) * 9, -1.1, 1.1) * k; this.vz += (v - this.vz) * Math.min(1, h * 12); this.z = cl(this.z + this.vz * h, this.x.z0, this.x.z1); }
-  passa(a, q1) { this.tr = { da: this.zona, a, q0: this.q, q1: q1 ?? (a > this.zona ? 0 : this.arco()[a].r), v0: this.vq / this.largh(this.z), k: 0, T: 1 }; { const T = this.tr, l = this.leva(this.posa(T.da, T.q0, this.z), this.posa(T.a, T.q1, this.z)); T.T = Math.max(this.auto ? 0.45 : 0.36, (l + 0.08) / (this.auto ? 1 : 1.5)) * Math.sqrt(this.x.massa / 8.1); } this.vq = 0; this.M = this.adesso(); } // il tempo del passaggio va con la strada che fanno le mani
+  // v: di quanto si scosta dal fusto a metà strada, per non strisciarci mentre si gira
+  passa(a, q1) { const da = this.zona, r1 = a !== SOPRA ? 0 : this.auto ? +(this.auto.verso < 0) : +(da === VICINO || da === SOPRA && !this.rov); this.tr = { da, a, r0: this.rov, r1, q0: this.q, q1: q1 ?? (a > da ? 0 : this.arco()[a].r), v0: this.vq / this.largh(this.z), k: 0, T: 1, v: Math.abs(da - a) > 1 ? [0, 0.2, 0.12] : da === a && r1 !== this.rov ? [-0.17, 0.24, 0.05] : da + a === 3 ? r1 || this.rov ? [-0.05, 0.05, 0.02] : [-0.08, 0.06, -0.04] : this.rov ? [-0.02, 0.17, 0.08] : [-0.05, 0.1, 0.06] }; { const T = this.tr, l = this.leva(this.posa(T.da, T.q0, this.z, T.r0), this.posa(T.a, T.q1, this.z, T.r1)); T.T = Math.max(this.auto ? 0.45 : 0.36, (l + 0.08) / (this.auto ? 1 : 1.5)) * Math.sqrt(this.x.massa / 8.1); } this.vq = 0; this.M = this.adesso(); } // il tempo del passaggio va con la strada che fanno le mani
 
   // il ramo si stacca e cade: chi lo teneva era il fusto. M: motosega (null: spezzato), v: velocità della catena
   stacca(b, M, v) {
@@ -158,7 +164,7 @@ export class Sramatura {
     // la catena, un attimo prima, trascina l'attacco nel suo verso; il ramo che reggeva il fusto scatta
     const T = M && this.tx || [0, 0, 0, 0, 0], k = Math.min(1.1, 0.9 / Math.max(0.3, b.m)) * (v > 3 ? 1 : 0), om = b.om || 0, su = b.N ? Math.min(2.2, 0.012 * b.N) : 0, D = piega(b.C || b.D, b.fi || 0), av = [0, 1, 2].map((i) => M ? (M.X[i] * T[2] + M.Y[i] * T[3]) * k : 0);
     av[1] += su; for (let i = 0; i < 3; i++) av[i] += D[i] * 0.25; if (Math.abs(b.th) < 0.6) av[0] += 0.5; // da sopra scivola giù dal lato lontano
-    const w = [D[0] * -D[1] * om, (1 - D[1] * D[1]) * om, D[2] * -D[1] * om].map((q) => q * 2 * 0.277 * b.L), c = new Caduta(P, D, b.L, b.r, b.m, b.lc, !b.stub, av, w); c.b = b; c.P0 = P; if (Math.abs(b.th) < 0.6 && !b.stub) c.v[1][0] += 0.9; this.caduti.push(c); this.ev.push({ t: 'stacca', b, c, T: b.t ?? 0.012, n: M && Math.abs(M.Z[0] * b.D[0] + M.Z[1] * b.D[1] + M.Z[2] * b.D[2]) > 0.35 ? M.Z : b.D });
+    const w = [D[0] * -D[1] * om, (1 - D[1] * D[1]) * om, D[2] * -D[1] * om].map((q) => q * 2 * 0.277 * b.L), c = new Caduta((P[0] -= this.gx, P), D, b.L, b.r, b.m, b.lc, !b.stub, av, w); c.b = b; c.P0 = P; if (Math.abs(b.th) < 0.6 && !b.stub) c.v[1][0] += 0.9; this.ram.aggiungi(c); this.ev.push({ t: 'stacca', b, c, T: b.t ?? 0.012, n: M && Math.abs(M.Z[0] * b.D[0] + M.Z[1] * b.D[1] + M.Z[2] * b.D[2]) > 0.35 ? M.Z : b.D });
   }
 
   // ---------------- da solo: i sei passi. Un palco dal lato lontano a quello vicino, quello dopo tornando indietro, senza muovere i piedi; poi si va avanti con la
@@ -185,7 +191,7 @@ export class Sramatura {
     }
     if (A.ph === 'vai') {
       // barra dalla parte da dove si comincia, appena oltre il primo ramo; poi avanti
-      this.tieni = true; const q0 = A.q0; if (!this.tr && (this.zona !== A.zona || Math.abs(this.q - q0) > 0.45)) this.passa(A.zona, q0); this.Q = A.zona + q0; if (this.tr) { this.zt = this.z; return 1; }
+      this.tieni = true; const q0 = A.q0; if (!this.tr && (this.zona !== A.zona || Math.abs(this.q - q0) > 0.45 || A.zona === SOPRA && this.rov !== +(A.verso < 0))) this.passa(A.zona, q0); this.Q = A.zona + q0; if (this.tr) { this.zt = this.z; return 1; }
       // un ramo tiene la barra lontana da lì: un colpo di gas, e se non basta si comincia da dov'è
       A.lega = Math.abs(this.q - q0) > 0.12 ? (A.lega || 0) + dt : 0; if (A.lega && A.lega < 0.9) { this.zt = this.z; if (this.tocca && this.tocca.fermo) A.gas = 0.4; return (A.gas = (A.gas || 0) - dt) > 0 ? 1 : 0; }
       this.zt = P.z + this.avanti(A.zona) * k; const d = Math.abs(this.z - this.zt); this.ariaT = A.verso < 0 && A.zona !== VICINO && d > 0.04 || this.zt - this.z > 0.12 || this.aria && this.zt - this.z > 0.02 ? 1 : 0; if (d < 0.02 && !this.aria) { A.ph = 'taglia'; A.t = A.fermo = 0; }
@@ -223,17 +229,18 @@ export class Sramatura {
   spingi(d) { if (this.tr) { this.Q = this.tr.a + (d > 0 ? 0.4 : 0.6); return; } this.Q = d > 0 ? this.zona + Math.max(this.q + d, this.zona === VICINO ? 0 : Math.min(this.q + d, 1.06)) : this.zona + Math.min(this.q + d, 0.97); }
   // c'è un ramo a meno di d dalla catena?
   presso(d = 0.1) { const M = this.M; for (const b of this.vicini()) if (tocca(M, this.bordo, b, this.x.y(b.z), {}).g < d) return true; return false; }
-  // Mezzo giro del fusto: i rami di sotto vengono sopra
-  gira() { for (const b of this.rami) { if (b.via) continue; b.th += b.th > 0 ? -Math.PI : Math.PI; const v = (k) => { const l = Math.hypot(1, k); return [Math.sin(b.th) / l, Math.cos(b.th) / l, -k / l]; }; b.D = v(b.s0 ?? b.slope); b.C = v(b.slope); b.asse(); b.sezione(); b.M = null; b.salta = false; b.fi = b.om = 0; } }
+  // Il fusto è stato girato di fi verso chi taglia (giratronchi.js): i rami di sotto passano di lato e sopra
+  ruota(fi) { for (const b of this.rami) { if (b.via) continue; b.th = Math.atan2(Math.sin(b.th - fi), Math.cos(b.th - fi)); this.versi(b); b.asse(); b.sezione(); b.M = null; b.salta = false; b.fi = b.om = 0; } }
+  // direzione all'attacco e della corda. Uno spezzato passando sotto il fusto pende verso terra dal lato lontano
+  versi(b) { const c = Math.cos(b.th), s = Math.sin(b.th), v = (k) => { const l = Math.hypot(1, k); return [s / l, c / l, -k / l]; }; if (b.rott) { const h = Math.max(0.05, this.x.y(b.z) + c * b.R - 0.05), y = -Math.min(0.93, Math.max(0.3, h / Math.max(0.3, b.L))), o = Math.sqrt(1 - y * y), z = -0.35 * (b.slope < 0 ? -1 : 1); const l = Math.hypot(1, z); b.D = b.C = [Math.max(0.25, Math.sign(s) || 1) * o / l, y, o * z / l]; } else { b.D = v(b.s0 ?? b.slope); b.C = v(b.slope); } }
 
-  // dt a immagine. corpi: capsule di chi taglia (coordinate del fusto)
-  cadono(dt, corpi) {
-    const x = this.x, vive = this.caduti.filter((c) => !c.dorme); if (!vive.length) return; const n = Math.max(1, Math.ceil(dt * 240)), h = dt / n;
-    for (const c of vive) {
-      const z = c.p[0][2], fusto = []; for (let i = -3; i < 3; i++) { const z0 = z + i * 1.1, z1 = z0 + 1.1; if (z1 < x.z0 - 3 || z0 > x.z1 + 1) continue; fusto.push({ z0, z1, y0: x.y(z0), y1: x.y(z1), r0: x.R(z0), r1: x.R(z1) }); }
-      const env = { terra: (a, b) => this.frasca.h(a, b), fusto, corpi }; for (let i = 0; i < n && !c.dorme; i++) c.passo(h, env); if (c.colpo) { this.ev.push({ t: 'tonfo', c, v: c.colpo }); c.colpo = 0; }
-      if (c.dorme) { this.frasca.posa(c.base(), c.dir(), c.L, c.r, c.fr); this.ev.push({ t: 'fermo', c }); }
-    }
-    this.caduti = this.caduti.filter((c) => !c.dorme);
+  // Rami a terra e in aria. corpi: capsule di chi taglia (coordinate del terreno: quelle del fusto meno gx, di quanto il fusto è rotolato); v: velocità della catena, null se la motosega è
+  // altrove; rotola: il fusto si sta girando
+  cadono(dt, corpi, v = null, rotola = false) {
+    const x = this.x, R = this.ram, gx = this.gx, M = this.M, at = (a, b, c = 0) => [M.O[0] + M.X[0] * a + M.Y[0] * b + M.Z[0] * c - gx, M.O[1] + M.X[1] * a + M.Y[1] * b + M.Z[1] * c, M.O[2] + M.X[2] * a + M.Y[2] * b + M.Z[2] * c], cap = (k, p, q, r) => corpi.push({ k, a: p, u: q.map((w, i) => w - p[i]), r });
+    if (v != null) { cap('barra', at(0.04, this.Y0), at(this.nx, this.Y0), SAW.barH / 2); cap('sega', at(SAW.box[0] + 0.1, 0.03), at(-0.07, 0.03), 0.085); }
+    R.tocca(corpi, rotola ? (z) => z < x.z0 - 3 || z > x.z1 + 1 ? null : { x: -gx, y: x.y(z), R: x.R(z) } : null);
+    const tubo = (z) => { const F = []; for (let i = -3; i < 3; i++) { const z0 = z + i * 1.1, z1 = z0 + 1.1; if (z1 < x.z0 - 3 || z0 > x.z1 + 1) continue; F.push({ x: -gx, z0, z1, y0: x.y(z0), y1: x.y(z1), r0: x.R(z0), r1: x.R(z1) }); } return F; };
+    R.passo(dt, corpi, tubo, v == null ? null : { X: M.X, Y: M.Y, Z: M.Z, v, kerf: SAW.kerf }); for (const e of R.ev.splice(0)) { if (e.t !== 'sega') { this.ev.push(e); continue; } const c = e.c, B = c.base(), D = c.dir(), d = [0, 1, 2].map((i) => B[i] + D[i] * e.q - M.O[i] + (i ? 0 : gx)), p = (A) => d[0] * A[0] + d[1] * A[1] + d[2] * A[2]; this.trucioli.push({ b: c.b, vol: e.vol, d: 4e-4, M, x: p(M.X), y: p(M.Y), tx: e.tx, ty: e.ty }); }
   }
 }

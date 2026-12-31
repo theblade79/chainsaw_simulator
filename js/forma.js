@@ -59,3 +59,15 @@ export function treeParts(o, seed) {
   }
   return { kind: o.kind, stubs, branches, cards, rAt, rnd };
 }
+
+// Contorno di una foto di rametto: la striscia più stretta, a N fasce, che contiene tutti i punti non trasparenti. Le carte delle foglie sono vuote per tre quarti e il vuoto costa quanto
+// il pieno: ritagliandole si disegna la metà dei punti. A: RGBA larga W, righe dal basso; [x0, y0, w, h] il riquadro. Restituisce N + 1 righe [sinistra, destra, altezza], da 0 a 1
+export function sagoma(A, W, [x0, y0, w, h], N = 6, soglia = 40, orlo = 3) {
+  const a = [], b = [], ys = []; for (let y = 0; y < h; y++) { let p = -1, q = -1; const r = (y0 + y) * W + x0; for (let x = 0; x < w; x++) if (A[(r + x) * 4 + 3] > soglia) { if (p < 0) p = x; q = x + 1; } if (p >= 0) { ys.push(y); a.push(Math.max(0, p - orlo)); b.push(Math.min(w, q + orlo)); } }
+  if (!ys.length) return Array.from({ length: N + 1 }, (_, k) => [0, 1, k / N]);
+  const lo = Math.max(0, ys[0] - orlo), hi = Math.min(h, ys[ys.length - 1] + 1 + orlo), dy = (hi - lo) / N, pos = ys.map((y) => (y + 0.5 - lo) / dy);
+  // il lato sinistro deve stare a sinistra di ogni punto, il destro a destra: si parte largo e si stringe una riga alla volta finché tocca
+  const lato = (v, sg) => { const L = []; for (let k = 0; k <= N; k++) { let m = 1e9; pos.forEach((t, i) => { if (Math.abs(t - k) <= 1) m = Math.min(m, sg * v[i]); }); L.push(m > 1e8 ? sg * v[0] : m); }
+    for (let g = 0; g < 60; g++) for (let j = 0; j <= N; j++) { const k = g & 1 ? N - j : j; let m = 1e9; pos.forEach((t, i) => { const d = Math.abs(t - k); if (d >= 0.999) return; const o = L[t > k ? k + 1 : k - 1]; m = Math.min(m, (sg * v[i] - (d > 1e-6 ? o * d : 0)) / (1 - d)); }); if (m < 1e8) L[k] += (Math.min(m, L[k] + w * 0.25) - L[k]) * 0.5; } return L.map((x) => sg * x); };
+  const s = lato(a, 1), d = lato(b, -1); return s.map((x, k) => [Math.max(0, x / w), Math.min(1, d[k] / w), (lo + k * dy) / h]);
+}

@@ -15,9 +15,9 @@ const media = (A, m, giri = 1) => { for (let q = 0; q < giri; q++) { const B = F
 
 export class Passi {
   // X, Z, Y: dove sta il bacino e dove guarda (gradi, senza salti) ogni 1/60 s; F: i piedi adesso { L, R }: { x, z, d, up, pitch } (punta dello scarpone); meta: dove
-  // finiscono { L, R }: { x, z, d }, o null; spingi(p): sposta un'orma che cadrebbe su un ostacolo; alto: altezza del bacino a metà passo; t0: il primo
+  // finiscono { L, R }: { x, z, d }, o null; spingi(p): sposta un'orma che cadrebbe su un ostacolo; alza(x0, z0, x1, z1): quanto è alto quello che c'è da scavalcare; alto: altezza del bacino a metà passo; t0: il primo
   // piede si stacca dopo t0 secondi
-  constructor({ X, Z, Y, F, meta = null, spingi = null, alto = 0.909, t0 = 0.2, per = PER, fine = 0 }) {
+  constructor({ X, Z, Y, F, meta = null, spingi = null, alza = null, alto = 0.909, t0 = 0.2, per = PER, fine = 0 }) {
     const n = X.length, D = (n - 1) * H1 - fine, at = (A, t) => { const q = clamp(t / H1, 0, n - 1), i = Math.min(Math.max(0, n - 2), Math.floor(q)); return n < 2 ? A[0] : A[i] + (A[i + 1] - A[i]) * (q - i); };
     const orma = (s, t) => { const g = s === 'L' ? 1 : -1, y = at(Y, t), c = Math.cos(y * RD), q = Math.sin(y * RD), p = { x: at(X, t) + c * g * LARGO + q * PUNTA, z: at(Z, t) - q * g * LARGO + c * PUNTA, d: y + g * 7 }; if (spingi) spingi(p); return p; };
     // distanza orizzontale fra anca e caviglia, e quanto un piede sta dalla sua parte rispetto all'altro
@@ -47,7 +47,7 @@ export class Passi {
     for (const s of ['L', 'R']) {
       const g = s === 'L' ? 1 : -1, S = [{ x: F[s].x, z: F[s].z, d: F[s].d, a: 0, b: 0, up: F[s].up || 0, p: F[s].pitch || 0, pt: 0 }, ...best.Q.filter((q) => q.s === s)], A = this.f[s] = Array.from({ length: 5 }, () => new Float32Array(m)), O = (t) => { const L = best.Q.filter((q) => q.s !== s && q.b <= t + 1e-6); return L.length ? L[L.length - 1] : F[altro[s]]; };
       for (let i = 1; i < S.length; i++) {
-        const q = S[i], p = S[i - 1], l = Math.hypot(q.x - p.x, q.z - p.z), am = clamp(l / 0.95, 0.12, 1); q.p1 = i === 1 && p.up > 0.004 ? p.p : 8 + 40 * am + 18 * clamp((l - 1.1) / 0.4, 0, 1); q.pt = 15 * am; q.su = 0.03 + 0.032 * am; q.l = l; q.D = wrapD(q.d - p.d);
+        const q = S[i], p = S[i - 1], l = Math.hypot(q.x - p.x, q.z - p.z), am = clamp(l / 0.95, 0.12, 1); q.p1 = i === 1 && p.up > 0.004 ? p.p : 8 + 40 * am + 18 * clamp((l - 1.1) / 0.4, 0, 1); q.pt = 15 * am; q.su = 0.03 + 0.032 * am; if (alza) q.su = Math.max(q.su, 0.8 * alza(p.x, p.z, q.x, q.z)); q.l = l; q.D = wrapD(q.d - p.d);
         // il piede in volo passa accanto a quello fermo, non attraverso
         const o = O(q.a); q.arco = 0; for (let k = 1; k < 12; k++) { const e = passo(k / 12), t = q.a + (q.b - q.a) * k / 12, f = { x: p.x + (q.x - p.x) * e, z: p.z + (q.z - p.z) * e }, y = at(Y, t) * RD; if (Math.abs((f.x - o.x) * Math.sin(y) + (f.z - o.z) * Math.cos(y)) < 0.27) q.arco = Math.max(q.arco, Math.min(0.14, (0.125 - fianco(s, f, o, t)) / Math.max(0.35, Math.sin(Math.PI * k / 12)))); }
       }

@@ -248,7 +248,7 @@ export function setSaw(m, d, P) {
   curve(); KH = SAW.kerf / 2;
   for (const sp of species) sp.c1 = sp.k * SAW.kerf / SAW.s / 1e3 * SAW.wear;
   setBar(P, d.Y0, m.out); SAW.dNose = SAW.dMax + 8 * 8 / (2e3 * SAW.noseR);
-  SAW.box = [d.box[0], 0, d.box[1], d.box[4]]; SAW.hull = d.hull; SAW.pivX = m.piv[0]; SAW.pivY = m.piv[1] + d.Y0;
+  SAW.box = [d.box[0], 0, d.box[1], d.box[4]]; SAW.hull = d.hull; SAW.rov = d.rov; SAW.cor = d.cor; SAW.zfr = d.box[5]; SAW.pivX = m.piv[0]; SAW.pivY = m.piv[1] + d.Y0;
   // chi taglia: una motosega più pesante va più piano e preme di più col suo peso; una piccola il contrario
   const k = m.F / 120, q = Math.sqrt((m.massa + 2) / 10); OP.M = m.massa + 2; OP.I = m.I; KICK.I = m.Ik;
   // contraccolpo: le braccia trattengono la rotazione coi due manici, quindi rigidezza e smorzamento crescono col quadrato della loro distanza

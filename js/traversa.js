@@ -96,9 +96,9 @@ export class Traversa {
   // oper: l'operatore; M: motosega adesso; lato: da che parte parte (1 o -1); r: raggio del tronco dove si passa; alto: quanto è alto lì; via: 'scavalca',
   // 'davanti' o 'attorno'; a: prima strada; b: seconda, dopo aver scavalcato alla quota zc; arrivo(): { M, q } motosega e postura dall'altra parte; ost:
   // cosa c'è a terra; muro: quanto i piedi stanno dal centro del tronco mentre si taglia; tronchi: tratti di tronco { z0, z1, y0, y1, r } da non toccare con la
-  // barra, lunga `barra` m; era: quella di prima, se si cambia strada camminando
-  constructor(oper, { M, lato = 1, r, alto = 0, via, a, b, zc, arrivo, ost = [], muro = null, tronchi = [], barra = 0.5, era = null, pianta = null, corpo: ingombro = [], via0 = null, sA = 0, sB = 0 }) {
-    Object.assign(this, { via, lato, r, alto, zc, arrivo, ost, muro, tronchi, barra, pianta, ingombro, sA, sB }); this.o = oper; const giu = oper.p[PH] < 0.8; this.att = pianta ? (giu ? 0.8 : 0.3) : 0; this.fin = pianta ? 0.95 : 0; const q = this.q0 = Float64Array.from(oper.p), C = this.C = oper.carry; this.P = Float64Array.from(q); this.M = new THREE.Matrix4().copy(M);
+  // barra, lunga `barra` m; era: quella di prima, se si cambia strada camminando; alza: vedi passi.js; lento(x, z): quanto si va più piano lì (0-1), fra i rami a terra
+  constructor(oper, { M, lato = 1, r, alto = 0, via, a, b, zc, arrivo, ost = [], muro = null, tronchi = [], barra = 0.5, era = null, pianta = null, corpo: ingombro = [], via0 = null, sA = 0, sB = 0, alza = null, lento = null }) {
+    Object.assign(this, { via, lato, r, alto, zc, arrivo, ost, muro, tronchi, barra, pianta, ingombro, sA, sB, alza, lento }); this.o = oper; const giu = oper.p[PH] < 0.8; this.att = pianta ? (giu ? 0.8 : 0.3) : 0; this.fin = pianta ? 0.95 : 0; const q = this.q0 = Float64Array.from(oper.p), C = this.C = oper.carry; this.P = Float64Array.from(q); this.M = new THREE.Matrix4().copy(M);
     this.yaw = era ? era.yaw : q[YAW]; this.w1 = era ? era.w1 : 0; this.v = era ? era.v : 0; this.t = this.s = this.sg = 0; this.fase = 'a'; this.passi = this.polo = null; this.su = 0; this.done = false; this.la = new Linea(a, 0); this.lb = b ? new Linea(b, 0) : null;
     this.S = this.la.L + (this.lb ? davantiA(r, alto) + r + 0.5 + this.lb.L : 0); // quanta strada in tutto
     corpo(q[PX], q[PZ], q[YAW], _m).invert().multiply(M); this.p0 = new THREE.Vector3(); this.r0 = new THREE.Quaternion(); _m.decompose(this.p0, this.r0, _u); this.p1 = new THREE.Vector3(); this.r1 = new THREE.Quaternion();
@@ -116,13 +116,13 @@ export class Traversa {
   // Un tratto a piedi lungo la linea l, fino alla postura q (che comincia a guardare dove deve negli ultimi `ult` metri), deciso tutto adesso: dove sta e
   // dove guarda ogni sessantesimo di secondo, e i passi. La velocità sale e scende senza strappi
   prepara(l, q, ult, muro) {
-    const H = 1 / 60, m = 8, v0 = this.v, V = []; { let v = v0, s = 0; for (let i = 0; i < this.att * 60; i++) V.push(0); for (let i = 0; i < 3600 && l.L - s > 0.003; i++) { v = Math.min(v + TRA.acc * H, l.vel(s) + 0.01); s += v * H; V.push(v); } }
+    const H = 1 / 60, m = 8, v0 = this.v, V = []; { let v = v0, s = 0; for (let i = 0; i < this.att * 60; i++) V.push(0); for (let i = 0; i < 3600 && l.L - s > 0.003; i++) { v = Math.min(v + TRA.acc * H, l.vel(s) * (this.lento ? this.lento(...l.punto(s)) : 1) + 0.01); s += v * H; V.push(v); } }
     const G = [], n = V.length + (v0 > 0.05 ? m : 2 * m) + Math.round(this.fin * 60), k0 = v0 > 0.05 ? 0 : m; for (let i = 0; i < n - Math.round(this.fin * 60); i++) { let a = 0, w = 0; for (let k = -m; k <= m; k++) { const c = m + 1 - Math.abs(k), j = i - k0 + k; a += c * (j < 0 ? v0 > 0.05 ? v0 : 0 : j >= V.length ? 0 : V[j]); w += c; } G.push(a / w); }
     while (G.length < n) G.push(0);
     const tutto = G.reduce((a, b) => a + b, 0) * H || 1, kv = l.L / tutto, S = [0], X = [], Z = [], Y = [], fermo = this.att * 60 - 14; let y = this.yaw, w = this.w1, e = 99; for (let i = 0; i < n; i++) S.push(Math.min(l.L, S[i] + G[i] * H * kv)); if (l.L > 0) S[n] = l.L;
     for (let i = 0; i <= n || Math.abs(e) > 1.5 && i < n + 120; i++) { const s = S[Math.min(i, n)], [x, z] = l.punto(s); X.push(x); Z.push(z); Y.push(y); e = wrapD((this.pianta ? this.guarda(s, l, q) : l.L - s < ult ? q[YAW] : l.verso(Math.min(l.L, s + 0.2))) - y); if (i < fermo) { e = 99; continue; } w += (clamp(e * 4.5, -165, 165) - w) * Math.min(1, H * 7); y += clamp(w * H, -Math.abs(e), Math.abs(e)); }
     const O = this.o, F = {}, meta = {}, env = O.env; O.env = this.pianta ? { vert: true, trunk: this.pianta } : { wall: muro, lato: -this.lato }; for (const s of 'LR') { const f = O.feet[s]; F[s] = { x: f.x, z: f.z, d: f.d, up: f.up || 0, pitch: f.pitch || 0 }; meta[s] = O.footGoal(s, {}, q); } O.env = env;
-    const passi = new Passi({ X, Z, Y, F, meta, spingi: (p) => this.spingi(p), t0: this.att ? this.att + 0.05 : 0.2, fine: this.fin }); return { l, S, X, Z, Y, passi, t: 0, T: Math.max(passi.T, (X.length - 1) * H), fine: false };
+    const passi = new Passi({ X, Z, Y, F, meta, spingi: (p) => this.spingi(p), alza: this.alza, t0: this.att ? this.att + 0.05 : 0.2, fine: this.fin }); return { l, S, X, Z, Y, passi, t: 0, T: Math.max(passi.T, (X.length - 1) * H), fine: false };
   }
   // pianta in piedi: arretra e avanza guardando il fusto, in mezzo guarda dove va
   guarda(s, l, q) { const m = l.L - s; return m < 0.03 ? q[YAW] : m < this.sB + 0.5 ? this.qh[YAW] : s < this.sA * 0.85 ? this.q0h[YAW] : l.verso(Math.min(l.L, s + 0.2)); }

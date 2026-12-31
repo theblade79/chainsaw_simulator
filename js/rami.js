@@ -1,4 +1,4 @@
-// Rami della pianta a terra: quanto sono grossi e pesanti, come la catena li taglia, come si piegano, si strappano e cadono. Solo numeri, niente disegno.
+// Rami della pianta a terra: quanto sono grossi e pesanti, come la catena li taglia, come si piegano e si strappano. Solo numeri, niente disegno. Da quando cadono: ramaglia.js
 //
 // Assi del fusto coricato: x di traverso (verso il lato lontano da chi taglia), y in alto, z lungo il fusto: la cima è verso -z. Un ramo esce dal fusto alla
 // quota z e ad angolo th dalla verticale (0 in alto, positivo verso il lato lontano), nella direzione D.
@@ -11,8 +11,11 @@ import { cutLaw, SAW } from './physics.js';
 export const G = 9.81;
 const cl = (v, a, b) => Math.max(a, Math.min(b, v));
 export const conifera = (kind) => kind === 0 || kind === 3;
-// il legno dei rami dell'abete è legno di compressione, più denso di quello del fusto: catena più dura di circa 1,6 volte (stima dalla densità)
-export const DURO = (kind) => kind === 0 ? 1.6 : kind === 3 ? 1.45 : 1.15;
+// Quanto il legno dei rami è più duro da segare di quello del fusto. La forza di taglio cresce in proporzione alla densità (pino silvestre: Chuchala e altri 2014), quindi
+// è il rapporto fra le densità misurate. Abete: 576 kg/m³ in media lungo il ramo contro 430 del fusto (Gryc e altri 2011, dieci boschi cechi), ma vicino al fusto, dove passa la
+// barra, 800-880 contro 400 (secco; Wood Science and Technology 2024): circa 1,9 volte. Pino: rami 400-579 contro 308-418 (Norvegia), all'attacco circa 1,4. Faggio 1,20 e
+// acero 1,13 (Gurau e altri 2008); le altre latifoglie stanno in mezzo. Da un ramo all'altro cambia del 15%
+export const DURO = (kind) => kind === 0 ? 1.9 : kind === 3 ? 1.4 : kind === 1 ? 1.2 : 1.17;
 
 // numeri a caso ripetibili, separati da quelli che danno la forma della pianta: così la forma non cambia
 export function dado(seme) { let a = (seme * 2654435761) >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -41,7 +44,7 @@ export function massa(kind, r, L) {
 export class Ramo {
   // q: { i, z, th, slope (verso la cima, per metro in fuori), s0 (la stessa all'attacco), L, r (raggio alla base), R (raggio del fusto), stub }
   constructor(q, sp, kind) {
-    Object.assign(this, q); this.sp = sp; this.kind = kind; this.duro = this.stub ? 1 : DURO(kind); this.m = massa(kind, this.r, this.L); this.lc = (conifera(kind) ? 0.42 : 0.45) * this.L;
+    Object.assign(this, q); this.sp = sp; this.kind = kind; this.duro = DURO(kind) * (1 + 0.15 * gauss(dado(this.i * 7 + kind * 131 + (this.stub ? 5003 : 11)))); this.m = massa(kind, this.r, this.L); this.lc = (conifera(kind) ? 0.42 : 0.45) * this.L;
     const v = (k) => { const l = Math.hypot(1, k); return [Math.sin(this.th) / l, Math.cos(this.th) / l, -k / l]; }; this.D = v(this.s0 ?? this.slope); this.C = v(this.slope); this.via = false; this.taglio = 0; this.fi = this.om = 0; this.forza = 0; this.sezione(); this.asse();
   }
   // due assi della sezione: E1 lungo il fusto, E2 attorno
@@ -107,43 +110,4 @@ export function cerniera(b, dt, h) {
   if (T || b.om) { b.om += (T || -Math.sign(b.om) * Math.min(Math.abs(b.om) * I / dt, Math.max(0, My - Math.abs(M)))) / I * dt; b.fi += b.om * dt; }
   // fibre: si strappano quando la parte che resta è piegata troppo (allungamento oltre il 6% su un tratto lungo quanto è spessa)
   return Math.abs(b.fi) > 0.55 || A < 0.05 * b.A0 && Math.abs(b.fi) > 0.1;
-}
-
-// ---------------------------------------------------------------- ramo che cade
-// Un'asta con due punti (attacco e punta) che pesano quanto serve per avere baricentro e inerzia del ramo. I rametti tengono il ramo sollevato da terra e lo frenano
-// nell'aria. env: { terra(x, z) quota del terreno o di quello che c'è sopra, fusto: [{ z0, z1, y0, y1, r0, r1 }], corpi: [[a, b, r]] capsule di chi taglia }
-export class Caduta {
-  // a: attacco, D: direzione, L, r, m, lc: baricentro dall'attacco, v0: velocità dell'attacco, w0: giro iniziale [vx, vy, vz] della punta
-  constructor(a, D, L, r, m, lc, fr, v0 = [0, 0, 0], w0 = [0, 0, 0]) {
-    // due masse a distanza k dal baricentro (k²: inerzia di un'asta rastremata coi rametti, ~L²/13)
-    this.L = L; this.r = r; this.m = m; this.fr = fr; const k = Math.max(0.03, Math.min(L * 0.277, lc * 0.98)); this.k = k; this.lc = lc; this.p = [a.map((v, i) => v + D[i] * (lc - k)), a.map((v, i) => v + D[i] * (lc + k))]; this.v = [v0.slice(), v0.map((v, i) => v + w0[i])]; this.t = 0; this.fermo = 0; this.dorme = false; this.colpo = 0;
-  }
-  dir() { const [a, b] = this.p, d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...d) || 1; return d.map((v) => v / l); }
-  base() { const D = this.dir(), k = this.lc - this.k; return this.p[0].map((v, i) => v - D[i] * k); }
-  // spinge il punto a distanza q dall'attacco di uno spostamento d, dividendolo fra le due masse
-  sposta(q, d) { const f = cl((q - this.lc + this.k) / (2 * this.k), -0.8, 1.8), a = 1 - f, w = 1 / (a * a + f * f); for (let i = 0; i < 3; i++) { this.p[0][i] += d[i] * a * w; this.p[1][i] += d[i] * f * w; } }
-  passo(dt, env) {
-    const [a, b] = this.p, [va, vb] = this.v, o = [a.slice(), b.slice()], air = this.fr ? 1.1 : 0.15; this.t += dt;
-    for (const v of this.v) { v[1] -= G * dt; const s = Math.hypot(...v), k = 1 / (1 + air * s * dt * (this.fr ? 0.55 : 0.05)); for (let i = 0; i < 3; i++) v[i] *= k; }
-    for (let i = 0; i < 3; i++) { a[i] += va[i] * dt; b[i] += vb[i] * dt; }
-    let toc = 0; for (let it = 0; it < 4; it++) {
-      const D = this.dir(), l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), e = (l - 2 * this.k) / 2; for (let i = 0; i < 3; i++) { a[i] += D[i] * e; b[i] -= D[i] * e; }
-      const B = this.base(); for (const f of [0, 0.22, 0.45, 0.7, 0.98]) {
-        const q = f * this.L, x = B[0] + D[0] * q, y = B[1] + D[1] * q, z = B[2] + D[2] * q, alto = this.r * (1 - 0.7 * f) + (this.fr && f > 0.2 ? 0.05 + 0.05 * Math.sin(3.14 * f) : 0);
-        const p = env.terra(x, z) + alto - y; if (p > 0) { this.sposta(q, [0, p * (this.fr && f > 0.2 ? 0.5 : 1), 0]); toc = 1; }
-        // contro il fusto: di lato, come su un tubo
-        for (const T of env.fusto) { if (z < T.z0 || z > T.z1) continue; const k = (z - T.z0) / (T.z1 - T.z0), yT = T.y0 + (T.y1 - T.y0) * k, R = T.r0 + (T.r1 - T.r0) * k + this.r * (1 - 0.7 * f) + 0.003, dx = x, dy = y - yT, d = Math.hypot(dx, dy); if (d < R) { const u = d > 1e-4 ? 1 / d : 0; this.sposta(q, [(u ? dx * u : 1) * (R - d), (u ? dy * u : 0) * (R - d), 0]); toc = 1; } }
-        for (const [c1, c2, R] of env.corpi || []) { const ux = c2[0] - c1[0], uy = c2[1] - c1[1], uz = c2[2] - c1[2], l2 = ux * ux + uy * uy + uz * uz || 1e-9, k = cl(((x - c1[0]) * ux + (y - c1[1]) * uy + (z - c1[2]) * uz) / l2, 0, 1), dx = x - c1[0] - ux * k, dy = y - c1[1] - uy * k, ds = z - c1[2] - uz * k, d = Math.hypot(dx, dy, ds); if (d < R) { const w = Math.min(0.02, R - d) / (d || 1); this.sposta(q, [dx * w, dy * w * 0.3, ds * w]); } }
-      }
-    }
-    for (const [p, q, v] of [[a, o[0], va], [b, o[1], vb]]) { const y0 = v[1]; for (let i = 0; i < 3; i++) v[i] = cl((p[i] - q[i]) / dt, -14, 14); if (toc) { const fr = Math.max(0, 1 - 7 * dt); v[0] *= fr; v[2] *= fr; if (v[1] > 0) v[1] *= 0.25; if (y0 < -1.2 && v[1] > y0 * 0.4) this.colpo = Math.max(this.colpo, -y0); } }
-    this.toc = toc; const V = Math.max(Math.hypot(...va), Math.hypot(...vb)); this.fermo = V < 0.12 && toc ? this.fermo + dt : 0; if (this.fermo > 0.25 || this.t > 6) this.dorme = true;
-  }
-}
-// Strato di rami già a terra: chi cade dopo ci si posa sopra. Celle di 25 cm
-export class Frasca {
-  constructor() { this.c = new Map(); }
-  k(x, z) { return Math.round(x * 4) * 4096 + Math.round(z * 4); }
-  h(x, z) { return this.c.get(this.k(x, z)) || 0; }
-  posa(B, D, L, r, fr) { for (let q = 0; q < L; q += 0.2) { const k = this.k(B[0] + D[0] * q, B[2] + D[2] * q); this.c.set(k, Math.min(0.38, (this.c.get(k) || 0) + (fr && q > 0.2 * L ? 0.028 : r))); } }
 }

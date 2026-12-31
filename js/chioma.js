@@ -1,6 +1,6 @@
 // Taglio 3D — disegno delle piante: fusto, rami, foglie (le misure sono in forma.js). La usano la pianta che si taglia (main.js) e quelle attorno (bosco.js)
 import * as THREE from 'three';
-import { isBroad, branchR } from './forma.js';
+import { isBroad, branchR, sagoma } from './forma.js';
 export { isBroad, heightOf, SHAPE, trunkAt, crownAt, branchR, treeParts } from './forma.js';
 export const branchColor = (kind) => kind === 3 ? 0x8a5a38 : kind === 7 ? 0x8f8a78 : 0x5d5042;
 // Foglie delle latifoglie: contorno (metà destra, x larghezza e y dalla base alla punta, unità della lunghezza), lunghezza
@@ -8,15 +8,16 @@ export const branchColor = (kind) => kind === 3 ? 0x8a5a38 : kind === 7 ? 0x8f8a
 const LEAF = {
   1: { L: 62, n: 58, c: [0.85, 1.05, 0.45], p: [[0.1, 0.05], [0.3, 0.25], [0.34, 0.5], [0.24, 0.78], [0, 1]] },
   2: { L: 100, n: 41, c: [0.82, 1.0, 0.42], p: [[0.06, 0.06], [0.16, 0.2], [0.1, 0.27], [0.24, 0.4], [0.15, 0.47], [0.32, 0.62], [0.2, 0.7], [0.27, 0.84], [0.12, 0.97], [0, 1]] },
-  4: { L: 165, n: 40, c: [0.72, 0.85, 0.42], p: [[0.08, 0.06], [0.14, 0.2], [0.13, 0.22], [0.18, 0.42], [0.165, 0.44], [0.17, 0.62], [0.15, 0.64], [0.1, 0.84], [0, 1]] },
-  5: { L: 66, n: 11, c: [0.74, 0.88, 0.48], pinnate: 9, p: [[0.08, 0.05], [0.18, 0.3], [0.19, 0.5], [0.1, 0.82], [0, 1]] },
-  6: { L: 100, n: 40, c: [0.72, 0.84, 0.42], p: [[0.1, 0.05], [0.25, 0.25], [0.28, 0.5], [0.18, 0.78], [0.05, 0.94], [0, 1]] },
-  7: { L: 140, n: 30, c: [0.78, 0.86, 0.5], p: [[0.12, 0.08], [0.42, 0.06], [0.3, 0.2], [0.62, 0.42], [0.36, 0.42], [0.4, 0.66], [0.16, 0.58], [0.14, 0.78], [0, 1]] }
+  4: { L: 178, n: 23, c: [0.72, 0.85, 0.42], p: [[0.08, 0.06], [0.14, 0.2], [0.13, 0.22], [0.18, 0.42], [0.165, 0.44], [0.17, 0.62], [0.15, 0.64], [0.1, 0.84], [0, 1]] },
+  5: { L: 66, n: 14, c: [0.74, 0.88, 0.48], pinnate: 9, p: [[0.08, 0.05], [0.18, 0.3], [0.19, 0.5], [0.1, 0.82], [0, 1]] },
+  6: { L: 104, n: 30, c: [0.72, 0.84, 0.42], p: [[0.1, 0.05], [0.25, 0.25], [0.28, 0.5], [0.18, 0.78], [0.05, 0.94], [0, 1]] },
+  7: { L: 140, n: 17, c: [0.78, 0.86, 0.5], p: [[0.12, 0.08], [0.42, 0.06], [0.3, 0.2], [0.62, 0.42], [0.36, 0.42], [0.4, 0.66], [0.16, 0.58], [0.14, 0.78], [0, 1]] }
 };
-// Foglie e ciuffi d'aghi veri ritagliati da scansioni (tex/foglie.webp; ambientCG LeafSet 001, 003, 010, 014, 016, 024 e Poly Haven Pine Tree 01, CC0): dove stanno nell'atlante, per specie [x, y, larghezza,
-// altezza], picciolo in basso. Faggio e quercia sono proprio loro; castagno, frassino, ciliegio e platano sono le foglie più somiglianti che c'erano
-const FOTO = { 1: [[387, 930, 101, 132], [490, 930, 92, 132], [584, 930, 96, 132], [682, 930, 97, 132], [781, 930, 97, 132], [880, 930, 97, 132]], 2: [[627, 442, 106, 204], [735, 442, 139, 204], [0, 724, 154, 204], [156, 724, 150, 204], [308, 724, 138, 204], [448, 724, 125, 204]], 3: [[0, 0, 204, 440], [532, 0, 196, 300]], 4: [[206, 0, 77, 320], [285, 0, 83, 320], [370, 0, 82, 320], [454, 0, 76, 320]], 5: [[212, 930, 53, 136], [267, 930, 62, 136], [331, 930, 54, 136]], 6: [[575, 724, 93, 204], [670, 724, 111, 204], [783, 724, 107, 204], [892, 724, 117, 204], [0, 930, 108, 204], [110, 930, 100, 204]], 7: [[730, 0, 271, 280], [0, 442, 227, 280], [229, 442, 213, 280], [444, 442, 181, 280]] };
-let atlante = null; if (typeof Image !== 'undefined') { const im = new Image(); im.onload = () => { atlante = im; for (const k of Object.keys(sprayTex)) if (FOTO[k]) try { dipingi(+k, sprayTex[k]); } catch { /* resta il disegno */ } }; im.src = 'tex/foglie.webp'; }
+// Foglie e ciuffi d'aghi veri ritagliati da scansioni (tex/foglie.webp), ognuna della sua specie: dove stanno nell'atlante [x, y, larghezza, altezza], picciolo in basso. Faggio e quercia:
+// ambientCG LeafSet 024 e 016; pino: Poly Haven Pine Tree 01; castagno, frassino, ciliegio e platano: fogli d'erbario (Naturalis, Université Laval, University of New Hampshire), tutto CC0.
+// Quella del frassino è la foglia composta intera, 11-13 foglioline sul loro picciolo
+const FOTO = { 1: [[232, 1242, 101, 132], [335, 1242, 92, 132], [429, 1242, 96, 132], [527, 1242, 97, 132], [626, 1242, 97, 132], [725, 1242, 97, 132]], 2: [[646, 764, 106, 204], [754, 764, 139, 204], [0, 1036, 154, 204], [156, 1036, 150, 204], [308, 1036, 138, 204], [448, 1036, 125, 204]], 3: [[0, 0, 204, 440], [137, 442, 196, 300]], 4: [[628, 0, 106, 320], [736, 0, 111, 320], [849, 0, 138, 320], [0, 442, 135, 320]], 5: [[206, 0, 157, 330], [365, 0, 135, 330], [502, 0, 124, 330]], 6: [[575, 1036, 133, 204], [710, 1036, 109, 204], [821, 1036, 160, 204], [0, 1242, 115, 204], [117, 1242, 113, 204]], 7: [[335, 442, 215, 270], [552, 442, 284, 270], [0, 764, 331, 270], [333, 764, 311, 270]] };
+let atlante = null; if (typeof Image !== 'undefined') { const im = new Image(); im.onload = () => { atlante = im; for (const k of Object.keys(sprayTex)) if (FOTO[k]) try { dipingi(+k, sprayTex[k]); } catch { /* resta il disegno */ } }; im.src = 'tex/foglie.webp?v=2'; }
 // Le foglie di una specie, a tre luci: in ombra, normali, al sole. E la loro sagoma scura, per l'ombra che fanno su quelle sotto
 function foglieVere(kind) {
   return FOTO[kind].map(([x, y, w, h]) => { const una = (f, a) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(atlante, x, y, w, h, 0, 0, w, h); if (a) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = f; g.globalAlpha = a; g.fillRect(0, 0, w, h); } return c; };
@@ -85,9 +86,9 @@ function dipingi(kind, t) {
       g.restore();
     };
     for (let i = 0; i < S.n; i++) {
-      const y = 490 - i * 420 / S.n, k = 60 + 50 * rnd(), L = S.L * (0.8 + 0.35 * rnd()), R = 30 * rnd(), largo = S.pinnate ? 190 + L : L + R, a = (i % 2 ? 1 : -1) * Math.min(0.35 + 0.95 * rnd(), Math.asin(Math.min(1, 112 / largo)) * (0.75 + 0.25 * rnd())); // le foglie lunghe puntano in avanti: non escono dalla foto
+      const y = 490 - i * 420 / S.n, k = 60 + 50 * rnd(), intera = S.pinnate && vere, L = (intera ? 262 : S.L) * (0.8 + 0.35 * rnd()), R = 30 * rnd(), largo = intera ? L : S.pinnate ? 190 + L : L + R, a = (i % 2 ? 1 : -1) * Math.min(0.35 + 0.95 * rnd(), Math.asin(Math.min(1, 112 / largo)) * (0.75 + 0.25 * rnd())); // le foglie lunghe puntano in avanti: non escono dalla foto
       const xa = asse(y), x = xa + Math.sin(a) * R, y0 = y - Math.cos(a) * R; if (R > 3) legno(xa, y, x, y0, 1.6, '#5a4b33');
-      if (!S.pinnate) { blade(x, y0, a, L, k); continue; }
+      if (!S.pinnate || intera) { blade(x, y0, a, L, k); continue; }
       // frassino: foglia composta, foglioline a coppie lungo un picciolo di ~20 cm e una in punta
       const ax = Math.sin(a), ay = -Math.cos(a), len = 190;
       g.strokeStyle = '#55602f'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y0); g.lineTo(x + ax * len, y0 + ay * len); g.stroke();
@@ -98,7 +99,18 @@ function dipingi(kind, t) {
   // Fuori dalle foglie il canvas è nero e trasparente: rimpicciolendo la foto nasceva un orlo scuro attorno a ogni foglia. Lì si mette il verde medio (gli aghi no: il buio fra l'uno e l'altro è giusto)
   const D = g.getImageData(0, 0, 512, 1024), d = D.data, m = [0, 0, 0], bu = broad ? 1 : 0.5; let n = 0; for (let i = 0; i < d.length; i += 16) if (d[i + 3] > 200) { m[0] += d[i]; m[1] += d[i + 1]; m[2] += d[i + 2]; n++; } if (vere) for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 24) { d[i] = m[0] * bu / n; d[i + 1] = m[1] * bu / n; d[i + 2] = m[2] * bu / n; }
   const R = new Uint8Array(d.length); for (let y = 0; y < 1024; y++) R.set(d.subarray(y * 2048, y * 2048 + 2048), (1023 - y) * 2048); // la prima riga in basso, come una foto caricata
-  t.dispose(); t.image = { data: R, width: 512, height: 1024 }; t.needsUpdate = true;
+  t.dispose(); t.image = { data: R, width: 512, height: 1024 }; t.needsUpdate = true; ritaglia(kind);
+}
+// Carta di un rametto visto da vicino (rami a terra), larga 0,7 e alta 1, ritagliata sulla sua foto (sagoma in forma.js): una striscia di NF fasce. Finché la foto non c'è è un rettangolo intero
+const NF = 6, carteGeo = {};
+export function cartaGeo(kind) {
+  if (carteGeo[kind]) return carteGeo[kind]; const g = carteGeo[kind] = new THREE.BufferGeometry(), I = [], n = 2 * (NF + 1), N = new Float32Array(3 * n); for (let i = 0; i < n; i++) N[3 * i + 2] = 1;
+  for (let k = 0; k < NF; k++) { const a = 2 * k; I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } g.setIndex(I); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * n), 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(2 * n), 2));
+  sprayTexture(kind); ritaglia(kind); return g;
+}
+function ritaglia(kind) {
+  const g = carteGeo[kind], im = sprayTex[kind].image; if (!g) return; const p = g.attributes.position, u = g.attributes.uv;
+  sagoma(im.data, im.width, [0, 0, im.width, im.height], NF).forEach(([a, b, y], k) => { p.setXYZ(2 * k, (a - 0.5) * 0.7, y, 0); p.setXYZ(2 * k + 1, (b - 0.5) * 0.7, y, 0); u.setXY(2 * k, a, y); u.setXY(2 * k + 1, b, y); }); p.needsUpdate = u.needsUpdate = true; g.computeBoundingSphere();
 }
 // shift(h): spostamento del fusto alla quota h, per le piante che pendono e non usano la curva nello shader
 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3(), NONE = () => [0, 0];
@@ -128,7 +140,7 @@ export function branchMesh(P, mat, shift = NONE, far = false) {
 export function cardMesh(P, mat, shift = NONE, every = 1, grow = 1) {
   const rnd = P.rnd, cards = every > 1 ? P.cards.filter((c, i) => i % every === 0) : P.cards;
   // il rametto è disegnato col suo asse lungo y: lo si stende quasi in piano lungo la sua direzione
-  const cardGeo = new THREE.PlaneGeometry(0.7, 1).translate(0, 0.5, 0);
+  const cardGeo = new THREE.PlaneGeometry(0.7, 1).translate(0, 0.5, 0); // viste da lontano: ritagliarle non conviene (scripts/srstrati2.py)
   const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1), qr = new THREE.Quaternion(), ax = new THREE.Vector3();
   const cardM = new THREE.InstancedMesh(cardGeo, mat, cards.length);
   const cc = new THREE.Color();

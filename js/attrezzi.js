@@ -95,7 +95,7 @@ export class Attrezzi {
     this.win = null; this.scene = scene; // verricello: si costruisce la prima volta che serve
   }
   get busy() { return !!this.job; }
-  appesa() { this.cinta = true; this.belt(this.axeM); } // si rimette a posto quando il corpo è arrivato (after)
+  appesa() { if (this.senza) return; this.cinta = true; this.belt(this.axeM); } // si rimette a posto quando il corpo è arrivato (after)
   head() { return new V(AXE.head, 0, 0).applyMatrix4(this.axeM); } // testa dell'accetta
 
   // Spalle, bacino e piedi si conoscono com'erano nell'ultimo fotogramma. Mani libere, cintura e attrezzi portati vanno messi dove
