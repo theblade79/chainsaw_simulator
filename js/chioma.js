@@ -13,11 +13,11 @@ const LEAF = {
   6: { L: 104, n: 30, c: [0.72, 0.84, 0.42], p: [[0.1, 0.05], [0.25, 0.25], [0.28, 0.5], [0.18, 0.78], [0.05, 0.94], [0, 1]] },
   7: { L: 140, n: 17, c: [0.78, 0.86, 0.5], p: [[0.12, 0.08], [0.42, 0.06], [0.3, 0.2], [0.62, 0.42], [0.36, 0.42], [0.4, 0.66], [0.16, 0.58], [0.14, 0.78], [0, 1]] }
 };
-// Foglie e ciuffi d'aghi veri ritagliati da scansioni (tex/foglie.webp), ognuna della sua specie: dove stanno nell'atlante [x, y, larghezza, altezza], picciolo in basso. Faggio e quercia:
+// Foglie e ciuffi d'aghi veri ritagliati da scansioni (tex/foglie_vere.webp), ognuna della sua specie: dove stanno nell'atlante [x, y, larghezza, altezza], picciolo in basso. Faggio e quercia:
 // ambientCG LeafSet 024 e 016; pino: Poly Haven Pine Tree 01; castagno, frassino, ciliegio e platano: fogli d'erbario (Naturalis, Université Laval, University of New Hampshire), tutto CC0.
 // Quella del frassino è la foglia composta intera, 11-13 foglioline sul loro picciolo
 const FOTO = { 1: [[232, 1242, 101, 132], [335, 1242, 92, 132], [429, 1242, 96, 132], [527, 1242, 97, 132], [626, 1242, 97, 132], [725, 1242, 97, 132]], 2: [[646, 764, 106, 204], [754, 764, 139, 204], [0, 1036, 154, 204], [156, 1036, 150, 204], [308, 1036, 138, 204], [448, 1036, 125, 204]], 3: [[0, 0, 204, 440], [137, 442, 196, 300]], 4: [[628, 0, 106, 320], [736, 0, 111, 320], [849, 0, 138, 320], [0, 442, 135, 320]], 5: [[206, 0, 157, 330], [365, 0, 135, 330], [502, 0, 124, 330]], 6: [[575, 1036, 133, 204], [710, 1036, 109, 204], [821, 1036, 160, 204], [0, 1242, 115, 204], [117, 1242, 113, 204]], 7: [[335, 442, 215, 270], [552, 442, 284, 270], [0, 764, 331, 270], [333, 764, 311, 270]] };
-let atlante = null; if (typeof Image !== 'undefined') { const im = new Image(); im.onload = () => { atlante = im; for (const k of Object.keys(sprayTex)) if (FOTO[k]) try { dipingi(+k, sprayTex[k]); } catch { /* resta il disegno */ } }; im.src = 'tex/foglie.webp?v=2'; }
+let atlante = null; if (typeof Image !== 'undefined') { const im = new Image(); im.onload = () => { atlante = im; for (const k of Object.keys(sprayTex)) if (FOTO[k]) try { dipingi(+k, sprayTex[k]); } catch { /* resta il disegno */ } }; im.src = 'tex/foglie_vere.webp'; }
 // Le foglie di una specie, a tre luci: in ombra, normali, al sole. E la loro sagoma scura, per l'ombra che fanno su quelle sotto
 function foglieVere(kind) {
   return FOTO[kind].map(([x, y, w, h]) => { const una = (f, a) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(atlante, x, y, w, h, 0, 0, w, h); if (a) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = f; g.globalAlpha = a; g.fillRect(0, 0, w, h); } return c; };

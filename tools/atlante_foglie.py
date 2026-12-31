@@ -1,4 +1,4 @@
-# Atlante di foglie vere per le latifoglie e di ciuffi per il pino (tex/foglie.webp). Fonti: ambientCG LeafSet 016, 024 (faggio, quercia); erbari CC0 (castagno, frassino, ciliegio, platano: foglie_ritaglia.py); Poly Haven Pine Tree 01 (CC0). python3 -I atlante_foglie.py
+# Atlante di foglie vere per le latifoglie e di ciuffi per il pino (tex/foglie_vere.webp). Fonti: ambientCG LeafSet 016, 024 (faggio, quercia); erbari CC0 (castagno, frassino, ciliegio, platano: foglie_ritaglia.py); Poly Haven Pine Tree 01 (CC0). python3 -I atlante_foglie.py
 # Ogni foglia: ritagliata, picciolo in basso, punta in alto, colore medio portato a quello che le chiome avevano già
 import json
 import numpy as np
@@ -51,6 +51,6 @@ A=np.zeros((y+riga,W,4),'uint8')
 for k,im,x,y in pos: A[y:y+im.height,x:x+im.width]=np.asarray(im)
 # fuori dalle foglie: verde medio, trasparente
 v=A[...,3]==0; A[v,:3]=(66,86,38)
-Image.fromarray(A,'RGBA').save(D+'out/foglie.webp',quality=86,alpha_quality=85,method=6,exact=True)
-import os; print(A.shape,os.path.getsize(D+'out/foglie.webp')); print(json.dumps(R).replace(' ',''))
-B=Image.new('RGBA',(W,A.shape[0]),(200,200,210,255)); B.alpha_composite(Image.open(D+'out/foglie.webp').convert('RGBA')); B.convert('RGB').save('/home/claude/mani/srama/atl.jpg',quality=88)
+Image.fromarray(A,'RGBA').save(D+'out/foglie_vere.webp',quality=86,alpha_quality=85,method=6,exact=True)
+import os; print(A.shape,os.path.getsize(D+'out/foglie_vere.webp')); print(json.dumps(R).replace(' ',''))
+B=Image.new('RGBA',(W,A.shape[0]),(200,200,210,255)); B.alpha_composite(Image.open(D+'out/foglie_vere.webp').convert('RGBA')); B.convert('RGB').save('/home/claude/mani/srama/atl.jpg',quality=88)
