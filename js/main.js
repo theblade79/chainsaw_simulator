@@ -37,6 +37,7 @@ import { Ramo, raggiRami, pendenza, curva } from './rami.js';
 import { Sramatura, ZONE } from './srama.js';
 import { Rami3D, colletto, BUCO } from './rami3d.js';
 import { Tocco, punto, segPx } from './tocco.js';
+import { Manichino, Passaggio, Volata } from './colpito.js';
 import { Corpo, giro as sraGiro } from './srama-corpo.js';
 import { Filo, R0 as FILO0 } from './filo.js';
 import { carattere, pronta, forma, collare, monconi, disegna, libera, altezza, spessoreMuschio, conCorteccia, newCarU, contorno, durezza, metti, dado, CAR_PARS, CAR_BASE, CAR_NODO, CAR_SOPRA, CAR_SPEC, carNorm, fotoU, setAniso as carAniso } from './carattere.js';
@@ -1021,21 +1022,29 @@ function loadOper() {
 }
 // Ritirata quando la pianta parte (ritirata.js). La motosega della fisica resta al ceppo: si sposta solo quella disegnata. Appena si
 // riprende il comando chi taglia è di nuovo al ceppo
-let flee = null, shoveTh = null; // shoveTh: inclinazione della pianta quando si comincia a spingerla
+let flee = null, shoveTh = null; const cadV = { y: 0, p: 0, z: 1, tap: null }; // cadV: di quanto si è girata col dito la visuale della caduta
+let uomo = null; const passag = new Passaggio(); // uomo: chi taglia, colpito dalla pianta (colpito.js)
+ // shoveTh: inclinazione della pianta quando si comincia a spingerla
 const flL = new THREE.Matrix4(), flG = new THREE.Vector3();
-function startFlee(T) {
+function startFlee(T, D = T.d) { // D: dove cade davvero
   if (lav && lav.win.falls(T)) { camWant = true; return; } // è al verricello, lontano dal ceppo
-  shoveTh = null; if (!oper.on || flee || !LOG.vertical) return;
+  shoveTh = null; if (!oper.on || flee || uomo || !LOG.vertical || window.__immobile) return;
+  if (window.__fugaA) D = turned(D, window.__fugaA); // prove automatiche: lo manda sotto la pianta
   finger.id = finger.tip = finger.T = null; finger.gas = 0; // la visuale si allontana: il dito che premeva non deve trascinare la motosega
   barG.updateWorldMatrix(true, false);
   const A = bosco && bosco.active;
   const tool = tools.grab(barG.matrixWorld);
   if (tool) camSide = -T.d[0] * tool.pose[1] - T.d[1] * tool.pose[0] >= 0 ? 1 : -1; // la telecamera dalla parte dove scappa
-  flee = new Ritirata(oper, { tool, M: barG.matrixWorld, d: [T.d[0], -T.d[1]], r: rad, trees: bosco ? bosco.trees.filter((t) => t !== A).map((t) => [t.x - A.x, t.z - A.z]) : [] }); flee.T = T;
+  flee = new Ritirata(oper, { tool, M: barG.matrixWorld, d: [D[0], -D[1]], r: rad, trees: bosco ? bosco.trees.filter((t) => t !== A).map((t) => [t.x - A.x, t.z - A.z]) : [] }); flee.T = T;
   // la telecamera sta di lato quanto basta perché chi guarda la caduta resti a un terzo dell'immagine e non copra la pianta a terra
+  Object.assign(cadV, { y: 0, p: 0, z: 1 });
   const port = camera.aspect < 1, back = port ? 9.5 : 7, d = [T.d[0], -T.d[1]], E = flee.end(), q = [E[0] * d[0] + E[1] * d[1], (E[1] * d[0] - E[0] * d[1]) * -camSide]; let bc = 9;
   for (let y = 3.6; y <= 9.6; y += 0.2) { const c = Math.abs(Math.atan2(q[1] - y, q[0] + back) - Math.atan2(-y, back + 5.5) - (port ? 0.15 : 0.26)) + 0.02 * Math.abs(y - (port ? 6.5 : 8)); if (c < bc) { bc = c; flee.side = y; } }
 }
+// la pianta si muove ancora: chi taglia non torna al ceppo, qualunque cosa si tocchi
+const cade = () => !!tree && !['su', 'fermo'].includes(tree.phase);
+// toccando un comando, o l'immagine a pianta ferma, si torna al ceppo
+function tornaCeppo() { if (cade()) return false; camWant = false; if (flee) flee.basta = true; return true; }
 function fleeTick(dt) {
   const f = flee, T = tree;
   if (!f) {
@@ -1043,7 +1052,7 @@ function fleeTick(dt) {
     if (shoveTh != null && T && Math.abs(T.th - shoveTh) > 0.07 && (camWant || tools.busy)) { camWant = true; startFlee(T); }
     return;
   }
-  if (!T || f.T !== T || !camWant || !operHere() || T.poised) { flee = null; oper.snap(); oper.u.fade.value = oper.u.near.value = 0; return; }
+  if (!T || f.T !== T || f.basta || !operHere() || T.poised) { flee = null; oper.snap(); oper.u.fade.value = oper.u.near.value = 0; return; }
   // la cima mentre viene giù; alla fine si volta verso dove è caduta
   const D = T.d, q = T.at(0, Math.max(1, (TREE.H - T.hb) * 0.6)); flG.set(T.org[0] + D[0] * q[0], Math.max(0.5, q[1]), -(T.org[1] + D[1] * q[0]));
   f.tick(dt, [D[0] * 4, -D[1] * 4], flG);
@@ -1067,6 +1076,34 @@ function strike(kind, spots, hit, more) {
   const A = bosco && bosco.active, avoid = [[0, 0, rad * 1.4]]; if (bosco) for (const t of bosco.trees) if (t !== A && Math.hypot(t.x - A.x, t.z - A.z) < 4) avoid.push([t.x - A.x, t.z - A.z, 0.25]);
   return tools.blow(kind, { spots, hit, avoid, M: barG.matrixWorld.clone(), inWood: rig.inLog(), r: rad, vert: true, ...more });
 }
+// ---- la pianta che cade addosso a chi taglia (colpito.js)
+const piantaCade = () => ({ asse: lav.x.axis, h0: tree.hb, H: TREE.H, r: trunkR, chioma: crownL, c0: TREE.crown0 });
+function urtoUomo(dt) {
+  if (!tree || !lav || !['cerniera', 'libera', 'spacco', 'sedia'].includes(tree.phase)) { if (!uomo) passag.P = null; return; }
+  const o = piantaCade(); passag.segui(dt, o); if (uomo || !oper.on || !oper.live || !oper.H.Pelvis) return; const u = passag.tocca(oper, o); if (u) colpisci(u);
+}
+function colpisci(u) {
+  const T = tree, D = new THREE.Vector3(T.d[0], 0, -T.d[1]), P = oper.H.Pelvis, v0 = flee ? [flee.w[0] * flee.v, flee.w[1] * flee.v] : [0, 0], L = new THREE.Vector3().subVectors(P, u.da).setY(0); L.addScaledVector(D, -L.dot(D));
+  // esce di lato: dalla parte dove già sta, o dove stava andando
+  if (L.length() < 0.06) { L.set(-D.z, 0, D.x); if (L.x * v0[0] + L.z * v0[1] < 0) L.negate(); } L.normalize();
+  const v = u.vel.clone().clampLength(0, 8).multiplyScalar(u.chi === 'fusto' ? 0.55 : 0.5).addScaledVector(L, (u.chi === 'fusto' ? 0.55 : 0.25) * Math.min(u.v, 7)); v.y = Math.max(v.y, -3.5);
+  const m = new Manichino(oper, v0); m.colpo(u.dove, v, 0.6, u.chi === 'fusto' ? 0.3 : 0.55); barG.updateWorldMatrix(true, false);
+  const a = Math.abs(angOf([T.d[0], -T.d[1]], [P.x, P.z])), giro = Math.abs(angOf(T.notch || T.d0, T.d));
+  uomo = { m, acc: flee && flee.tool ? new Volata(tools.axeM, v.clone().multiplyScalar(0.4), 0.03, true) : null, sega: flee && flee.tool ? null : new Volata(flee ? flee.M : barG.matrixWorld, v.clone().multiplyScalar(0.4), oper.base[1]), t: 0, lato: L, chi: u.chi, v: u.v, dist: Math.hypot(P.x, P.z), perche: T.hung ? 'sedia' : giro > 25 ? 'giro' : a < 70 ? 'davanti' : 'vicino', gr: Math.round(giro) };
+  finger.id = finger.tip = finger.T = null; finger.gas = 0; if (auto) stop(); setGas(0); dropSticks(); tools.clear(); flee = null; camWant = true; camSpot = null;
+  if (acceso) { acceso = false; rig.off = true; avvSuono('leva'); } thud(1.6); boom(1.1); crack(0.6, 420); haptics.aBody = 120; if (haptics.colpo) haptics.colpo(420); shake = 1; doneMsg = 'La pianta lo ha preso'; status(doneMsg); hintHold = 3;
+}
+let shake = 0;
+function uomoTick(dt) {
+  const U = uomo, P = oper.H.Pelvis; U.t += dt; U.m.passo(dt, passag.P ? passag.vicini(P, piantaCade()) : [], U.lato); oper.disteso((k) => U.m.at(k), dt, { cam: camera.position, look: camera.position }); if (U.sega) drawSaw(U.sega.passo(dt)); tools.axe.visible = !!U.acc; if (U.acc) { tools.axeM.copy(U.acc.passo(dt)); tools.axe.matrixWorldNeedsUpdate = true; }
+  if (!U.detto && U.t > 2.2) { U.detto = true; colpitoDice(); }
+}
+function colpitoDice() {
+  const U = uomo, q = decimal(U.dist), T = { sedia: 'Il fusto si \u00E8 spaccato per lungo e il piede \u00E8 scattato indietro, verso di lui.', giro: 'La pianta \u00E8 andata a ' + U.gr + '\u00B0 dalla tacca, dalla parte dove lui stava scappando.', davanti: 'Era dalla parte dove la pianta cade, a ' + q + ' m dal ceppo.', vicino: 'Era ancora vicino alla pianta, a ' + q + ' m dal ceppo.' }[U.perche];
+  $('#colpito p').textContent = (U.chi === 'fusto' ? 'Il fusto' : 'La chioma') + ' lo ha preso a ' + decimal(U.v) + ' m/s. ' + T; $('#colpito i').textContent = 'Dal vero \u00E8 l\u2019incidente pi\u00F9 grave del bosco. La via di fuga si sceglie prima di tagliare: 45\u00B0 all\u2019indietro rispetto alla caduta, almeno 6 metri, guardando la pianta.'; $('#colpito').hidden = false;
+}
+function uomoVia() { if (!uomo) return; uomo = null; shake = 0; $('#colpito').hidden = true; oper.snap(); camWant = false; if (rig) rig.off = !acceso; }
+$('#colpR').onclick = () => toolCut(() => { uomoVia(); reset(); }); $('#colpC').onclick = () => toolCut(uomoVia);
 // mondo dalle coordinate del fusto (x, y di traverso, z in alto)
 const fromLog = (x, y, z) => new THREE.Vector3(x, z, -y);
 function operTick(dt, look) {
@@ -1076,6 +1113,7 @@ function operTick(dt, look) {
   operV += ((on ? 1 : 0) - operV) * Math.min(1, dt * 3);
   SAWSH.aoMK.value = on ? oper.u.near.value : 0;
   if (!on) { oper.group.visible = tools.axe.visible = false; if (tools.busy) tools.clear(); return; }
+  if (uomo) { uomoTick(dt); return; }
   // prese e posture sono nel sistema della scansione (barG): il corpo macchina è disegnato lì, 5 cm sopra la linea di taglio
   barG.updateWorldMatrix(true, false);
   const J = flee ? null : tools.tick(dt, barG.matrixWorld), A = J || flee || !tree ? null : tools.lean(dt, LOG.vertical && tree.phase === 'su' && tree.help > 0 && rig.inLog(), rad, [tree.d0[0], -tree.d0[1]]);
@@ -1128,7 +1166,7 @@ const fingerSay = (m) => /^Joystick sinistro/.test(m) ? 'Un dito sull\u2019impug
 const status = (m, warn = false) => {
   // col telefono in mano gli stessi consigli, ma detti con i suoi movimenti
   if (arm.on) m = /^Joystick sinistro/.test(m) ? (hand.kind === 'ar' ? 'Tieni premuto GAS e muovi il telefono come la motosega' + (LOG.vertical ? ' \u00B7 piegalo di lato per inclinare la barra' : '') : 'Gira il telefono per girare la punta \u00B7 joystick: sposta la motosega')
-    : m.replace(/porta INCLINA a 60\u00B0/, 'piega il telefono di lato di 60\u00B0').replace('INCLINA in piano', 'il telefono dritto').replace('porta LATO dalla parte opposta', 'passa dalla parte opposta').replace('porta LATO', 'girati').replace(/ALTEZZA 2 cm/, 'alzati 2 cm');
+    : m.replace(/porta INCLINA a 60\u00B0/, 'piega il telefono di lato di 60\u00B0').replace('INCLINA in piano', 'il telefono dritto').replace('tocca LATO per passare di l\u00E0', 'passa dalla parte opposta').replace('porta ATTORNO', 'girati').replace(/ALTEZZA 2 cm/, 'alzati 2 cm');
   else if (finger.on) m = fingerSay(m);
   if (!arm.on && incWas) m = m.replace(/porta INCLINA a 60\u00B0/, 'piega il telefono a destra di 60\u00B0').replace('INCLINA in piano', 'il telefono dritto');
   if (hint.textContent !== m) hint.textContent = m;
@@ -1508,7 +1546,7 @@ const leanOf = (t) => Math.hypot(...t.lean) * 180 / Math.PI;
 const leanSide = () => Math.round((Math.atan2(-leanV[0], leanV[1]) * 180 / Math.PI + 360) % 360);
 function leanText() {
   const g = Math.hypot(...leanV) * 180 / Math.PI;
-  return g < 1.5 ? 'Pianta quasi dritta: scegli tu con LATO dove farla cadere' : 'La pianta pende di ' + Math.round(g) + '\u00B0 dalla parte di LATO ' + leanSide() + '\u00B0: ' + (g > 7 ? 'l\u00EC il fusto pu\u00F2 spaccarsi, dalla parte opposta serve il cuneo' : 'da quella parte cade pi\u00F9 facilmente');
+  return g < 1.5 ? 'Pianta quasi dritta: scegli tu con ATTORNO dove farla cadere' : 'La pianta pende di ' + Math.round(g) + '\u00B0 dalla parte di ATTORNO ' + leanSide() + '\u00B0: ' + (g > 7 ? 'l\u00EC il fusto pu\u00F2 spaccarsi, dalla parte opposta serve il cuneo' : 'da quella parte cade pi\u00F9 facilmente');
 }
 const treeText = (t) => Math.round(heightOf(t.d)) + ' m di altezza \u00B7 ' + (leanOf(t) < 1.5 ? 'quasi dritta' : 'pende di ' + Math.round(leanOf(t)) + '\u00B0') + (t.d > diametri().at(-1) ? ' \u00B7 ci vuole la motosega ' + MOTO[ORDINE.find((q) => DIAM.pianta[q].at(-1) >= t.d) || 'grande'].nome.toLowerCase() : t.d / 100 > SAW.noseX + SAW.noseR + 0.05 ? ' \u00B7 si taglia dai due lati' : '');
 // oltre due volte la barra i due tagli non si incontrano in mezzo
@@ -1938,7 +1976,7 @@ function sceneUi() {
   sky.geometry = V || pz ? skyNear : skyFar; sky.renderOrder = V || pz ? 9 : -5; // nel bosco il cielo si disegna per ultimo, solo dove resta scoperto
   sawbuck.visible = sceneName === 'cavalletto';
   sleepers.visible = sceneName === 'terra';
-  $('#incl').hidden = $('#side').hidden = $('#leanL').hidden = !V;
+  $('#incl').hidden = $('#side').hidden = $('#diLaC').hidden = $('#leanL').hidden = !V;
   $('#wood').hidden = !V && !pz;
   $('#drive small').textContent = V ? 'ALTEZZA' : pz ? 'PEZZO' : 'POSIZIONE';
   $('#stickRL').textContent = V ? 'GIRA LA BARRA' : 'INCLINA'; liftLabel();
@@ -1978,7 +2016,7 @@ function reset() {
   zTarget = clamp2(zTarget, zMin(), zMax());
   rig = new Saw(diameter, kind, profile(kind, rad), zTarget, rad * logShape.max + 0.004, rad * logShape.min - BARK[kind].ring - 0.004); rig.nodi = nodiDi; reachZ = null; freno.poni(false); if (!acceso) { rig.off = true; rig.ne = 0; }
   // pianta: chi taglia parte dal lato psi = 0, barra parallela al fusto e accanto a lui
-  tree = flee = shoveTh = camSpot = null; if (lav) lav.reset(); tools.clear(); clearZeppe(); camAuto = camHigh = 0; camWant = false; fallTime = 0;
+  tree = flee = shoveTh = camSpot = null; if (uomo) { uomo = null; shake = 0; $('#colpito').hidden = true; oper.snap(); } if (lav) lav.reset(); tools.clear(); clearZeppe(); camAuto = camHigh = 0; camWant = false; fallTime = 0;
   // Pendenza della pianta, dal menu PENDE (0 dritta, con fino a 1° a caso; 1 in avanti, cioè verso il lato da cui parte
   // chi taglia; 2 indietro; 3 di lato). leanV: pendenza della parte alta del fusto nello spazio del fusto
   {
@@ -2582,7 +2620,7 @@ function sraVista(dt) {
   { const q = sraSega(0.2, 0), M = S.G.M, w = sraV[0].set(M.O[0] + M.X[0] * 0.2, M.O[1] + M.X[1] * 0.2, M.O[2] + M.X[2] * 0.2 + logOff), D = -w.applyMatrix4(camera.matrixWorldInverse).z, pr = renderer.getPixelRatio(); if (S.gt || S.su || D < 0.4) BUCO.value.w = 0; else BUCO.value.set(q[0] * pr, (vh() - q[1]) * pr, 0.46 * vh() * pr / (2 * Math.tan(camera.fov * Math.PI / 360) * D), D - 0.22); }
   const lv = sraTira() && !S.gt.solo && !S.gt.dito, on = lv || !S.gt && !S.su && !S.auto && !S.dito && !S.coda.length && !moving && S.G.vivi > 0, el = $('#fing'); if (el.hidden === on) el.hidden = !on; $('#fingT').hidden = true; if (on) { const M = S.G.M, o = lv && S.gt.fune ? toPx(sraV[1].copy(oper.wrist.L).lerp(oper.wrist.R, 0.5)) : lv ? (([a, b]) => toPx(sraV[1].set((a[0] + b[0]) / 2, cy + (a[1] + b[1]) / 2, 0)))(presaGT(S.gt.N.b, gtro.x.R).mani) : sraSega(-0.2, 0.07), t = `translate(${clamp2(o[0], 30, vw() - 30).toFixed(0)}px,${clamp2(o[1], 90, vh() - 40).toFixed(0)}px)`; if (el.dataset.t !== t) { el.dataset.t = t; el.style.transform = t; } }
 }
-window.__punto = punto; window.__gtro = () => gtro; window.__gfune = () => gfune; window.__sra = () => sra; window.__sraApri = () => sraApri(); window.__sraChiudi = () => sraChiudi(); window.__sraGira = () => sraGira();
+window.__punto = punto; window.__uomo = () => uomo; window.__flee = () => flee; window.__gtro = () => gtro; window.__gfune = () => gfune; window.__sra = () => sra; window.__sraApri = () => sraApri(); window.__sraChiudi = () => sraChiudi(); window.__sraGira = () => sraGira();
 function turnSky(f) { sky.rotation.y = 2.35 + f; scene.environmentRotation.y = sky.rotation.y; skyTurn(f); }
 // si lascia il fusto: quello che resta (pezzi, tratti, rami) passa al bosco, che torna nel suo verso
 function leavePz() {
@@ -3650,7 +3688,7 @@ function scoutTick() {
   S.T = null; const { down, up, broke, hd } = P.esito, chi = hd >= 0 ? P.chi[hd] : null, quale = chi ? SPECIE[chi[0].kind].toLowerCase() + ' ' + chi[0].d + ' a ' + Math.round(chi[1]) + ' m' : '';
   if (S.job === 'nota') {
     S.check = null;
-    if (!down && chi) { doneMsg = 'Attento: di l\u00E0 resterebbe impigliata in ' + quale + (S.best ? ' \u00B7 Ricomincia e prova LATO ' + S.best.a + '\u00B0' : ''); status(doneMsg); hintHold = 7; }
+    if (!down && chi) { doneMsg = 'Attento: di l\u00E0 resterebbe impigliata in ' + quale + (S.best ? ' \u00B7 Ricomincia e prova ATTORNO ' + S.best.a + '\u00B0' : ''); status(doneMsg); hintHold = 7; }
     else if (up) { doneMsg = 'Attento: di l\u00E0 butterebbe gi\u00F9 anche una pianta vicina'; status(doneMsg); hintHold = 7; }
     return;
   }
@@ -3662,7 +3700,7 @@ function scoutTick() {
 }
 function pathText() {
   if (!scout || gara && gara.p) return ''; // in una prova la via libera è verso il paletto
-  if (scout.best && scout.done) return ' \u00B7 Via libera provata: LATO ' + scout.best.a + '\u00B0' + (scout.best.broke >= 15 ? ' (spezzando molti rami)' : '');
+  if (scout.best && scout.done) return ' \u00B7 Via libera provata: ATTORNO ' + scout.best.a + '\u00B0' + (scout.best.broke >= 15 ? ' (spezzando molti rami)' : '');
   return scout.done ? ' \u00B7 Da qui non c\u2019\u00E8 una via libera: comincia da una pianta sul bordo' : ' \u00B7 Cerco una via libera\u2026';
 }
 function treeTick(dt) {
@@ -3743,7 +3781,7 @@ function moveTree(dt) {
     else if (e === 'lembo') crack(0.8, 900);
     else if (e === 'parte' || e === 'spacco') {
       camWant = true; camSide = Math.sin(LOG.psi) * T.d[0] * -1 + Math.cos(LOG.psi) * T.d[1] >= 0 ? 1 : -1;
-      startFlee(T);
+      startFlee(T, e === 'parte' ? turned(T.d, T.turn || 0) : T.d);
       if (e === 'parte') { crack(0.5, 500); T.d = turned(T.d, T.turn || 0); doneMsg = T.blind === 'fune' ? 'La fune tira di traverso: la cerniera si strappa da un lato e la pianta va dove la tira' : T.blind === 'cerniera' ? 'Cerniera tagliata tutta: la pianta cade dove vuole lei' : lav && lav.win.w && T.fune && lav.win.away() ? 'La pianta parte: molla la fune e guardala' : T.slides() ? 'Tagliata tutta in pendenza: il fusto scivola gi\u00F9 dal ceppo, stai lontano' : 'La pianta parte: togli la barra e allontan\u00E0ti di lato'; }
       else {
         crack(1.3, 600); crack(1.2, 1500); haptics.aBody = 40;
@@ -3798,6 +3836,7 @@ function moveTree(dt) {
   fallM.compose(fallP.set(T.org[0] + d[0] * p[0], T.org[1] + d[1] * p[0], p[1]), fallQ, ONE).multiply(fallT.makeTranslation(0, 0, -T.hb));
   fallG.matrix.copy(fallM);
   fallG.matrixWorldNeedsUpdate = true;
+  urtoUomo(dt);
   const c = Math.cos(T.th), sn = Math.sin(T.th), om = T.phase === 'fermo' ? 0 : T.om;
   lagU.value.lerp(new THREE.Vector3(d[0] * c, -sn, -d[1] * c).multiplyScalar(om), Math.min(1, dt * 6));
   whoosh(om);
@@ -4098,7 +4137,7 @@ function viaLibera(dt, u) {
   const via = () => { latoMio = true; return false; }, aspetta = () => { Object.assign(u, { aT: LOG.psi, jx: 0, jy: 0, live: 0, soft: true }); aTarget = 0; return true; };
   if (!scout.done) { if ((liberaT += dt) > 14) return via(); status('Cerco dove farla cadere senza che si impigli\u2026'); hintHold = 0.3; return aspetta(); }
   if (!scout.best) return via(); const a = scout.best.a * RADI; if (Math.abs(wrapA(a - LOG.psi)) < 0.02) return via(); if (rig.inLog()) return via();
-  if (Math.abs(wrapA(a - psiTarget)) > 1e-3) { psiTarget = a; $('#psi').value = scout.best.a; $('#sideLbl').textContent = scout.best.a + '\u00B0'; doneMsg = 'Via libera a LATO ' + scout.best.a + '\u00B0: ci va e la fa cadere di l\u00E0'; status(doneMsg); hintHold = 4; }
+  if (Math.abs(wrapA(a - psiTarget)) > 1e-3) { psiTarget = a; $('#psi').value = scout.best.a; $('#sideLbl').textContent = scout.best.a + '\u00B0'; doneMsg = 'Via libera a ATTORNO ' + scout.best.a + '\u00B0: ci va e la fa cadere di l\u00E0'; status(doneMsg); hintHold = 4; }
   return aspetta();
 }
 function treeAuto(dt, u) {
@@ -4267,7 +4306,7 @@ function cernieraP() {
 }
 const obliK = { ver: -1, s: null, g: null };
 function obliquoP() { const s = rig.slot; if (obliK.s === s && fresco(obliK, obliK.ver === s.ver)) return obliK.g; const q = strisce(s, sideDir()); Object.assign(obliK, { s, ver: s.ver, g: q.n > 1 ? q.t - pivotT : null }); return obliK.g; }
-const LA = ': esci, poi LATO, Altro lato', MEZZO = 'in mezzo resta legno, avanti coi ramponi';
+const LA = ': esci, poi LATO, Passa di l\u00E0', MEZZO = 'in mezzo resta legno, avanti coi ramponi';
 // spingendo di lato la punta resta indietro rispetto al corpo macchina: finché non la si gira il taglio lì è meno profondo
 const puntaDietro = () => versoFuori() * Math.sin(wrapA(rig.a - LOG.psi)) * SAW.noseX * Math.abs(Math.cos(rig.phi)), mezzo = () => puntaDietro() > 0.015 ? 'la punta \u00E8 indietro, girala verso il fusto' : MEZZO;
 // parte della corteccia che da qui la barra non raggiunge e che è ancora da tagliare, per la riga in due colori
@@ -4596,7 +4635,7 @@ const fermoV = { t: 0, p: 0, z: 0, m: '' };
 function mancaDice(dt) {
   const s = rig.slot, f = fermoV; if (LOG.vertical && !grossa() || auto || trav || tools.busy || !s || s.sep || s.p < 0.12 || rig.isGone || arm.on) { f.t = 0; f.m = ''; f.p = s ? s.p : 0; return ''; }
   if (s.p > f.p + 0.0015 || Math.abs(s.z - f.z) > 0.01) { f.t = 0; f.p = s.p; f.z = s.z; f.m = ''; return ''; } if ((f.t += dt) < 1.4 || f.m) return f.t < 1.4 ? '' : f.m;
-  if (LOG.vertical) { const m = mancaP(); if (m && m.la) return f.m = m.k === 'dietro' ? 'Qui basta: un cuneo dietro, poi LATO, Altro lato' : 'Qui la barra non arriva oltre' + LA; f.t = 0.6; return ''; }
+  if (LOG.vertical) { const m = mancaP(); if (m && m.la) return f.m = m.k === 'dietro' ? 'Qui basta: un cuneo dietro, poi LATO, Passa di l\u00E0' : 'Qui la barra non arriva oltre' + LA; f.t = 0.6; return ''; }
   const M = manca(); if (!M || M.la + M.qui - M.piano < 0.03 * M.tutto) { f.t = 0.6; return ''; } if (M.piano > 0.04 * M.tutto && rig.y > -0.75 * rig.r) { f.t = 0.2; return ''; } // c'è ancora da scendere con la barra in piano
   return f.m = M.qui > 0.05 * M.tutto ? 'Abbassa la punta, o tocca LATO e finisci dall\u2019altra parte' : 'Da qui la barra non arriva: tocca LATO e finisci di l\u00E0';
 }
@@ -4607,14 +4646,15 @@ function latoUi(apri) {
   const k = [b, !!trav, via].join(); if (k !== latoK || apri) { latoK = k; $('#latoC button b').textContent = b; c.classList.toggle('su', !!trav); for (const e of c.querySelectorAll('.vie button')) { const x = e.dataset.v; e.classList.toggle('on', x === via); e.disabled = !!(trav && trav.V && !trav.V[x]) || LOG.scene === 'cavalletto' && x === 'scavalca' || !!pz && x === 'attorno'; } }
   if (trav && trav.ph === 'va' && trav.T && !trav.T.scelta) c.classList.remove('open');
 }
-// pianta in piedi: nella strip di LATO, accanto al cursore, il tasto che porta dall'altra parte a riprendere lo stesso taglio
+// pianta in piedi: un tasto suo (LATO, Passa di là) porta chi taglia dall'altra parte a riprendere lo stesso taglio; ATTORNO è il cursore coi gradi
 // Con la tacca aperta, e finché non ci si è già, porta al posto per il taglio di abbattimento: dietro, in piano, 2 cm sopra il fondo
 const dietroP = () => { const v = notchOf(), d = sideDir(); return v && !(tree && (tree.phase !== 'su' || tree.felled)) && v.d[0] * d[0] + v.d[1] * d[1] > -0.7 ? { psi: Math.atan2(v.d[0], -v.d[1]), f: 1, inc: 0 } : null; };
-function latoPUi() { const b = $('#diLa'), t = trav && trav.D, l = dietroP() ? 'Dietro la tacca' : 'Altro lato'; if (b.textContent !== l) b.textContent = l; b.classList.toggle('on', !!t); b.disabled = !!t; $('#psi').disabled = !!t; if (t) closePanels(); }
+function latoPUi() { const b = $('#diLa'), q = b.querySelector('b'), t = trav && trav.D, l = t ? 'Ci va\u2026' : dietroP() ? 'Vai dietro' : 'Passa di l\u00E0'; if (q.textContent !== l) q.textContent = l; $('#diLaC').classList.toggle('su', !!t); b.disabled = !!t; $('#psi').disabled = !!t; if (t) closePanels(); }
 $('#diLa').onclick = () => { closePanels(); const D = dietroP(), v = notchOf(); if (!D) { passaP(altroLato()); return; } const z = zTarget; zTarget = v.h + 0.02; if (!passaP(D)) zTarget = z; };
 $('#latoC > button').onclick = () => { if (trav) { $('#latoC').classList.toggle('open'); return; } closePanels($('#latoC')); passa(); };
 for (const e of document.querySelectorAll('#latoC .vie button')) e.onclick = () => { if (trav) cambiaVia(e.dataset.v); else { closePanels($('#latoC')); passa(e.dataset.v); } };
 cut.onclick = () => {
+  if (uomo) return;
   if (sra && sra.gt) { const g = sra.gt, F = g.fune && gfune && gfune.ph ? gfune : null; if (!sraTira() && sraSalta()) { if (F) F.salta(); else gtro.salta(); } else if (!g.solo && sraTira() && g.N.fatto) (F || gtro).basta(); else if (sraTira() || !g.N.fatto) { g.solo = !g.solo; g.dito = null; if (!g.solo) sra.riparti = false; } sraUi(); return; }
   if (sra && sra.su) return;
   if (sra && acceso) { if (!sraResta().length) { toolCut(sraChiudi); return; } const va = !sra.auto; sraSmette(); sra.auto = va; sra.dito = sra.tap = null; if (sra.auto) for (const b of pz.rami) { b.salta = false; b.prove = 0; } sraUi(); return; }
@@ -4787,7 +4827,7 @@ let panX = 0, panY = 0;
 // si passa alla vista dopo, dal menu o dal tasto in alto; la scelta resta anche riaprendo la pagina
 $('#cam').onclick = $('#camB').onclick = () => {
   if (sra) { const C = sra.cam; C.v = (C.v + 1) % SRAV.length; C.y = C.p = 0; C.z = 1; viewSay = ['Visuale ' + ['di tre quarti', 'da dietro la spalla', 'dall\u2019alto', 'da vicino'][C.v] + ' \u00B7 il joystick VISTA la gira', 2]; return; }
-  camWant = false; goView((angle + 1) % views.length); viewSay = ['Visuale ' + [LOG.vertical ? 'alle spalle di chi taglia' : 'di fronte a chi taglia', 'di fianco, da vicino', 'dall\u2019alto', LOG.vertical && camera.aspect > 1 ? 'da sopra la spalla' : 'in prima persona'][angle], 1.5];
+  if (!tornaCeppo()) return; goView((angle + 1) % views.length); viewSay = ['Visuale ' + [LOG.vertical ? 'alle spalle di chi taglia' : 'di fronte a chi taglia', 'di fianco, da vicino', 'dall\u2019alto', LOG.vertical && camera.aspect > 1 ? 'da sopra la spalla' : 'in prima persona'][angle], 1.5];
   try { localStorage.setItem('taglio3d.vista', angle); } catch {}
 };
 try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v < views.length) angle = v; } catch {}
@@ -4815,7 +4855,8 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
     if (finger.id != null) { const q = onBar(e); if (q) { tipGrab(e, q); e.preventDefault(); return; } }
     if (!pts.size && onWedge(e)) { grab = { id: e.pointerId, x: e.clientX, y: e.clientY }; closePanels(); e.preventDefault(); return; }
     if (!pts.size) { const q = onBar(e); if (q) { tipGrab(e, q); closePanels(); e.preventDefault(); return; } }
-    camWant = false;
+    // durante la caduta (e a pianta ferma, se si trascina) il dito gira la visuale della caduta; un tocco a pianta ferma riporta al ceppo
+    if (camWant && camAuto > 0.05 && tree && LOG.vertical) cadV.tap = pts.size ? null : { id: e.pointerId, x: e.clientX, y: e.clientY }; else { cadV.tap = null; camWant = false; }
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey });
     closePanels();
     two = pts.size === 2 ? pair() : null;
@@ -4837,6 +4878,10 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
     if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     p.x = e.clientX; p.y = e.clientY;
+    if (camWant && camAuto > 0.05 && tree && LOG.vertical) {
+      if (cadV.tap && Math.hypot(e.clientX - cadV.tap.x, e.clientY - cadV.tap.y) > 9) cadV.tap = null; if (pts.size === 2 && two) { const n = pair(); cadV.z = clamp2(cadV.z * two.d / n.d, 0.35, 1.8); two = n; } else if (!cadV.tap) { cadV.y -= dx * 0.006; cadV.p = clamp2(cadV.p + dy * 0.004, -0.5, 1.1); }
+      return;
+    }
     if (pts.size === 1) {
       if (woodOn) lookBy(dx, dy);
       else if (p.pan) panBy(dx, dy);
@@ -4859,6 +4904,7 @@ try { const v = Number(localStorage.getItem('taglio3d.vista')); if (v > 0 && v <
     if (finger.id === e.pointerId) { fingerDrop(); return; }
     if (finger.tip && finger.tip.id === e.pointerId) { tipDrop(); return; }
     if (!pts.delete(e.pointerId)) return;
+    if (cadV.tap && cadV.tap.id === e.pointerId) { cadV.tap = null; if (e.type === 'pointerup' && !uomo) tornaCeppo(); }
     two = pts.size === 2 ? pair() : null;
   };
   vp.onwheel = (e) => { e.preventDefault(); if (aff.on) return aff.rotella(e.deltaY); if (sra) { sra.cam.z = clamp2(sra.cam.z * Math.exp(e.deltaY * 1e-3), 0.45, 1.9); return; } zoom = clamp2(zoom * Math.exp(e.deltaY * 1e-3), 0.45, 1.8); };
@@ -4951,14 +4997,14 @@ function treeHint() {
   if (tools.busy) return toolHint();
   const push = ' \u00B7 spinta ' + Math.round(rig.push / 5) * 5 + ' N', cm = (v) => decimal(Math.max(0, v) * 100) + ' cm';
   if (rig.slot && rig.slot.tilted) {
-    let g = rig.gap; if (g != null && grossa()) { g = obliquoP(); if (g != null && g < -0.012 && !auto) return 'Fermati: l\u2019inclinato \u00E8 gi\u00E0 oltre il fondo'; if (g != null && g < 0.004 && !auto) { const m = mancaP(); if (!m || m.la || m.k === 'piano') return 'Inclinato fatto: esci' + (!m ? ', il cuneo si stacca o toglilo tu' : m.la ? ', poi LATO, Altro lato' : ' e riporta INCLINA in piano'); return 'Basta cos\u00EC: ' + mezzo(); } } // quanto manca dove la barra arriva, non all'altro capo
+    let g = rig.gap; if (g != null && grossa()) { g = obliquoP(); if (g != null && g < -0.012 && !auto) return 'Fermati: l\u2019inclinato \u00E8 gi\u00E0 oltre il fondo'; if (g != null && g < 0.004 && !auto) { const m = mancaP(); if (!m || m.la || m.k === 'piano') return 'Inclinato fatto: esci' + (!m ? ', il cuneo si stacca o toglilo tu' : m.la ? ', poi LATO, Passa di l\u00E0' : ' e riporta INCLINA in piano'); return 'Basta cos\u00EC: ' + mezzo(); } } // quanto manca dove la barra arriva, non all'altro capo
     return g != null ? 'Taglio inclinato: mancano ' + cm(g) + push : 'Taglio inclinato' + push;
   }
   if (tree && tree.phase !== 'su') return doneMsg;
   const h = hinge() == null ? null : grossa() ? cernieraP() : hinge();
   if (h != null && auto && (step3 === 'punta' || step3 === 'punta2')) return 'Taglio di punta dietro la cerniera: entra piano, con la parte bassa del puntale' + push;
   if (h != null && auto && (step3 === 'verso' || step3 === 'lembo')) return step3 === 'verso' ? 'Taglio verso dietro: resta un lembo di ' + Math.round(tree.strapA * 1e4) + ' cm\u00B2 che tiene la pianta' : 'Taglio il lembo da dietro \u00B7 cerniera ' + cm(h) + push;
-  if (h != null && grossa() && !auto && h < 2 * rad * HINGE * 1.06 && h > 2 * rad * HINGE * 0.9) { const m = mancaP(); if (m && m.la) return 'Cerniera giusta qui: un cuneo dietro, poi LATO, Altro lato'; }
+  if (h != null && grossa() && !auto && h < 2 * rad * HINGE * 1.06 && h > 2 * rad * HINGE * 0.9) { const m = mancaP(); if (m && m.la) return 'Cerniera giusta qui: un cuneo dietro, poi LATO, Passa di l\u00E0'; }
   if (h != null) return h < 2 * rad * HINGE * 0.98 ? 'Cerniera di soli ' + cm(h) + ': fermati, va lasciato 1/10 del diametro (' + cm(2 * rad * HINGE) + ')' : 'Cerniera ' + cm(h) + ', fermati a ' + cm(2 * rad * HINGE) + push;
   const dep = rad - latOf(), fondo = Math.max(2 * rad * NOTCH, rad - pivotT); if (grossa() && !auto && dep >= fondo - 0.002 && dep < rad) {
     if (dep > fondo + 0.02) return 'Fermati: ' + cm(dep) + ', la tacca \u00E8 gi\u00E0 troppo profonda';
@@ -4975,11 +5021,11 @@ function nextHint() {
   const v = notchOf(), b = baseCut();
   { const g = gara.hint(); if (g) return g; }
   if (!rig.cuts.length && LOG.vertical && bosco) { const g = lav.win.prima; return ((g ? 'Pende indietro di ' + Math.round(g) + '\u00B0: lega prima la fune (ATTREZZI), poi la tacca' : leanSel === 4 || !leanSel ? leanText() : '') + pathText()).replace(/^ \u00B7 /, ''); }
-  if (!rig.cuts.length && leanSel) return ['', 'La pianta pende dalla parte di LATO 0\u00B0: con la tacca l\u00EC, tagliando da dietro il fusto pu\u00F2 spaccarsi', 'La pianta pende dalla parte opposta a LATO 0\u00B0: per farla cadere di qua servir\u00E0 il cuneo', 'La pianta pende di lato: la cerniera deve restare intera'][leanSel];
-  if (grossa() && !auto && v && tree && tree.cut) { const m = mancaP(); if (m && !m.la) return 'Taglia quel che resta, fino alla cerniera di ' + decimal(200 * rad * HINGE) + ' cm'; if (m) return (tree.cu.list.length || tree.wedged ? 'Qui la barra non arriva oltre: ' : 'Qui basta: un cuneo dietro, poi ') + 'LATO, Altro lato'; }
+  if (!rig.cuts.length && leanSel) return ['', 'La pianta pende dalla parte di ATTORNO 0\u00B0: con la tacca l\u00EC, tagliando da dietro il fusto pu\u00F2 spaccarsi', 'La pianta pende dalla parte opposta a ATTORNO 0\u00B0: per farla cadere di qua servir\u00E0 il cuneo', 'La pianta pende di lato: la cerniera deve restare intera'][leanSel];
+  if (grossa() && !auto && v && tree && tree.cut) { const m = mancaP(); if (m && !m.la) return 'Taglia quel che resta, fino alla cerniera di ' + decimal(200 * rad * HINGE) + ' cm'; if (m) return (tree.cu.list.length || tree.wedged ? 'Qui la barra non arriva oltre: ' : 'Qui basta: un cuneo dietro, poi ') + 'LATO, Passa di l\u00E0'; }
   if (tree && tree.strapA) return 'Il lembo dietro tiene la pianta: controlla la cerniera (' + decimal(tree.t * 100) + ' cm), poi taglia il lembo da dietro';
   if (grossa() && !auto) { // più grossa della barra: si gira attorno al fusto
-    const m = mancaP(); if (m && m.la) return 'Qui la barra non arriva oltre: LATO, poi Altro lato';
+    const m = mancaP(); if (m && m.la) return 'Qui la barra non arriva oltre: LATO, Passa di l\u00E0';
     if (!v && b && rad - pivotT > rad * NOTCH) {
       const ob = Math.abs(incTarget) > 0.5; if (!m) return 'Tacca tagliata: se il cuneo resta, tocca Togli il cuneo';
       return m.k === 'piano' ? ob ? 'Riporta INCLINA in piano: quel taglio non \u00E8 finito' : 'Finisci il taglio in piano, fino alle stanghette' : ob ? 'Ora il taglio inclinato: scendi finch\u00E9 incontra quello in piano' : 'Taglio in piano fatto: porta INCLINA a 60\u00B0 per chiudere la tacca';
@@ -4987,8 +5033,8 @@ function nextHint() {
   }
   { const L = lineSay(); if (L) return L; }
   if (v && !dietroP() && !arm.on && tree && tree.cut && tree.cut.cutIn > 0 && Math.abs(tree.cut.z - rig.z) < 0.012) return 'Taglio di abbattimento: riprendilo fino alla cerniera, ' + decimal(200 * rad * HINGE) + ' cm';
-  if (v && dietroP() && oper.on && !arm.on) return 'Tacca fatta: LATO, poi Dietro la tacca';
-  if (v) { const d = sideDir(); return v.d[0] * d[0] + v.d[1] * d[1] < -0.7 ? Math.abs(zTarget - v.h - 0.02) < 0.012 && Math.abs(incTarget) < 0.05 ? 'Altezza giusta: taglia fino alla cerniera, ' + decimal(200 * rad * HINGE) + ' cm' : 'Dietro la tacca: ALTEZZA 2 cm sopra il fondo, poi taglia fino alla cerniera' : 'Tacca fatta: porta LATO dalla parte opposta e INCLINA in piano per il taglio di abbattimento'; }
+  if (v && dietroP() && oper.on && !arm.on) return 'Tacca fatta: tocca LATO, Vai dietro';
+  if (v) { const d = sideDir(); return v.d[0] * d[0] + v.d[1] * d[1] < -0.7 ? Math.abs(zTarget - v.h - 0.02) < 0.012 && Math.abs(incTarget) < 0.05 ? 'Altezza giusta: taglia fino alla cerniera, ' + decimal(200 * rad * HINGE) + ' cm' : 'Dietro la tacca: ALTEZZA 2 cm sopra il fondo, poi taglia fino alla cerniera' : 'Tacca fatta: tocca LATO per passare di l\u00E0 e INCLINA in piano per il taglio di abbattimento'; }
   { const N = wedgeHeld(); if (N && N.F <= KNOCK) return 'Il cuneo \u00E8 attaccato per poco: trascinalo fuori col dito o tocca Togli il cuneo'; }
   if (b && rad - pivotT > rad * NOTCH) return Math.abs(incTarget) > 0.5 ? 'Ora il taglio inclinato: scendi finch\u00E9 incontra quello in piano' : 'Taglio in piano fatto: porta INCLINA a 60\u00B0 per chiudere la tacca';
   return null;
@@ -5024,7 +5070,7 @@ function lineState() {
     const k = v.d[0] * d[0] + v.d[1] * d[1]; if (k > 0.7) return { c: 'verde', say: null }; // si allarga la tacca
     // abbattimento: in piano, dalla parte opposta, poco sopra il fondo della tacca
     const up = rig.z - v.h, off = Math.acos(clamp2(-k, -1, 1)) * DEG, a = up > 0.0095 && up < 0.0505 ? 0 : up > -0.0005 && up < 0.08 ? 1 : 2, b = off < 6 ? 0 : off < 15 ? 1 : 2, c = flat ? 0 : ph < 10 * RADI ? 1 : 2, q = Math.max(a, b, c);
-    const say = !q ? null : c === q ? 'riporta INCLINA in piano per l\u2019abbattimento' : b === q ? 'porta LATO dalla parte opposta, mancano ' + Math.round(off) + '\u00B0' : up < 0.02 ? 'alza di ' + cmOf(0.02 - up) + ', sopra il fondo della tacca' : 'abbassa di ' + cmOf(up - 0.02) + ', verso il fondo della tacca';
+    const say = !q ? null : c === q ? 'riporta INCLINA in piano per l\u2019abbattimento' : b === q ? 'tocca LATO per passare di l\u00E0, mancano ' + Math.round(off) + '\u00B0' : up < 0.02 ? 'alza di ' + cmOf(0.02 - up) + ', sopra il fondo della tacca' : 'abbassa di ' + cmOf(up - 0.02) + ', verso il fondo della tacca';
     return { c: W[q], say, stop: b < 2 ? [d[0], d[1], -v.t0 + 2 * rad * HINGE] : null };
   }
   const F = flatHere(d), deep = rad * (1 - 2 * NOTCH);
@@ -5036,7 +5082,7 @@ function lineState() {
   // lo < 0: il taglio in piano finisce prima dell'incontro (il cuneo resta attaccato); hi > 0: va oltre (indebolisce la cerniera)
   const m = lo > -0.004 && hi < 0.010 ? 0 : lo > -0.020 && hi < 0.025 ? 1 : 2, a = ph > 38 * RADI ? 0 : ph > 24 * RADI ? 1 : 2, q = Math.max(m, a), rise = Math.sign(E[8]) * l / Math.abs(E[8]) * Math.sign(E[6] * d[0] + E[7] * d[1]);
   const dz = (F.f.t1 * co - t) * rise; // quanto spostare la barra in altezza perché l'incontro cada sul fondo
-  const say = !q ? null : m === q ? (twist > 5 ? 'porta LATO a ' + Math.round((Math.atan2(-g[0], g[1]) * DEG + 360) % 360) + '\u00B0, come il taglio in piano' : (dz > 0 ? 'alza' : 'abbassa') + ' di ' + cmOf(dz) + ' e i due tagli si incontrano') : 'tacca troppo stretta, inclina almeno a 40\u00B0';
+  const say = !q ? null : m === q ? (twist > 5 ? 'porta ATTORNO a ' + Math.round((Math.atan2(-g[0], g[1]) * DEG + 360) % 360) + '\u00B0, come il taglio in piano' : (dz > 0 ? 'alza' : 'abbassa') + ' di ' + cmOf(dz) + ' e i due tagli si incontrano') : 'tacca troppo stretta, inclina almeno a 40\u00B0';
   return { c: W[q], say, clip: [F.c.z, Math.sign(-rise) || 1], miss: e0, stop: [g[0], g[1], F.f.t1] };
 }
 const lineUi = () => { $('#lineOn').textContent = cutLine.on ? 'S\u00EC' : 'No'; $('#lineOn').classList.toggle('on', cutLine.on); };
@@ -5577,9 +5623,10 @@ function step(now) {
   if (sra) { sraFrame(dt, now); return; }
   // tastiera: W/S su e giù, A/D indietro e avanti, Q/E (o frecce su/giù) punta su e giù, Z/X (o frecce) lungo il tronco
   // mentre si cammina nel bosco i comandi non muovono la motosega
-  const kx = woodOn ? 0 : keyAxis('D', 'A'), ky = woodOn ? 0 : keyAxis('W', 'S');
-  const ta = woodOn ? 0 : clamp2(keyAxis('Q', 'E') + Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown')), -1, 1);
-  const tz = woodOn ? 0 : clamp2(keyAxis('X', 'Z') + Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft')), -1, 1);
+  // (nemmeno mentre la pianta cade e lui si allontana, o è a terra)
+  const via = woodOn || !!uomo || !!flee && cade(), kx = via ? 0 : keyAxis('D', 'A'), ky = via ? 0 : keyAxis('W', 'S');
+  const ta = via ? 0 : clamp2(keyAxis('Q', 'E') + Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown')), -1, 1);
+  const tz = via ? 0 : clamp2(keyAxis('X', 'Z') + Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft')), -1, 1);
   // oltre il mezzo giro l'angolo della barra riparte dall'altra parte
   if (LOG.vertical && Math.abs(rig.a - LOG.psi) > Math.PI + 0.02 && !rig.inLog()) {
     const w = 2 * Math.PI * Math.sign(rig.a - LOG.psi);
@@ -5602,9 +5649,9 @@ function step(now) {
   if (flee) {
     const use = sticks.stickL.id != null || sticks.stickR.id != null || kx || ky || ta || tz, set = [zTarget, psiTarget].join();
     if (!use) flee.free = true; if (flee.set == null) flee.set = set;
-    if (use && flee.free || set !== flee.set) camWant = false;
+    if (use && flee.free || set !== flee.set) tornaCeppo();
   }
-  const L = woodOn ? NOSTICK : sticks.stickL, R = woodOn ? NOSTICK : sticks.stickR, held2 = L.id != null || fingerHeld(), tilt = R.id == null ? finger.tilt
+  const L = via ? NOSTICK : sticks.stickL, R = via ? NOSTICK : sticks.stickR, held2 = L.id != null || fingerHeld(), tilt = R.id == null ? finger.tilt
     // pianta: destra gira la punta a destra (come la si vede); in piano, girarla a destra vuol dire abbassare l'angolo
     : LOG.vertical ? curve(R.x) * turnSign() : curve(R.y);
   // giroscopio (se attivo): il telefono inclinato in avanti o indietro dà l'inclinazione voluta della barra; il
@@ -5892,7 +5939,7 @@ function step(now) {
   else if (doneMsg && slot && slot.sep) status(doneMsg);
   else if (hintHold > 0) hintHold -= dt;
   else if (LOG.vertical && nextHint()) status(nextHint());
-  else status(LOG.vertical ? 'Joystick sinistro: su avanti, gi\u00F9 indietro, destra e sinistra di lato \u00B7 destro: gira la punta \u00B7 LATO: giri attorno al fusto \u00B7 trascina l\u2019immagine: visuale' : 'Joystick sinistro: muovi e dai gas \u00B7 destro: inclina \u00B7 trascina l\u2019immagine: visuale');
+  else status(LOG.vertical ? 'Joystick sinistro: su avanti, gi\u00F9 indietro, destra e sinistra di lato \u00B7 destro: gira la punta \u00B7 LATO: passi dall\u2019altra parte \u00B7 trascina l\u2019immagine: visuale' : 'Joystick sinistro: muovi e dai gas \u00B7 destro: inclina \u00B7 trascina l\u2019immagine: visuale');
   hintTick(dt, rig.contact || rig.touch || (hintHold <= 0 && !!treeStop()));
   hudT += dt;
   if (hudT > 0.1) {
@@ -6049,7 +6096,9 @@ function step(now) {
     const cp = new THREE.Vector3(-d[0] * back - d[1] * sd * side, 2.2, d[1] * back - d[0] * sd * side);
     const look = new THREE.Vector3(e[0] * p[0], Math.max(p[1] * 0.75, 0.6) + (port ? 4 : 5) * camHigh, -e[1] * p[0]);
     if (camSpot) { cp.copy(camSpot.cp); look.copy(camSpot.look); } // verricello
-    camera.position.lerp(cp, k);
+    if (uomo) { const q = smo(clamp2((uomo.t - 0.35) / 1.3, 0, 1)), a = oper.H.Pelvis, w = uomo.lato; cp.lerp(fV[0].set(a.x + w.x * 2.6 - w.z * 1.1, 1.75, a.z + w.z * 2.6 + w.x * 1.1), q); look.lerp(fV[1].set(a.x, 0.25, a.z), q); }
+    if (cadV.y || cadV.p || cadV.z !== 1) { const v = fV[0].subVectors(cp, look), l = v.length() * cadV.z, h = Math.atan2(v.x, v.z) + cadV.y, e = clamp2(Math.asin(clamp2(v.y / (v.length() || 1), -1, 1)) + cadV.p, -0.35, 1.45); cp.set(Math.sin(h) * Math.cos(e), Math.sin(e), Math.cos(h) * Math.cos(e)).multiplyScalar(l).add(look); cp.y = Math.max(0.25, cp.y); }
+    camera.position.lerp(cp, k); if (shake > 0.01) { shake *= Math.exp(-dt * 4.5); camera.position.x += 0.12 * shake * (Math.random() - 0.5); camera.position.y += 0.12 * shake * (Math.random() - 0.5); }
     camera.lookAt(center.lerp(look, k));
   }
   woodCam(dt, center);

@@ -489,6 +489,28 @@ export class Operatore {
     this.fade(dt, env);
   }
 
+  // Corpo abbandonato (colpito.js): S(k) dà dove sono le giunture. Le ossa tengono la loro lunghezza, contano le direzioni
+  disteso(S, dt, env) {
+    if (!this.ready) return; this.group.visible = this.on; if (!this.on) return; const H = this.H, R = this.R, H0 = this.H0, d = (a, b) => new V().subVectors(S(b), S(a)), d0 = (a, b) => new V().subVectors(H0[b], H0[a]), da = (a, b, a0, b0) => frameQ(a, b, new Q()).multiply(frameQ(a0, b0, new Q()).invert()), next = (a, b, q) => H[b].copy(H0[b]).sub(H0[a]).applyQuaternion(q).add(H[a]); this.dt = dt; this.time += dt;
+    R.Pelvis.copy(da(d('anR', 'anL'), d('pel', 'che'), d0('R Thigh', 'L Thigh'), d0('Pelvis', 'Spine2'))); R.Spine2.copy(da(d('spR', 'spL'), d('che', 'nec'), d0('R UpperArm', 'L UpperArm'), d0('Spine2', 'Neck'))); R.Spine.copy(R.Pelvis).slerp(R.Spine2, 0.3); R.Spine1.copy(R.Pelvis).slerp(R.Spine2, 0.66);
+    H.Pelvis.copy(S('pel')); next('Pelvis', 'Spine', R.Pelvis); next('Spine', 'Spine1', R.Spine); next('Spine1', 'Spine2', R.Spine1); next('Spine2', 'Neck', R.Spine2);
+    R.Head.copy(da(d('nec', 'tes'), d('spR', 'spL'), d0('Neck', 'Head'), d0('R UpperArm', 'L UpperArm'))); R.Neck.copy(R.Spine2).slerp(R.Head, 0.5); H.Head.copy(H0.Head).sub(H0.Neck).applyQuaternion(R.Neck).add(H.Neck);
+    const front = new V(0, 0, 1).applyQuaternion(R.Spine2), lat0 = new V(1, 0, 0); this.wrist = {}; this.wq = {};
+    if (this.mesh.guantoR2) { this.mesh.guantoR2.visible = true; this.mesh.guantoR.visible = false; } for (const k of ['open', 'openR']) this.u[k].value += (0.45 - this.u[k].value) * Math.min(1, dt * 8); this.u.unc.value = 0;
+    for (const s of 'LR') {
+      const r = this.rest[s], g = s === 'R' ? this.rest.R2 : r; next('Spine2', s + ' Clavicle', R.Spine2); R[s + ' Clavicle'].copy(R.Spine2); const A = H[s + ' UpperArm'].copy(H0[s + ' UpperArm']).sub(H0[s + ' Clavicle']).applyQuaternion(R.Spine2).add(H[s + ' Clavicle']), a = d('sp' + s, 'go' + s).setLength(this.La), f = d('go' + s, 'po' + s).setLength(this.Lb), E = H[s + ' Forearm'].copy(A).add(a), W = this.wrist[s] = E.clone().add(f), h = new V().crossVectors(a, f); if (h.length() < 0.004) h.copy(front).cross(a).negate();
+      R[s + ' UpperArm'].multiplyQuaternions(frameQ(a, h, _q), r.up); R[s + ' Forearm'].multiplyQuaternions(frameQ(f, h, _q), r.fo); f.normalize(); H[s + ' ForeTwist'].copy(E); R[s + ' ForeTwist'].copy(R[s + ' Forearm']);
+      // mano dritta con l'avambraccio
+      const y = f.clone().negate(), z = front.clone().multiplyScalar(-r.sg).addScaledVector(y, r.sg * front.dot(y)); if (z.length() < 0.05) z.copy(h); z.normalize(); const q = new Q().setFromRotationMatrix(_m.makeBasis(new V().crossVectors(y, z), y, z)), lat = new V(0, 0, -r.sg).applyQuaternion(q); lat.addScaledVector(f, -lat.dot(f)).normalize(); this.wq[s] = q;
+      const e = q.clone().multiply(new Q().copy(g.Rh).invert()); this.bones[IB[s + ' Hand']].matrixWorld.compose(g.W.clone().applyQuaternion(e).negate().add(W), e, one); const qc = frameQ(f, lat, new Q()).multiply(g.cu); this.bones[IB[s + ' Fore']].matrixWorld.compose(g.bW.clone().applyQuaternion(qc).negate().add(W), qc, one);
+      // gamba
+      const T = H[s + ' Thigh'].copy(H0[s + ' Thigh']).sub(H0.Pelvis).applyQuaternion(R.Pelvis).add(H.Pelvis), a1 = d('an' + s, 'gi' + s).setLength(this.Lc), c1 = d('gi' + s, 'ca' + s).setLength(this.Ld), K = H[s + ' Calf'].copy(T).add(a1), F = H[s + ' Foot'].copy(K).add(c1), m0 = new V().crossVectors(d0(s + ' Thigh', s + ' Calf'), d0(s + ' Calf', s + ' Foot')), h1 = new V().crossVectors(a1, c1); if (h1.length() < 0.006) h1.copy(m0).normalize().applyQuaternion(R.Pelvis);
+      R[s + ' Thigh'].multiplyQuaternions(frameQ(a1, h1, _q), r.th); R[s + ' Calf'].multiplyQuaternions(frameQ(c1, h1, _q), r.ca); R[s + ' Foot'].copy(da(d('ca' + s, 'pt' + s), h1, d0(s + ' Foot', s + ' Toe0'), m0)); R[s + ' Toe0'].copy(R[s + ' Foot']); H[s + ' Toe0'].copy(H0[s + ' Toe0']).sub(H0[s + ' Foot']).applyQuaternion(R[s + ' Foot']).add(F);
+    }
+    for (const k of B) { if (/Hand|Fore$/.test(k)) continue; const q = R[k], c = k === 'Head' ? TESTA : 1; this.bones[IB[k]].matrixWorld.compose(_a.copy(H0[k]).multiplyScalar(c).applyQuaternion(q).negate().add(H[k]), q, _b.set(c, c, c)); }
+    this.dirs = {}; this.fade(dt, env);
+  }
+
   // Un punto dello scheletro (dell'ultimo fotogramma) portato dove sarà in quello che si sta preparando: con la postura scritta P, o
   // senza (null) secondo la velocità del corpo
   avanti(v, P, dt) {

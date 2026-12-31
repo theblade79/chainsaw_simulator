@@ -56,7 +56,7 @@ export class Prove {
   go() { if (this.st !== 'brief') return; this.close(); this.st = 'via'; this.t = 0; if (this.free) this.aim(true); }
   // si può ancora prendere la mira? Prima di aver tagliato
   get free() { return this.on && !this.x.tree() && !this.x.rig().cuts.length && !this.x.rig().voids.length; }
-  aim(on) { if (on === !!this.mir || on && !this.free) return; this.mir = on; this.x.panels(); document.body.classList.toggle('mira', on); if (!on) this.x.say(Math.abs(this.off(this.dir())) < 2 ? 'Mira presa: adesso la tacca, da questa parte' : 'Adesso la tacca, da questa parte · LATO per tornare alla mira', 5); }
+  aim(on) { if (on === !!this.mir || on && !this.free) return; this.mir = on; this.x.panels(); document.body.classList.toggle('mira', on); if (!on) this.x.say(Math.abs(this.off(this.dir())) < 2 ? 'Mira presa: adesso la tacca, da questa parte' : 'Adesso la tacca, da questa parte · ATTORNO per tornare alla mira', 5); }
   again() { if (this.p) this.start(this.p.id); }
   // torna al simulatore normale; la pianta resta com'è
   leave() { if (!this.p || this.caricando) return; this.p = null; this.st = null; this.g.visible = false; this.close(); document.body.classList.remove('prova'); $('#provaB').hidden = true; $('#pvTag').hidden = true; this.x.left(); }
@@ -88,7 +88,7 @@ export class Prove {
   // di quanti gradi il verso d è fuori dal paletto: positivo a destra
   off(d) { return wr(-(Math.atan2(-d[0], d[1]) / RD - this.a)); }
   dir() { const v = this.x.notch(); return v ? v.d : this.mir ? dirOf(this.x.psi() / RD) : this.x.dir(); }
-  hint() { if (!this.on || this.x.rig().cuts.length) return null; const e = this.off(this.dir()), a = Math.abs(e); return this.mir ? 'Trascina l’immagine e porta la riga sul paletto · piano per la mira fine' : a < 2 ? 'Sei in mira: adesso la tacca, da questa parte' : 'Tocca LATO e porta la riga sul paletto'; }
+  hint() { if (!this.on || this.x.rig().cuts.length) return null; const e = this.off(this.dir()), a = Math.abs(e); return this.mir ? 'Trascina l’immagine e porta la riga sul paletto · piano per la mira fine' : a < 2 ? 'Sei in mira: adesso la tacca, da questa parte' : 'Tocca ATTORNO e porta la riga sul paletto'; }
   // dietro la pianta, all'altezza degli occhi, con un obiettivo lungo verso il paletto
   view() { if (!this.mir) return null; const port = this.x.port(), C = this.at(port ? -7.6 : -6, port ? 1.35 : 1.5, port ? 2.6 : 2.1), c = this.at(8, 0.35, port ? 0.6 : 0.5), q = C.clone().sub(c), l = q.length(); return { c, yaw: Math.atan2(q.x, q.z), pitch: Math.asin(q.y / l), dist: l, lens: port ? 1.75 : 1.5 }; }
 
@@ -143,7 +143,7 @@ export class Prove {
   // un consiglio solo: sulla cosa che è costata di più
   tip(R, q, s, D) {
     const w = R.map((r) => [r.m ? r.m - r.p : -r.p, r.n]).sort((a, b) => b[0] - a[0])[0]; if (w[0] < 25) return 'Ottimo lavoro: poco da migliorare.'; const v = s && s.v, a = v ? v.off : 0, f = q.fall - a;
-    if (w[1] === 'Precisione') return !v ? 'Senza tacca la pianta va dove pende: la tacca decide la direzione.' : s.blind ? 'Hai tagliato anche la cerniera: senza quella niente guida la pianta.' : Math.abs(a) > Math.abs(f) ? 'La tacca guardava ' + it(Math.abs(a), 1) + '° ' + (a > 0 ? 'a destra' : 'a sinistra') + ' del paletto: prendi la mira con LATO, ogni grado vale 26 cm.' : 'La tacca era giusta, ma cadendo è scappata di ' + it(Math.abs(f), 1) + '° ' + (f > 0 ? 'a destra' : 'a sinistra') + ': lascia la cerniera intera e più spessa dalla parte opposta.';
+    if (w[1] === 'Precisione') return !v ? 'Senza tacca la pianta va dove pende: la tacca decide la direzione.' : s.blind ? 'Hai tagliato anche la cerniera: senza quella niente guida la pianta.' : Math.abs(a) > Math.abs(f) ? 'La tacca guardava ' + it(Math.abs(a), 1) + '° ' + (a > 0 ? 'a destra' : 'a sinistra') + ' del paletto: prendi la mira con ATTORNO, ogni grado vale 26 cm.' : 'La tacca era giusta, ma cadendo è scappata di ' + it(Math.abs(f), 1) + '° ' + (f > 0 ? 'a destra' : 'a sinistra') + ': lascia la cerniera intera e più spessa dalla parte opposta.';
     if (w[1] === 'Cerniera') { const c = s.cern; return c[1] < 0.002 ? 'Fermati prima: la cerniera va lasciata, circa un decimo del diametro.' : c[1] - c[0] > 0.012 ? 'La cerniera era storta: da una parte ' + it(c[0] * 100, 1) + ' cm, dall’altra ' + it(c[1] * 100, 1) + '. Tieni la barra parallela al fondo della tacca.' : 'Cerniera ' + (c[1] > 0.00106 * 10 * D ? 'troppo spessa' : 'troppo sottile') + ': con ' + D + ' cm di diametro va fra ' + it(0.076 * D, 1) + ' e ' + it(0.106 * D, 1) + ' cm.'; }
     return { 'Gradino': 'Dietro taglia da 2 a 3,5 cm più in alto del fondo della tacca.', 'Tempo': 'Hai superato il tempo: con la pratica i tagli vengono da soli.', 'Tacca, apertura': 'Tacca troppo chiusa: aprila almeno a 45°, altrimenti la cerniera si strappa a metà caduta.', 'Tacca, profondità': 'La tacca va profonda fra 1/5 e 1/3 del diametro.', 'Contraccolpo': 'Tieni il quarto superiore del puntale lontano dal legno.', 'Barra stretta': 'Metti un cuneo prima che la pianta si sieda sul taglio.', 'Impigliata': 'Fuori mira le vicine la fermano: la via libera è solo verso il paletto.', 'Vicine sradicate': 'Fuori mira la pianta butta giù le vicine: la via libera è solo verso il paletto.', 'Verricello': 'Verricello e carrucola vanno fuori da dove arriva la cima.' }[w[1]] || '';
   }
