@@ -39,7 +39,7 @@ export function legnoU({ k, name, r, ring, rel, inner, tilt = false, chipTint, a
     legT: load(tilt ? 'tex/taglio_fianco.jpg' : 'tex/taglio_testa.jpg'), sezT: load(`tex/${name}_sez.jpg`, true, THREE.ClampToEdgeWrapping), corT: cor, ...chips(), vnT: { value: noiseTile() },
     corK: { value: new THREE.Vector4(Math.max(1, Math.round(2 * Math.PI * r / (s[0] * T))), 1 - ring / r, 1 + 0.25 * rel / r, 1 / TILE) },
     corTint: { value: corTint(c, s) }, trTint: { value: chipTint || new THREE.Color(1, 1, 1) },
-    dirA: { value: a }, sem: { value: 0 }, pesi: PESI, ...contornoU(), sezR: { value: new THREE.Vector4(1, 0, 0, 0) }
+    dirA: { value: a }, eta: { value: 1 }, sem: { value: 0 }, pesi: PESI, ...contornoU(), sezR: { value: new THREE.Vector4(1, 0, 0, 0) }
   };
 }
 // il legno segato è ruvido e poroso: il cielo ci si riflette appena
@@ -49,7 +49,7 @@ export const LEGNO_VERT = 'vUp = normalize(mat3(modelMatrix) * objectNormal).y;'
 export const LEGNO_GLSL = `
 uniform sampler2D legT, sezT, corT, trC, trN, trR; uniform sampler2D ctrT; uniform vec4 corK, shp, pesi, sezR, nk[6]; uniform vec2 nf[6]; uniform int nN; uniform vec3 corTint, trTint; uniform float shA, dirA, sem; varying float vUp;
 #ifdef VECCHIO
-varying float vLato;
+varying float vLato; uniform float eta; // eta: 1 tagliata da mesi, 0 appena tagliata
 #endif
 ${VN_GLSL}
 // righe della catena con la barra nel verso i · 7,5°: pendenza nel piano del taglio e tinta (0 = media)
@@ -127,11 +127,11 @@ export const LEGNO_MAIN = `
     {
       float sv = fract(sem + (vLato > 0.0 ? 0.37 : 0.0));
       float g = dot(wood, vec3(0.3, 0.55, 0.15)), mc = vn2(vH * 26.0 + sv * 31.0) * 0.6 + vn2(vH * 70.0 + sv * 17.0) * 0.4;
-      wood = mix(wood, g * vec3(1.05, 1.0, 0.90), 0.42) * mix(0.62, 0.86, smoothstep(0.2, 0.75, mc));
+      wood = mix(wood, mix(wood, g * vec3(1.05, 1.0, 0.90), 0.42) * mix(0.62, 0.86, smoothstep(0.2, 0.75, mc)), eta);
       for (int i = 0; i < 6; i++) {
         float h = fract(sin(float(i) * 12.9898 + sv * 78.233) * 43758.5453), h2 = fract(h * 97.31), a0 = 6.2831853 * h, d = th - a0 - (vn2(vec2(rr * 90.0, float(i) * 7.0 + sv * 50.0)) - 0.5) * 0.10; d -= 6.2831853 * floor(d / 6.2831853 + 0.5);
         float q0 = 0.25 + 0.5 * h2, w = (0.0006 + 0.0013 * h2) * min(1.0, rad / 0.10) * pow(clamp((tt - q0) / (corK.y - q0), 0.0, 1.0), 1.2) * step(tt, corK.y);
-        wood *= 1.0 - 0.85 * smoothstep(w + ap, max(w - ap, 0.0), abs(d) * rr) * step(q0, tt) * min(1.0, w / max(ap, 1e-6));
+        w *= 0.35 + 0.65 * eta; wood *= 1.0 - 0.85 * smoothstep(w + ap, max(w - ap, 0.0), abs(d) * rr) * step(q0, tt) * min(1.0, w / max(ap, 1e-6));
       }
     }
 #endif
