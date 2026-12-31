@@ -270,6 +270,10 @@ export function planeBasis(psi, phi) {
   return [c * c * k + cf, c * s * k, -s * sf, c * s * k, s * s * k + cf, c * sf, s * sf, -c * sf, cf];
 }
 const FLAT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+// Motosega rovesciata: phi oltre 90° è lo stesso piano di phi - 180° con la motosega girata di mezzo giro attorno alla barra (nel taglio inclinato fatto dal capo opposto
+// la si tiene quasi diritta, come un taglio dall'alto, non a testa in giù). I tagli stanno sempre nel verso normale; questa matrice porta dalle coordinate
+// della motosega (R) a quelle del taglio (S)
+const mappa = (S, R) => [S[0] * R[0] + S[1] * R[1] + S[2] * R[2], S[0] * R[3] + S[1] * R[4] + S[2] * R[5], S[3] * R[0] + S[4] * R[1] + S[5] * R[2], S[3] * R[3] + S[4] * R[4] + S[5] * R[5]];
 // quanto sporge il punto dal piano (m, lungo la normale)
 const over = (P, x, y, z) => P[0] * x + P[1] * y + P[2] * z - P[3];
 export const inVoid = (v, x, y, z) => over(v.A, x, y, z) > 0 && over(v.B, x, y, z) < 0;
@@ -281,6 +285,8 @@ export const inVoid = (v, x, y, z) => over(v.A, x, y, z) > 0 && over(v.B, x, y, 
 // rumore liscio a una dimensione, fra -1 e 1
 const h1 = (i, s) => { const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return 2 * (v - Math.floor(v)) - 1; };
 const noise1 = (x, s) => { const i = Math.floor(x), f = x - i, k = f * f * (3 - 2 * f); return h1(i, s) * (1 - k) + h1(i + 1, s) * k; };
+// prove: scarto fissato [all'inizio, in fondo (m), di sbieco (rad)] invece che a caso
+export const SCARTO = { forza: null };
 export class Slot {
   constructor(rig, z) {
     const N = rig.N, G = rig.G, hc = rig.hc;
@@ -305,6 +311,8 @@ export class Slot {
     this.cutIn = 0;
     this.p = 0;
     this.sep = false; this.lati = 0;
+    // ripreso dall'altra parte (vedi sfasa): piano del secondo taglio e, cella per cella, chi l'ha fatta (1 il primo, 2 il secondo, 3 tutti e due)
+    this.due = this.sec = null; this.da = 0;
     this.torn = 0;
     this.ver = 1;
     this.lig = null;
@@ -350,13 +358,34 @@ export class Slot {
     const k = this.index(x, y);
     return k >= 0 && this.inside[k] === 1 && this.cut[k] === 0;
   }
+  // Scarto fra i due tagli. Chi riprende il taglio dall'altra parte infila la punta nel solco vecchio, che la guida ma le lascia gioco: la barra è spessa
+  // 4-5 mm e il solco 7-10, quindi su 30-40 cm di punta infilata può stare di sbieco fino a ~0,8 gradi; scendendo a tenere il piano è solo l'occhio di
+  // chi taglia, che sbaglia di circa un grado. Così all'inizio i due tagli quasi combaciano e in fondo sono sfasati di qualche millimetro: sulla faccia
+  // resta il gradino che si vede sui tronchi tagliati dai due lati. u: verso della barra (da chi taglia verso il legno), v: verso in cui si taglia
+  sfasa(u, v, R, gioco, kh) {
+    const { N, G, hc, inside, cut } = this, f = SCARTO.forza, rnd = Math.random, seg = () => rnd() < 0.5 ? -1 : 1; let j = 1e9, d1 = 1e9, d2 = -1e9;
+    this.sec = new Uint8Array(N * N);
+    for (let k = 0; k < N * N; k++) {
+      if (cut[k] === 1) this.sec[k] = 1; if (!inside[k]) continue; const x = -G + ((k % N) + 0.5) * hc, y = -G + (Math.floor(k / N) + 0.5) * hc, t = x * v[0] + y * v[1];
+      if (cut[k]) j = Math.min(j, x * u[0] + y * u[1]); d1 = Math.min(d1, t); d2 = Math.max(d2, t);
+    }
+    // e: scarto in fondo dove i due tagli si incontrano; a: di sbieco lungo la barra
+    const L = Math.max(0.05, j + R), H = Math.max(0.1, d2 - d1), e = f ? f[1] : seg() * Math.min(H * 0.019, 0.0035 + 0.007 * rnd()), a = f ? f[2] : seg() * Math.min(0.012, gioco / L) * (0.25 + 0.75 * rnd()), z0 = f ? f[0] : (rnd() - 0.5) * 0.6 * gioco;
+    const b = (e - z0) / H; let S = [z0 + a * j - b * d1, b * v[0] - a * u[0], b * v[1] - a * u[1]];
+    // mai più di un solco e mezzo: oltre, chi taglia se ne accorge e raddrizza
+    const m = Math.abs(S[0]) + R * Math.hypot(S[1], S[2]), q = Math.min(1, 2.9 * kh / m); this.due = S.map((s) => s * q); this.ver++;
+    this.giunto = j; return this.due;
+  }
+  // di quanto la faccia di sotto è più alta o più bassa in (x, y): dove poggia un cuneo
+  alza(x, y) { const k = this.due ? this.index(x, y) : -1, c = k < 0 ? 0 : this.sec[k]; return c === 2 ? this.scarto(x, y) : c === 3 ? Math.min(0, this.scarto(x, y)) : 0; }
+  scarto(x, y) { const D = this.due; return D ? D[0] + D[1] * x + D[2] * y : 0; }
   // toglie le celle coperte dal poligono convesso (coordinate della sezione); restituisce le celle di legno tolte.
   // a: angolo della barra, t: tempo (s). La barra tenuta a mano oscilla di qualche decimo di millimetro mentre avanza: ogni
   // punto tiene la pendenza che c'era quando è passato il dente. Righe parallele alla barra, a ventaglio se la barra gira;
   // dove il taglio si era fermato resta un gradino
-  fill(poly, a = 0, t = 0) {
-    const { N, G, hc } = this;
-    let y0 = 1e9, y1 = -1e9, n = 0, any = false;
+  fill(poly, a = 0, t = 0, chi = 1) {
+    const { N, G, hc, sec } = this;
+    let y0 = 1e9, y1 = -1e9, n = 0, any = false, anyS = false;
     const ad = 1 + Math.round(254 * ((a / Math.PI % 1 + 1) % 1)), ca = Math.cos(a), sa = Math.sin(a);
     if (t - this.at0 > 0.3) this.lip = this.adv;
     const q = this.adv, lip = q - this.lip < 1.4 ? 0.7 : 0, s1 = noise1(q / 6.5, this.sd), s2 = noise1(q / 3.4, this.sd + 40), s3 = noise1(q / 17, this.sd + 71);
@@ -376,6 +405,7 @@ export class Slot {
       const j0 = Math.max(0, Math.ceil((xl + G) / hc - 0.5)), j1 = Math.min(N - 1, Math.floor((xr + G) / hc - 0.5));
       for (let j = j0; j <= j1; j++) {
         const k = i * N + j;
+        if (sec && !(sec[k] & chi)) { sec[k] |= chi; anyS = true; }
         if (this.cut[k]) continue;
         this.cut[k] = 1;
         any = true;
@@ -384,7 +414,7 @@ export class Slot {
         if (this.inside[k]) { this.row[i]--; n++; }
       }
     }
-    if (any) { this.ver++; this.at0 = t; }
+    if (any) { this.ver++; this.at0 = t; } else if (anyS) this.ver++;
     this.cutIn += n;
     this.p = this.area0 ? this.cutIn / this.area0 : 0;
     return n;
@@ -407,8 +437,14 @@ export class Slot {
     const yc = S1 / A;
     return { A: A * hc * hc, I: (S2 / A - yc * yc + hc * hc / 12) * A * hc * hc, yc, top, bot };
   }
+  // il legno rimasto si strappa sul piano del taglio più vicino
+  etichetta() {
+    const { N, inside, cut, sec } = this, Q = []; for (let k = 0; k < cut.length; k++) if (cut[k] === 1 && sec[k]) Q.push(k);
+    for (let q = 0; q < Q.length; q++) { const k = Q[q], j = k % N, c = sec[k] === 3 ? 1 : sec[k]; for (const [d, ok] of [[1, j < N - 1], [-1, j > 0], [N, k + N < cut.length], [-N, k >= N]]) if (ok && !sec[k + d] && inside[k + d] && !cut[k + d]) { sec[k + d] = c; Q.push(k + d); } }
+  }
   // rottura: il legno rimasto si strappa
   tear() {
+    if (this.sec) this.etichetta();
     for (let k = 0; k < this.cut.length; k++) if (this.inside[k] && !this.cut[k]) this.cut[k] = 2;
     this.row.fill(0);
     this.cutIn = this.area0;
@@ -507,7 +543,7 @@ export class Saw {
     this.E = FLAT;
     this.voids = [];
     this.setR(this.r);
-    this.N = LOG.vertical ? Math.min(360, Math.ceil(2 * this.G / 0.0024)) : Math.min(this.r > 0.21 ? 300 : 256, Math.ceil(2 * this.G / 0.0018));
+    this.N = LOG.vertical ? Math.min(this.r > 0.31 ? 480 : 360, Math.ceil(2 * this.G / 0.0024)) : Math.min(this.r > 0.21 ? 300 : 256, Math.ceil(2 * this.G / 0.0018));
     this.hc = 2 * this.G / this.N;
     // posa: ramponi (origine del sistema della motosega) in (x, y) dal centro della sezione, barra inclinata di a
     // ramponi a 4 cm dal tronco, o meno se la barra passa appena dall'altra parte
@@ -545,6 +581,19 @@ export class Saw {
   }
   get p() {
     return this.slot ? this.slot.p : 0;
+  }
+  // da che parte si sta tagliando: 1 quella da cui il taglio è cominciato, 2 l'altra. Per la pianta in piedi solo il taglio di abbattimento
+  lato2(s = this.slot) {
+    if (!s) return 1;
+    if (LOG.vertical) return s.tilted || !this.voids.length || this.voids.some((v) => v.a === s || v.b === s) || Math.cos((LOG.psi || 0) - s.psi) > -0.2 ? 1 : 2;
+    const l = LOG.lato > 0 ? 1 : 2; if (!s.da) s.da = l; return l === s.da ? 1 : 2;
+  }
+  passata(F) {
+    const s = this.slot; if (!s || s.sep) return 1; const chi = this.lato2(s); if (chi === 1 || s.due) return chi; if (!s.cutIn) { s.da = 0; return this.lato2(s); }
+    // tocca il legno per la prima volta dall'altra parte: qui si decide il suo piano
+    if (!this.W.some((w) => this.wood(w.x + w.nx * 1e-3, w.y + w.ny * 1e-3))) return chi; const V = LOG.vertical, u = V ? [Math.cos(this.a), Math.sin(this.a)] : [LOG.lato, 0]; let v = [0, -1];
+    if (V) { let x = 0, y = 0, n = 0; for (let k = 0; k < s.inside.length; k += 3) if (s.inside[k] && !s.cut[k]) { x += (k % s.N) + 0.5; y += Math.floor(k / s.N) + 0.5; n++; } x = x / Math.max(1, n) * s.hc - s.G - this.x; y = y / Math.max(1, n) * s.hc - s.G - this.y; v = [-u[1], u[0]]; if (x * v[0] + y * v[1] < 0) v = [u[1], -u[0]]; }
+    s.sfasa(u, v, this.r, (SAW.kerf - SAW.bar) / 2, SAW.kerf / 2); return chi;
   }
   // Motore, frizione centrifuga e catena. th: acceleratore (0-1); Fc: forza di taglio sulla catena (N).
   // Acceleratore parziale: la farfalla del carburatore fa passare circa th^1,5 della carica (stima); a farfalla chiusa
@@ -738,6 +787,7 @@ export class Saw {
   }
   // c'è legno intero in (x, y) nel piano di taglio corrente?
   wood(x, y) {
+    const T = this.Tm; if (T && this.slot) return this.slot.wood(T[0] * x + T[1] * y, T[2] * x + T[3] * y);
     if (LOG.lato < 0) x = -x;
     if (this.slot) return this.slot.wood(x, y);
     if (this.isGone) return false;
@@ -774,7 +824,7 @@ export class Saw {
       const w = W[i];
       w.con = this.wood(w.x + w.nx * dlt, w.y + w.ny * dlt) || this.wood(w.x, w.y);
       w.act = false; w.h = 1;
-      if (w.con) { n++; if (hard) { const k = this.slot.index(LOG.lato * (w.x + w.nx * dlt), w.y + w.ny * dlt); if (k >= 0) w.h = 1 + kN * hard[k]; } }
+      if (w.con) { n++; if (hard) { const T = this.Tm, X = w.x + w.nx * dlt, Y = w.y + w.ny * dlt, k = T ? this.slot.index(T[0] * X + T[1] * Y, T[2] * X + T[3] * Y) : this.slot.index(LOG.lato * X, Y); if (k >= 0) w.h = 1 + kN * hard[k]; } }
     }
     // Eulero implicito: (M/dt + smorzamento + rigidezza·dt + legno) q = M/dt q_prima + forze delle mani
     // massa col baricentro fuori dai ramponi (c nel piano di taglio): [M 0 -M cy; 0 M M cx; -M cy M cx I]
@@ -964,7 +1014,7 @@ export class Saw {
   // tornando in piano il bordo di sotto della barra si riavvicina al fusto: se lo toccherebbe si scosta di lato quel tanto che basta
   scosta() {
     let q = 1e9; for (const w of this.W) q = Math.min(q, this.radial(w.x, w.y)); const d = this.r * 1.02 + 0.004 - q; if (!(d > 0)) return;
-    const psi = LOG.psi || 0, t = -this.x * Math.sin(psi) + this.y * Math.cos(psi), m = Math.min(d, 0.06) / Math.cos(this.phi) * (t < 0 ? -1 : 1), dx = -Math.sin(psi) * m, dy = Math.cos(psi) * m; if (Math.abs(t) < 0.4 * this.r) return;
+    const psi = LOG.psi || 0, t = -this.x * Math.sin(psi) + this.y * Math.cos(psi), m = Math.min(d, 0.06) / Math.abs(Math.cos(this.phi)) * (t < 0 ? -1 : 1), dx = -Math.sin(psi) * m, dy = Math.cos(psi) * m; if (Math.abs(t) < 0.4 * this.r) return;
     this.x += dx; this.y += dy; if (this.A) { this.A[0] += dx; this.A[1] += dy; } const g = this.giro || (this.giro = [0, 0]); g[0] += dx; g[1] += dy;
   }
   tick(dt, u) {
@@ -991,12 +1041,13 @@ export class Saw {
         [this.z, this.vz] = verso(this.z, u.zT, this.vz || 0, armsZ(u.bra, u.zT - this.z, Zv), Za, dt);
       }
     } else this.vz = 0;
-    const En = this.E;
-    this.slot = this.cuts.find((c) => Math.abs(c.z - this.z) < 3 * KH && (!LOG.vertical || Math.abs(c.E[6] - En[6]) + Math.abs(c.E[7] - En[7]) < 0.03)) || null;
+    const En = this.E, sn = En[8] < 0 ? -1 : 1;
+    this.slot = this.cuts.find((c) => Math.abs(c.z - this.z) < 3 * KH && (!LOG.vertical || Math.abs(c.E[6] - sn * En[6]) + Math.abs(c.E[7] - sn * En[7]) < 0.03)) || null;
     if (this.slot && !this.zBlocked && Math.abs(u.zT - this.slot.z) < 3 * KH) {
       this.z = this.slot.z;
-      if (this.phi && Math.abs((u.phi || 0) - this.phi) < 0.02) { this.E = this.slot.E; this.phi = this.slot.phi; }
+      if (this.phi && Math.abs((u.phi || 0) - this.phi) < 0.02) { if (sn > 0) { this.E = this.slot.E; if (this.slot.phi * this.phi > 0) this.phi = this.slot.phi; } } // (preso dal capo opposto lo stesso piano ha l'inclinazione col segno contrario)
     }
+    this.Tm = sn < 0 && this.slot ? mappa(this.slot.E, this.E) : null;
     this.isGone = !this.phi && (this.z <= LOG.start || this.z >= LOG.end || this.gone.some(([a, b]) => this.z > a && this.z < b));
     // senza legno da tagliare qui (appoggio troppo vicino) la barra non entra: il legno fa da ostacolo
     this.nearSupport = !this.farFromSupports();
@@ -1328,11 +1379,11 @@ export class Saw {
     let removed = 0;
     if (run && !this.isGone && (this.phi || (this.z < LOG.end - 0.005 && this.z > LOG.start + 0.005))) {
       if (!this.slot && this.cutsWood(F) && this.cuts.reduce((n, c) => n + (LOG.rAt && c.sep ? 0 : 1), 0) < (LOG.rAt ? 14 : 16)) {
-        this.slot = new Slot(this, this.z);
+        if (sn < 0) { const E = this.E, f = this.phi; this.phi = f - Math.PI; this.E = planeBasis(LOG.psi || 0, this.phi); this.slot = new Slot(this, this.z); this.phi = f; this.E = E; this.Tm = mappa(this.slot.E, E); } else this.slot = new Slot(this, this.z);
         this.cuts.push(this.slot);
         this.cuts.sort((a, b) => a.z - b.z);
       }
-      if (this.slot && !this.slot.sep) removed = LOG.lato < 0 ? this.slot.fill(this.poly(F).map(([x, y]) => [-x, y]), Math.PI - this.a, this.clk = (this.clk || 0) + dt) : this.slot.fill(this.poly(F), this.a, this.clk = (this.clk || 0) + dt);
+      const Tm = this.Tm, chi = this.passata(F); if (this.slot && !this.slot.sep) removed = Tm ? this.slot.fill(this.poly(F).map(([x, y]) => [Tm[0] * x + Tm[1] * y, Tm[2] * x + Tm[3] * y]), Math.atan2(Tm[2] * Math.cos(this.a) + Tm[3] * Math.sin(this.a), Tm[0] * Math.cos(this.a) + Tm[1] * Math.sin(this.a)), this.clk = (this.clk || 0) + dt, chi) : LOG.lato < 0 ? this.slot.fill(this.poly(F).map(([x, y]) => [-x, y]), Math.PI - this.a, this.clk = (this.clk || 0) + dt, chi) : this.slot.fill(this.poly(F), this.a, this.clk = (this.clk || 0) + dt, chi);
     }
     // forze di taglio sulla catena e trucioli (volume, spessore, punto in cui la catena esce dal legno)
     let Fc = 0, Fn = 0, vol = 0, vn = 0, dsum = 0, Lsum = 0, Fr = 0;
@@ -1381,9 +1432,10 @@ export class Saw {
         // tronco retto da tutte e due le parti col cuneo in cima al taglio: in alto le facce premono sul cuneo, in basso la striscia rimasta è
         // solo tirata (forza = momento / distanza dal cuneo) e tiene fin quasi all'ultima fibra. Altrimenti si piega da sola
         const sag = !LOG.vertical && M > 0 && slot.wedge && lig.top < -0.6 * this.r;
-        // due tagli dalle due parti non combaciano mai: la striscia fra i due è tirata di sbieco e si piega (3 mm di scarto, stima), quindi cede prima
-        const alta = Math.max(1e-3, lig.top - lig.bot), ecc = sag && slot.lati === 3 ? 1 + 6 * 0.003 / Math.max(5e-4, Math.min(alta, lig.A / alta)) : 1;
-        const sigma = lig.A > 0 ? sag ? ecc * Math.abs(M) / (1.7 * this.r) / lig.A : Math.abs(M) * c / Math.max(lig.I, 1e-18) : Infinity;
+        // due tagli dalle due parti non combaciano mai (vedi sfasa): la striscia fra i due è tirata di sbieco e si piega, quindi cede prima
+        const alta = Math.max(1e-3, lig.top - lig.bot), ecc = sag && slot.lati === 3 ? 1 + 6 * (slot.due ? Math.max(5e-4, Math.abs(slot.scarto(slot.giunto * (slot.da === 1 ? -1 : 1), lig.yc))) : 0.003) / Math.max(5e-4, Math.min(alta, lig.A / alta)) : 1;
+        // leva: momento del cuneo battuto in cima (vedi spezzaFondo in main.js)
+        const sigma = lig.A > 0 ? slot.leva ? slot.leva * Math.max(lig.top - lig.yc, lig.yc - lig.bot) / Math.max(lig.I, 1e-18) : sag ? ecc * Math.abs(M) / (1.7 * this.r) / lig.A : Math.abs(M) * c / Math.max(lig.I, 1e-18) : Infinity;
         // pianta, taglio inclinato: il peso spinge il fusto giù lungo il piano, meno l'attrito (0,4). La striscia rimasta
         // cede di taglio (~1/3 della resistenza a flessione, stima); sotto mezzo cm² si strappa comunque
         const slip = LOG.vertical && slot.tilted && lig.A < Math.max(5e-5, (this.treeW || 0) * (Math.sin(Math.abs(slot.phi)) - 0.4 * Math.cos(slot.phi)) / (this.sp.mor / 3));

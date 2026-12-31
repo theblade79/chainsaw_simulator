@@ -100,6 +100,10 @@ export class TreeFall {
   }
   // spostamento dell'asse del fusto verso la tacca, a distanza l dal taglio
   bend(l) { return this.lean * sweep(this.hb + l); }
+  // braccio dei due cunei messi dal taglio automatico: dietro, o girati di wa (rad) verso chi taglia se poi la barra deve passare in mezzo
+  // quanto possono sollevare al massimo (m): coi fusti grossi se ne mettono altri sopra (Husqvarna: prima uno accanto all'altro, poi uno sull'altro)
+  get wmax() { return this.r > 0.31 ? 0.07 : 0.045; }
+  get lw() { return this.r * Math.cos(this.wa || 0) + this.pivot; }
   // perno: mezzeria della cerniera, alla quota del taglio di abbattimento
   get pivot() { return this.t0 - this.t / 2; }
   get Mp() { return this.sp.sc * this.S2 / 4; }
@@ -137,7 +141,7 @@ export class TreeFall {
   // Colpo d'accetta a v m/s su uno dei due cunei (energia e attrito in cunei.js). room: spazio libero dietro la barra (m), se è ancora nel
   // taglio. Il cuneo sale 1,8 mm ogni cm
   hit(room = 1, v = 5.6) {
-    const lever = this.r + this.pivot, top = Math.min(0.045, room * 0.18 - this.kerf);
+    const lever = this.lw, top = Math.min(this.wmax, room * 0.18 - this.kerf);
     if (!this.wedged) { this.wedged = true; this.wedge = Math.min(0, this.th * lever); }
     const was = this.wedge;
     this.wedge = Math.max(was, Math.min(top, was + alza(this.wedgeN, v)));
@@ -146,7 +150,7 @@ export class TreeFall {
   }
   // appoggi quando la pianta si siede indietro: solco chiuso, barra o cuneo
   prop(dt, bar) {
-    const lever = this.r + this.pivot, C = this.cu; let floor = -this.kerf / lever, on = 'solco';
+    const lever = this.lw, C = this.cu; let floor = -this.kerf / (this.r + this.pivot), on = 'solco';
     if (bar != null && this.pivot - bar > 0.03) { const f = -(this.kerf - this.barT) / (this.pivot - bar); if (f > floor) { floor = f; on = 'barra'; } }
     if (this.wedged && this.wedge / lever > floor) { floor = this.wedge / lever; on = 'cuneo'; }
     const F = C.list.length ? C.floor(this) : null; if (F && F.who && F.th > floor) { floor = F.th; on = 'cunei'; } // messi a mano (cunei.js)
@@ -162,7 +166,7 @@ export class TreeFall {
   sway(dt, bar) {
     const S = this.sw || (this.sw = new Dondolo(this)); if (this.t < 1.5e-3 && !this.strapA) return this.go(); if (this.strapA || this.fune && this.fune.T > 40) { S.free(dt); return this.static(dt, bar); }
     if (!S.on) { S.on = true; S.tp = cl(this.th, -1, 1) - cl(this.load(this.th) / Math.max(this.k, 1), -this.Mp / this.k, this.Mp / this.k); this.om = 0; S.u = S.ue(this.th); }
-    this.barN = 0; this.sits = false; this.held = false; const { floor, on, F } = this.prop(dt, bar), lever = this.r + this.pivot, k = Math.max(this.k, 1), Mp = this.Mp, P = this.poleM, p = this.pole, f = p ? S.phi(p.h - this.hb) * p.F : 0, W = this.m * G * this.Lc;
+    this.barN = 0; this.sits = false; this.held = false; const { floor, on, F } = this.prop(dt, bar), lever = on === 'cuneo' ? this.lw : this.r + this.pivot, k = Math.max(this.k, 1), Mp = this.Mp, P = this.poleM, p = this.pole, f = p ? S.phi(p.h - this.hb) * p.F : 0, W = this.m * G * this.Lc;
     const I = this.Ih + this.m * this.pivot ** 2, det = I * S.mqq - S.mqt ** 2, ct = 2 * 0.04 * Math.sqrt(k * I), n = Math.ceil(dt / 1e-3), h = dt / n; let N = 0, M = 0;
     for (let i = 0; i < n; i++) {
       M = k * (this.th - S.tp); if (Math.abs(M) > Mp) { M = Mp * Math.sign(M); S.tp = this.th - M / k; }
@@ -183,7 +187,7 @@ export class TreeFall {
   get L0top() { return this.H - this.hb; }
   // bar: posizione del bordo posteriore della barra lungo la direzione della tacca, se è nel taglio
   static(dt, bar) {
-    const lever = this.r + this.pivot, k = Math.max(this.k, 1), W = this.m * G * this.Lc, Mp = this.Mp;
+    const lever = this.lw, k = Math.max(this.k, 1), W = this.m * G * this.Lc, Mp = this.Mp;
     this.barN = 0; this.sits = false;
     let L0 = this.load(0);
     if (this.t < 1.5e-3 && !this.strapA) return this.go();

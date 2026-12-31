@@ -17,8 +17,8 @@ export class Passi {
   // X, Z, Y: dove sta il bacino e dove guarda (gradi, senza salti) ogni 1/60 s; F: i piedi adesso { L, R }: { x, z, d, up, pitch } (punta dello scarpone); meta: dove
   // finiscono { L, R }: { x, z, d }, o null; spingi(p): sposta un'orma che cadrebbe su un ostacolo; alto: altezza del bacino a metà passo; t0: il primo
   // piede si stacca dopo t0 secondi
-  constructor({ X, Z, Y, F, meta = null, spingi = null, alto = 0.909, t0 = 0.2, per = PER }) {
-    const n = X.length, D = (n - 1) * H1, at = (A, t) => { const q = clamp(t / H1, 0, n - 1), i = Math.min(Math.max(0, n - 2), Math.floor(q)); return n < 2 ? A[0] : A[i] + (A[i + 1] - A[i]) * (q - i); };
+  constructor({ X, Z, Y, F, meta = null, spingi = null, alto = 0.909, t0 = 0.2, per = PER, fine = 0 }) {
+    const n = X.length, D = (n - 1) * H1 - fine, at = (A, t) => { const q = clamp(t / H1, 0, n - 1), i = Math.min(Math.max(0, n - 2), Math.floor(q)); return n < 2 ? A[0] : A[i] + (A[i + 1] - A[i]) * (q - i); };
     const orma = (s, t) => { const g = s === 'L' ? 1 : -1, y = at(Y, t), c = Math.cos(y * RD), q = Math.sin(y * RD), p = { x: at(X, t) + c * g * LARGO + q * PUNTA, z: at(Z, t) - q * g * LARGO + c * PUNTA, d: y + g * 7 }; if (spingi) spingi(p); return p; };
     // distanza orizzontale fra anca e caviglia, e quanto un piede sta dalla sua parte rispetto all'altro
     const largo = (s, f, t, pi = 0) => { const g = s === 'L' ? 1 : -1, y = at(Y, t) * RD, d = f.d * RD, b = -CAV[1] * Math.cos(pi * RD) + CAV[0] * Math.sin(pi * RD); return Math.hypot(f.x + Math.sin(d) * b - g * CAV[2] * Math.cos(d) - at(X, t) - Math.cos(y) * g * ANCA, f.z + Math.cos(d) * b + g * CAV[2] * Math.sin(d) - at(Z, t) + Math.sin(y) * g * ANCA); };
@@ -41,7 +41,7 @@ export class Passi {
       for (const s of ['L', 'R']) if (!Q.some((q) => q.s === s)) { const m = meta ? meta[s] : orma(s, D); c += 300 * ((F[s].x - m.x) ** 2 + (F[s].z - m.z) ** 2) + 0.5 * (wrapD(F[s].d - m.d) / 20) ** 2; }
       if (!best || c < best.c) best = { c, Q, P };
     }
-    this.Q = best.Q; this.P = best.P; this.T = Math.max(D, best.Q.length ? best.Q[best.Q.length - 1].b + 0.1 : 0);
+    this.Q = best.Q; this.P = best.P; this.T = Math.max(D + fine, best.Q.length ? best.Q[best.Q.length - 1].b + 0.1 : 0);
     // piede per piede, istante per istante
     const m = Math.ceil(this.T / H1) + 1; this.n = m; this.f = {};
     for (const s of ['L', 'R']) {

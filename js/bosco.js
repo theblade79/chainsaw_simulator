@@ -326,6 +326,9 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
       const a = R() * 6.283, l = RADIUS * Math.sqrt(R()), x = Math.cos(a) * l, z = Math.sin(a) * l;
       if ((!ok || ok(x, z)) && out.every((t) => Math.hypot(t.x - x, t.z - z) > GAP)) out.push({ x, z, ...this.pick(kinds, D) });
     }
+    // due piante vecchie, grosse: quelle con più spazio attorno e non addosso alla prima
+    const spazio = (t) => Math.min(...out.filter((o) => o !== t).map((o) => Math.hypot(o.x - t.x, o.z - t.z)));
+    out.slice(1).filter((t) => Math.hypot(t.x - out[0].x, t.z - out[0].z) > 5.5).sort((a, b) => spazio(b) - spazio(a)).slice(0, 2).forEach((t, i) => { t.d = (i ? [70, 80] : [60, 70])[Math.floor(R() * 2)]; const l = Math.hypot(...t.lean), m = Math.min(1, 0.105 / Math.max(l, 1e-6)); t.lean = [t.lean[0] * m, t.lean[1] * m]; });
     out.forEach((t) => { t.state = 'su'; t.seed = t.seed || 1 + Math.floor(R() * 1e6); t.g = t.relic = null; });
     this.trees = out; if (this.oldG) { this.g.remove(this.oldG); for (const c of this.oldG.children) if (c.geometry !== this.blobGeo) c.geometry.dispose(); this.oldG = null; } this.old = this.oldOnes(kinds[0]);
     this.scatter();

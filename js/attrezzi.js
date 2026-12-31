@@ -331,7 +331,7 @@ export class Attrezzi {
     if (J.put === 0 && t > 0.82) { J.put = 1; o.place(); }
     // sinistra: cuneo dalla tasca al taglio, poi torna sull'impugnatura
     const w = tail(o.depth).addScaledVector(UP, 0.10 * (1 - ease((t - 0.5) / 0.3))), Tw = alongM(w.clone().add(new V(0, 0.012, 0)), UPN, r, new M4()); if (J.roL == null) J.roL = this.roll('L', Tw, 0); const hw = { T: Tw, h: 0, ro: J.roL };
-    J.hand = { T: Tw, on: J.put === 0 }; H.L = t < 0.95 ? { a: null, b: hw, k: ease(t / 0.45) } : { a: hw, b: null, k: ease((t - 0.95) / 0.4) };
+    J.hand = { T: Tw, on: J.put === 0 && !o.ribatte }; H.L = t < 0.95 ? { a: null, b: hw, k: ease(t / 0.45) } : { a: hw, b: null, k: ease((t - 0.95) / 0.4) };
     // destra: accetta corta. b: quanto è alzata (rad); a: di quanto è già al suo posto
     const up = (x) => x < K[0] ? ease((K[0] - x) / 0.24) : x < K[1] ? Math.sin(Math.PI * clamp((x - K[0]) / (K[1] - K[0]), 0, 1)) ** 0.8 : ease((x - K[1]) / 0.3), b = 0.62 * up(t), d = o.depth + 0.007 * J.hits, hh = 0.35, c = tail(d).add(new V(0, 0.047, 0));
     const u0 = f.clone().addScaledVector(r, -0.32).normalize(), hand = c.clone().addScaledVector(u0, -(AXE.head - hh)).add(new V(0, 0.13 * b, 0)).addScaledVector(u0, -0.06 * b), u = u0.clone().multiplyScalar(Math.cos(b)).addScaledVector(UP, Math.sin(b)), T1 = alongM(hand.clone().addScaledVector(u, -hh), u, UPN, new M4());

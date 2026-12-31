@@ -2,7 +2,7 @@
 // di caduta in un altro filo (prova.js) e chioma.js, che la disegna
 const CONIFER = [0, 3];
 export const isBroad = (kind) => !CONIFER.includes(kind);
-export const heightOf = (d) => d <= 20 ? 15 : d <= 30 ? 15 + (d - 20) * 0.5 : d <= 40 ? 20 + (d - 30) * 0.4 : 24 + (d - 40) * 0.3;
+export const heightOf = (d) => d <= 20 ? 15 : d <= 30 ? 15 + (d - 20) * 0.5 : d <= 40 ? 20 + (d - 30) * 0.4 : d <= 60 ? 24 + (d - 40) * 0.3 : 30 + (d - 60) * 0.17;
 export const SHAPE = [
   { c0: 0.4, taper: 0.92 }, { c0: 0.3, taper: 0.75, L: [1.2, 2.6] }, { c0: 0.3, taper: 0.75, L: [1.2, 2.6] },
   { c0: 0.6, taper: 0.88 }, { c0: 0.34, taper: 0.75, L: [1.3, 2.8] }, { c0: 0.42, taper: 0.78, L: [0.9, 2.1] },

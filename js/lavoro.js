@@ -50,7 +50,7 @@ export class Lavoro {
   // girano verso l'asse del fusto
   rim(a) {
     const T = this.T, r = this.x.rimR(a, T.hb), c = Math.cos(a), s = Math.sin(a), e = wr(a - this.back()), u = cl((Math.abs(e) - 25 * RD) / (45 * RD), 0, 1), f = a + Math.PI - e * (1 - u * u * (3 - 2 * u));
-    return { p: [r * c, r * s], n: [Math.cos(f), Math.sin(f)], z: T.hb };
+    return { p: [r * c, r * s], n: [Math.cos(f), Math.sin(f)], z: T.hb + (T.cut && T.cut.due ? T.cut.alza((r - 0.03) * c, (r - 0.03) * s) : 0) };
   }
   // quanto spazio c'è all'angolo a prima di trovare legno, la barra o un altro cuneo (m). on: il cuneo che c'è già proprio lì
   room(a, skip, solo) {
@@ -127,8 +127,8 @@ export class Lavoro {
   env(more) { return { vert: true, ...this.x.place(), rim: (a) => this.hold(a), depth: (a) => this.depth(a), place: (a) => this.insert(a), hit: (b, v) => this.blow(b, v), more: () => !!this.T && this.T.cu.list.length < CU.n, ...more }; }
   // i due cunei messi da soli dal tasto o dal taglio automatico diventano cunei come gli altri
   adopt() {
-    const T = this.T; if (!T || !T.wedged || T.phase !== 'su') return; const th = T.wedge / (T.r + T.pivot), e0 = Math.asin(Math.min(0.9, 0.045 / T.r)); T.wedged = false; T.wedge = 0;
-    for (const e of [e0, -e0]) { const a = wr(this.back() + e), { p, n, z } = this.rim(a), w = T.cu.add(T, { a, p, n, room: CU.max }); w.z = z; w.d = cl((T.kerf + th * T.cu.lever(T, w)) * CU.L / CU.H, 0.004, CU.max); w.room = Math.max(w.d, this.room(a, w).room); }
+    const T = this.T; if (!T || !T.wedged || T.phase !== 'su') return; const th = T.wedge / T.lw, e0 = Math.asin(Math.min(0.9, 0.045 / T.r)); T.wedged = false; T.wedge = 0;
+    for (const e of [e0, -e0]) { const a = wr(this.back() + (T.wa || 0) + e), { p, n, z } = this.rim(a), w = T.cu.add(T, { a, p, n, room: CU.max }); w.z = z; w.d = cl((T.kerf + th * T.cu.lever(T, w)) * CU.L / CU.H, 0.004, CU.max); w.room = Math.max(w.d, this.room(a, w).room); }
   }
   make(a) { const { p, n, z } = this.rim(a), q = this.room(a); return { a, p, n, z, room: Math.max(0.004, q.room), under: q.on }; }
   depth(a) { return this.T.cu.byHand(this.T, this.make(a)); }

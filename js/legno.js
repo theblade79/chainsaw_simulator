@@ -189,7 +189,8 @@ export function fasci(L, rnd) {
 }
 // cells: punti strappati [x, y]; ok(x, y): il punto è strappato; hinge: cerniera di una pianta; dir: verso (+1 in su, resta sul ceppo);
 // lunghe: pezzo che si è piegato prima di cadere, con le fibre tirate; hd: verso di caduta; rnd: numeri a caso; col: colore del legno. Restituisce i fasci e le fibre lunghe
-export function strappo({ cells, ok, hinge, dir, hd, rnd, y0, z0, col, hc, lunghe = false }) {
+export function strappo({ cells, ok, hinge, dir, hd, rnd, y0, z0, col, hc, lunghe = false, dz = null }) {
+  const alza = (x, y) => dz ? dz(x, y) : 0; // dz: dove la faccia è più alta o più bassa (vedi scarto.js)
   const area = cells.length * hc * hc, out = [], gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(6.2832 * rnd());
   let q0 = 1, q1 = -1, w0 = 1, w1 = -1; const px = -hd[1], py = hd[0];
   for (const [x, y] of cells) { const q = x * hd[0] + y * hd[1], w = x * px + y * py; q0 = Math.min(q0, q); q1 = Math.max(q1, q); w0 = Math.min(w0, w); w1 = Math.max(w1, w); }
@@ -207,14 +208,14 @@ export function strappo({ cells, ok, hinge, dir, hd, rnd, y0, z0, col, hc, lungh
   if (!at.length) return out;
   const mat = fibraMat(col), m = new THREE.InstancedMesh(fascioGeo, mat, at.length), d = new THREE.Object3D(), ha = Math.atan2(hd[1], hd[0]);
   at.forEach(([x, y, L], k) => {
-    d.position.set(x, y0 + y, z0); d.rotation.set((rnd() - 0.5) * 0.16, (dir < 0 ? Math.PI : 0) + (rnd() - 0.5) * 0.16, 0); d.rotateZ(ha + Math.floor(rnd() * 4) * Math.PI / 2 + (rnd() - 0.5) * 0.35);
+    d.position.set(x, y0 + y, z0 + alza(x, y)); d.rotation.set((rnd() - 0.5) * 0.16, (dir < 0 ? Math.PI : 0) + (rnd() - 0.5) * 0.16, 0); d.rotateZ(ha + Math.floor(rnd() * 4) * Math.PI / 2 + (rnd() - 0.5) * 0.35);
     d.scale.set(s * (0.95 + 0.35 * rnd()), s * (0.85 + 0.35 * rnd()), L); d.updateMatrix(); m.setMatrixAt(k, d.matrix);
   });
   m.castShadow = true; out.push(m);
   // fibre lunghe (solo cerniera): strisce che si assottigliano e si piegano in fuori; peluria fra i fasci
   const P = [], N = [], F = [], v = (x, y, z) => new THREE.Vector3(x, y, z), tri = (p, q, r, fp, fq, fr) => { const n = q.clone().sub(p).cross(r.clone().sub(p)).normalize(); for (const [c, f] of [[p, fp], [q, fq], [r, fr]]) { P.push(c.x, c.y, c.z); N.push(n.x, n.y, n.z); F.push(...f, 0); } };
   const strand = (x, y, L, w, th, az, bend, face) => {
-    let p = v(x, y0 + y, z0 - dir * 0.002), a = (rnd() - 0.5) * 0.1, prev = null; const S = 7, ax = v(Math.cos(az), Math.sin(az), 0), sd = v(-Math.sin(face), Math.cos(face), 0);
+    let p = v(x, y0 + y, z0 + alza(x, y) - dir * 0.002), a = (rnd() - 0.5) * 0.1, prev = null; const S = 7, ax = v(Math.cos(az), Math.sin(az), 0), sd = v(-Math.sin(face), Math.cos(face), 0);
     for (let i = 0; i <= S; i++) {
       const u = i / S, t = ax.clone().multiplyScalar(Math.sin(a)).add(v(0, 0, dir * Math.cos(a))), nn = t.clone().cross(sd).normalize(), hw = w / 2 * (1 - 0.86 * u ** 1.6), ht = th / 2 * (1 - 0.8 * u), l = L * u;
       const R = [[hw, ht], [-hw, ht], [-hw, -ht], [hw, -ht]].map(([q, r]) => [p.clone().addScaledVector(sd, q).addScaledVector(nn, r), [q + r * 1.3 + w, l]]);
@@ -230,7 +231,7 @@ export function strappo({ cells, ok, hinge, dir, hd, rnd, y0, z0, col, hc, lungh
     }
   }
   for (let i = 0, n = Math.min(90, Math.round(at.length * (hinge ? 0.22 : 0.5))); i < n; i++) {
-    const [x, y, L] = at[Math.floor(rnd() * at.length)], az = rnd() * 6.283, tl = 0.15 + 0.7 * rnd(), l = (hinge ? 0.006 : 0.003) + 0.010 * rnd() ** 2, w = 0.0004 + 0.0005 * rnd(), p = v(x + (rnd() - 0.5) * s, y0 + y + (rnd() - 0.5) * s, z0 + dir * L * (0.3 + 0.5 * rnd())), sd = v(-Math.sin(az), Math.cos(az), 0).multiplyScalar(w), e = p.clone().add(v(Math.cos(az) * Math.sin(tl), Math.sin(az) * Math.sin(tl), dir * Math.cos(tl)).multiplyScalar(l));
+    const [x, y, L] = at[Math.floor(rnd() * at.length)], az = rnd() * 6.283, tl = 0.15 + 0.7 * rnd(), l = (hinge ? 0.006 : 0.003) + 0.010 * rnd() ** 2, w = 0.0004 + 0.0005 * rnd(), p = v(x + (rnd() - 0.5) * s, y0 + y + (rnd() - 0.5) * s, z0 + alza(x, y) + dir * L * (0.3 + 0.5 * rnd())), sd = v(-Math.sin(az), Math.cos(az), 0).multiplyScalar(w), e = p.clone().add(v(Math.cos(az) * Math.sin(tl), Math.sin(az) * Math.sin(tl), dir * Math.cos(tl)).multiplyScalar(l));
     tri(p.clone().add(sd), p.clone().sub(sd), e, [0, 0.012], [w * 2, 0.012], [w, 0.02]);
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('fq', new THREE.Float32BufferAttribute(F, 3));
