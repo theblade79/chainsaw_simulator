@@ -7,6 +7,7 @@
 // Se stava battendo il cuneo la motosega resta dov'è: scappa con l'accetta nella destra e l'altro braccio libero
 import * as THREE from 'three';
 import { Passi } from './passi.js';
+import { portato } from './andatura.js';
 
 export const RIT = { react: 0.35, pull: 0.45, far: 6.1, v: 1.8, acc: 3.2, dec: 1.8 };
 const RD = Math.PI / 180, clamp = (x, a, b) => Math.min(b, Math.max(a, x)), ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -61,12 +62,12 @@ export class Ritirata {
     this.v = (s - s0) / Math.max(dt, 1e-3); this.yaw = v(c.Y); this.passi = this.orme.a(this.t); const dopo = this.orme.a(this.t - 0.06);
     // appena la barra è fuori si alza e porta la motosega davanti a sé, che segue il corpo un attimo dopo
     const up = this.tool ? ease((this.t - 0.1) / 0.7) : ease((s - RIT.pull * 0.8) / 1.0), F = body(x, z, this.yaw, _m);
-    if (!this.tool) { _p.copy(this.p0).lerp(this.C.pos, up); _q.copy(this.r0).slerp(this.C.rot, up); _p.y += (dopo.h - 0.89) * up; _p.x += 0.014 * up * dopo.w; this.M.compose(_p, _q, _s).premultiply(F); }
+    if (!this.tool) { _p.copy(this.p0).lerp(this.C.pos, up); _q.copy(this.r0).slerp(this.C.rot, up); const B = portato(dopo.an); _p.y += (dopo.h - 0.87) * up; _p.x += B.x * up; _p.z += B.z * up; this.M.compose(_p, _q, _s).premultiply(body(x, z, this.yaw + B.yaw * up, _m)); }
     this.up = up;
     const P = this.P; for (let i = 0; i < 16; i++) P[i] = this.q0[i] + (this.C.p[i] - this.q0[i]) * up;
     // in ginocchio non si cammina: prima ancora di muoversi si tira su accovacciato. Poi il bacino sta quanto le gambe arrivano ai piedi, col peso su quello che regge
     const h0 = this.q0[PH]; P[PH] = Math.min(Math.max(P[PH], h0 < 0.74 ? h0 + (0.74 - h0) * ease((this.t - 0.1) / 0.6) : 0), Math.max(h0, this.passi.h) + (this.passi.h - Math.max(h0, this.passi.h)) * ease(this.t / 0.6));
-    { const g = this.passi.w * ease((this.t - 0.3) / 0.4), a = this.yaw * RD; P[PX] = x + Math.cos(a) * 0.02 * g; P[PZ] = z - Math.sin(a) * 0.02 * g; P[YAW] = this.yaw; P[SIDE] += 1.2 * g; }
+    P[PX] = x; P[PZ] = z; P[YAW] = this.yaw;
     // camminando guarda dove mette i piedi e ogni tanto si volta verso la pianta, girando anche le spalle; all'inizio e alla fine guarda solo lei
     const walk = s > RIT.pull && !last, back = walk ? ease(1.6 * Math.sin((this.t - 0.75) * 2 * Math.PI / 1.9) + 0.75) : 1, side = Math.sign(wrapD(Math.atan2(top.x - x, top.z - z) / RD - this.yaw)) || 1;
     const G = this.gaze; G.k += (back - G.k) * (1 - Math.exp(-dt * 6)); G.on = ease(this.t / 0.4); G.ahead.set(x + w[0] * 4, 0.6, z + w[1] * 4); G.top.copy(top);

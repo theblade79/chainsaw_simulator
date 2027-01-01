@@ -14,8 +14,9 @@
 // kg in mano sul terreno di un bosco).
 import * as THREE from 'three';
 import { Passi } from './passi.js';
+import { portato } from './andatura.js';
 
-export const TRA = { v: 1.25, acc: 2, dec: 1.5, lato: 1.5, alto: 0.52 }; // passo, partenza, frenata, spinta di lato in curva (m/s²), tronco più alto che si scavalca (m da terra)
+export const TRA = { v: 1.15, acc: 1.5, dec: 1.25, lato: 1.5, alto: 0.52 }; // passo, partenza, frenata, spinta di lato in curva (m/s²), tronco più alto che si scavalca (m da terra)
 const RD = Math.PI / 180, clamp = (x, a, b) => Math.min(b, Math.max(a, x)), ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }, minj = (t) => { t = clamp(t, 0, 1); return t * t * t * (10 + t * (6 * t - 15)); };
 const wrapD = (d) => Math.atan2(Math.sin(d * RD), Math.cos(d * RD)) / RD;
 const PX = 0, PZ = 1, PH = 2, YAW = 3, LEAN = 4, SIDE = 5, LA = 12, LF = 13, RA = 14, RF = 15;
@@ -74,10 +75,10 @@ export function strada(A, B, O, R) {
 }
 // linea percorsa: lunghezze, versi e velocità massima in ogni punto (curve, frenata alla fine; v1: velocità con cui si arriva)
 export class Linea {
-  constructor(P, v1 = 0) {
+  constructor(P, v1 = 0, M = TRA) {
     this.P = P; const n = P.length, S = this.S = new Float64Array(n), V = this.V = new Float64Array(n); for (let i = 1; i < n; i++) S[i] = S[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); this.L = S[n - 1];
-    for (let i = 0; i < n; i++) { const a = P[Math.max(0, i - 3)], b = P[i], c = P[Math.min(n - 1, i + 3)], u = [b[0] - a[0], b[1] - a[1]], w = [c[0] - b[0], c[1] - b[1]], lu = Math.hypot(...u), lw = Math.hypot(...w); let k = 0; if (lu > 0.02 && lw > 0.02) k = 2 * Math.abs(u[0] * w[1] - u[1] * w[0]) / (lu * lw * (lu + lw)); V[i] = Math.min(TRA.v, Math.sqrt(TRA.lato / Math.max(k, 0.01))); }
-    V[n - 1] = Math.min(V[n - 1], v1); for (let i = n - 2; i >= 0; i--) V[i] = Math.min(V[i], Math.sqrt(V[i + 1] ** 2 + 2 * TRA.dec * (S[i + 1] - S[i])));
+    for (let i = 0; i < n; i++) { const a = P[Math.max(0, i - 3)], b = P[i], c = P[Math.min(n - 1, i + 3)], u = [b[0] - a[0], b[1] - a[1]], w = [c[0] - b[0], c[1] - b[1]], lu = Math.hypot(...u), lw = Math.hypot(...w); let k = 0; if (lu > 0.02 && lw > 0.02) k = 2 * Math.abs(u[0] * w[1] - u[1] * w[0]) / (lu * lw * (lu + lw)); V[i] = Math.min(M.v, Math.sqrt(M.lato / Math.max(k, 0.01))); }
+    V[n - 1] = Math.min(V[n - 1], v1); for (let i = n - 2; i >= 0; i--) V[i] = Math.min(V[i], Math.sqrt(V[i + 1] ** 2 + 2 * M.dec * (S[i + 1] - S[i])));
   }
   cerca(s) { const S = this.S; let i = 0, j = S.length - 1; while (j - i > 1) { const m = (i + j) >> 1; if (S[m] <= s) i = m; else j = m; } return [i, clamp((s - S[i]) / (S[i + 1] - S[i] || 1), 0, 1)]; }
   punto(s) { const [i, f] = this.cerca(s), a = this.P[i], b = this.P[i + 1]; return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]; }
@@ -158,9 +159,9 @@ export class Traversa {
     this.t += dt; const C = this.C, end = this.arrivo(), G = this.gaze, P = this.P, left = this.cammina(dt, this.c), rem = this.S - this.sg; if (this.c.fine) this.done = true;
     const a0 = ease(this.t / Math.max(0.25, this.att + 0.1)), c0 = ease((this.sg - this.sA * 0.8) / 0.65), c1 = ease((rem - this.sB - 0.04) / 0.7), a1 = ease((this.c.T - this.c.t) / (this.fin + 0.12)), D = this.dopo, sway = Math.min(c0, c1);
     _p.copy(this.p0).lerp(this.h0.p, a0).lerp(C.pos, c0); _q.copy(this.r0).slerp(this.h0.r, a0).slerp(C.rot, c0); const p = this.h1.p.clone().lerp(_p, c1), r = this.h1.r.clone().slerp(_q, c1); _p.copy(this.e1.p).lerp(p, a1); _q.copy(this.e1.r).slerp(r, a1);
-    if (D) { _p.y += (D.h - 0.9) * sway; _p.x += 0.014 * sway * D.w; } this.M.compose(_p, _q, one).premultiply(corpo(this.x, this.z, this.yaw, _m)); this.scansaP();
+    const B = D ? portato(D.an) : null; if (D) { _p.y += (D.h - 0.89) * sway; _p.x += B.x * sway; _p.z += B.z * sway; } this.M.compose(_p, _q, one).premultiply(corpo(this.x, this.z, this.yaw + (B ? B.yaw * sway : 0), _m)); this.scansaP();
     for (let i = 0; i < 16; i++) { const c = i === PH ? 0.909 : C.p[i], v0 = this.q0[i] + (this.q0h[i] - this.q0[i]) * a0, v = this.qh[i] + (v0 + (c - v0) * c0 - this.qh[i]) * c1; P[i] = end.q[i] + (v - end.q[i]) * a1; }
-    P[PX] = this.x; P[PZ] = this.z; P[YAW] = this.yaw; { const w = this.passi.w * sway, a = this.yaw * RD; P[PH] = Math.min(P[PH], this.passi.h); P[PX] += Math.cos(a) * 0.02 * w; P[PZ] -= Math.sin(a) * 0.02 * w; P[SIDE] += 1.2 * w; }
+    P[PX] = this.x; P[PZ] = this.z; P[YAW] = this.yaw; P[PH] = Math.min(P[PH], this.passi.h);
     const f = this.yaw * RD, m = end.M.elements, w = 1 - Math.exp(-dt * 6); G.on = Math.min(ease(this.t / 0.4), ease((this.c.T - this.c.t) / 0.6)); G.k += ((left < this.sB + 0.3 ? 1 : 0) - G.k) * (1 - Math.exp(-dt * 5));
     _u.set(this.x + Math.sin(f) * 2.2, 0.25, this.z + Math.cos(f) * 2.2); if (!this.visto) { this.visto = true; G.ahead.copy(_u); } else G.ahead.lerp(_u, w); G.top.set(m[12] + 0.2 * m[0], m[13], m[14] + 0.2 * m[2]); return this;
   }
@@ -178,10 +179,10 @@ export class Traversa {
     if (u1 < 1) { corpo(end.q[PX], end.q[PZ], end.q[YAW], new THREE.Matrix4()).invert().multiply(end.M).decompose(p1, this.r1, _u); }
     _p.set(p0.x + (C.pos.x - p0.x) * xa, p0.y + (C.pos.y - p0.y) * ya, p0.z + (C.pos.z - p0.z) * xa); _q.copy(this.r0).slerp(C.rot, ra); if (u1 < 1) { _p.x = p1.x + (_p.x - p1.x) * xb; _p.z = p1.z + (_p.z - p1.z) * xb; _p.y = p1.y + (_p.y - p1.y) * yb; const w = this.r1.clone(); _q.copy(w.slerp(_q, rb)); }
     // la motosega segue il corpo un attimo dopo: sale e scende col bacino e si sposta col peso, da un piede all'altro
-    _p.y += (D ? (D.h - 0.9) * sway : 0) + this.su; if (D) _p.x += 0.014 * sway * D.w; this.M.compose(_p, _q, one).premultiply(F); this.scansa();
+    const Bp = D ? portato(D.an) : null; _p.y += (D ? (D.h - 0.89) * sway : 0) + this.su; if (D) { _p.x += Bp.x * sway; _p.z += Bp.z * sway; corpo(this.x, this.z, this.yaw + Bp.yaw * sway, F); } this.M.compose(_p, _q, one).premultiply(F); this.scansa();
     const e0 = ease(u0), e1 = ease(u1); for (let i = 0; i < 16; i++) { const c = i === PH ? 0.909 : C.p[i]; P[i] = end.q[i] + (this.q0[i] + (c - this.q0[i]) * e0 - end.q[i]) * e1; }
     P[PX] = this.x; P[PZ] = this.z; P[YAW] = this.yaw; if (posa) { P[PH] = posa[0]; P[LEAN] = posa[1]; }
-    else { const w = this.passi.w * ease((this.c.T - this.c.t) / 0.3), a = this.yaw * RD; P[PH] = Math.min(P[PH], this.passi.h); P[PX] += Math.cos(a) * 0.02 * w; P[PZ] -= Math.sin(a) * 0.02 * w; P[SIDE] += 1.2 * w; }
+    else P[PH] = Math.min(P[PH], this.passi.h);
     // guarda dove mette i piedi, un paio di metri più avanti; alla fine il taglio
     const f = this.yaw * RD, far = this.fase === 'sopra' ? [L * (r + 0.45), this.zc, 0.1] : [this.x + Math.sin(f) * 2.2, this.z + Math.cos(f) * 2.2, 0.25], m = end.M.elements; G.on = Math.min(ease(this.t / 0.4), ease((this.S - this.sg) / 0.5)); G.k += ((left < 0.9 && this.fase !== 'sopra' ? 1 : 0) - G.k) * (1 - Math.exp(-dt * 5));
     const w = 1 - Math.exp(-dt * 6); if (!this.visto) { this.visto = true; G.ahead.set(far[0], far[2], far[1]); } else G.ahead.lerp(_u.set(far[0], far[2], far[1]), w); G.top.set(m[12] + 0.2 * m[0], m[13], m[14] + 0.2 * m[2]);

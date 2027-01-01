@@ -7,6 +7,7 @@
 // la tabella con un attimo di ritardo, e i piedi restano dove sono finché non serve un passo.
 // Corpo, testa e casco: Microsoft Rocketbox (MIT). Mano di partenza dei guanti: @webxr-input-profiles/assets (MIT).
 import * as THREE from 'three';
+import { corpo as corpoPasso, vuoto } from './andatura.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion, RD = Math.PI / 180, UP = new V(0, 1, 0);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -299,7 +300,8 @@ export class Operatore {
   }
 
   // braccio: spalla data, polso in W; il gomito gira attorno alla linea spalla-polso (0 = in giù, 90 = in fuori)
-  arm(s, S, W, swivel, R2, front) {
+  // polo: da che parte sta il gomito (mano libera, andatura.js), e quanto conta (0-1)
+  arm(s, S, W, swivel, R2, front, polo = null, kp = 0) {
     const r = this.rest[s], La = this.La, Lb = this.Lb, D = _a.subVectors(W, S), dist = D.length(), dc = Math.min(dist, 0.9995 * (La + Lb)), u = _b.copy(D).divideScalar(dist), x = (La * La - Lb * Lb + dc * dc) / (2 * dc), hh = Math.sqrt(Math.max(La * La - x * x, 1e-9));
     const dn = _c.set(0, -1, 0); dn.addScaledVector(u, -dn.dot(u)); if (dn.length() < 0.05) dn.copy(front).negate().addScaledVector(u, front.dot(u)); dn.normalize();
     const out = _d.crossVectors(u, dn), side = _e.set(r.sg, 0, 0).applyQuaternion(R2); if (out.dot(side) < 0) out.negate();
@@ -309,7 +311,8 @@ export class Operatore {
       const free = (a) => { const e = new V().copy(S).addScaledVector(u, x).addScaledVector(dn, hh * Math.cos(a)).addScaledVector(out, hh * Math.sin(a)); return Math.min(axisDist(S, e, T), axisDist(e, W, T)) - T.r - 0.055; };
       let best = free(sw), at = sw; for (let i = 1; i <= 8 && best < 0; i++) for (const g of [1, -1]) { const a = sw + g * i * 14 * RD, d = free(a); if (d > best + 0.002) { best = d; at = a; } } sw = at;
     }
-    const q = this.glide('g' + s, dn.multiplyScalar(Math.cos(sw)).addScaledVector(out, Math.sin(sw)), u), E = this.H[s + ' Forearm'].copy(S).addScaledVector(u, x).addScaledVector(q, hh);
+    const dq = dn.multiplyScalar(Math.cos(sw)).addScaledVector(out, Math.sin(sw)); if (polo && kp > 0) { const e = new V().copy(polo); e.addScaledVector(u, -e.dot(u)); if (e.length() > 0.004) dq.multiplyScalar(1 - kp).addScaledVector(e.normalize(), kp).normalize(); }
+    const q = this.glide('g' + s, dq, u), E = this.H[s + ' Forearm'].copy(S).addScaledVector(u, x).addScaledVector(q, hh);
     const a1 = new V().subVectors(E, S), f1 = new V().subVectors(W, E), h1 = new V().crossVectors(a1, f1); if (h1.lengthSq() < 1e-10) h1.crossVectors(a1, q);
     this.H[s + ' UpperArm'].copy(S); this.R[s + ' UpperArm'].multiplyQuaternions(frameQ(a1, h1, _q), r.up); this.R[s + ' Forearm'].multiplyQuaternions(frameQ(f1, h1, _q), r.fo);
     return f1.normalize();
@@ -353,25 +356,29 @@ export class Operatore {
     this.gas += (env.gas - this.gas) * Math.min(1, dt * 22); this.u.gas.value = this.gas;
     { const y = clamp(oy, this.ky[0], this.ky[3]), w = [0, 0, 0, 0]; let j = 0; while (j < 2 && y > this.ky[j + 1]) j++; const f = (y - this.ky[j]) / (this.ky[j + 1] - this.ky[j]); w[j] = 1 - f; w[j + 1] = f; this.u.aoW.value.set(...w); }
     const qY = aa(UP, p[YAW] * RD), left = new V(1, 0, 0).applyQuaternion(qY), front = new V(0, 0, 1).applyQuaternion(qY);
-    let low = this.live && this.low ? this.low * Math.exp(-dt * 5) : 0; const bend = (q, tw = 0, ax = 0) => aa(UP, tw * RD).multiply(aa(left, (Math.min(lean + low, 98) * q + (env.anca || 0)) * RD)).multiply(aa(front, side * q * RD)).multiply(aa(UP, ax * (env.torci || 0) * RD)).multiply(qY); // torci: busto girato attorno alla schiena (gradi). anca: bacino chinato in avanti con le gambe diritte, oltre alla schiena
-    const torso = () => { R.Pelvis.copy(bend(0.46)); R.Spine.copy(bend(0.6, 0, 0.35)); R.Spine1.copy(bend(0.82, p[TWIST] * 0.45, 0.7)); R.Spine2.copy(bend(1, p[TWIST], 1)); };
+    let low = this.live && this.low ? this.low * Math.exp(-dt * 5) : 0; const bend = (q, tw = 0, ax = 0) => aa(UP, tw * RD).multiply(aa(left, (Math.min(lean + low, Math.max(98, Math.min(lean, 118))) * q + (env.anca || 0)) * RD)).multiply(aa(front, side * q * RD)).multiply(aa(UP, ax * (env.torci || 0) * RD)).multiply(qY); // torci: busto girato attorno alla schiena (gradi). anca: bacino chinato in avanti con le gambe diritte, oltre alla schiena
+    // Chi cammina: bacino e busto girano, si inclinano e si spostano a ogni passo come in chi cammina davvero (andatura.js). an: lo dà chi ha deciso i passi
+    const an = this.an = env.passi && env.passi.an || this.fermo || (this.fermo = corpoPasso(0, 0.6, 0, vuoto())), va = an.k > 0.002, off = (w) => aa(UP, (an.pel[0] + (an.tor[0] - an.pel[0]) * w) * RD).multiply(aa(left, (an.pel[1] + (an.tor[1] - an.pel[1]) * w) * RD)).multiply(aa(front, (an.pel[2] + (an.tor[2] - an.pel[2]) * w) * RD));
+    const torso = () => { R.Pelvis.copy(bend(0.46)); R.Spine.copy(bend(0.6, 0, 0.35)); R.Spine1.copy(bend(0.82, p[TWIST] * 0.45, 0.7)); R.Spine2.copy(bend(1, p[TWIST], 1)); if (va) { R.Pelvis.premultiply(off(0)); R.Spine.premultiply(off(0.3)); R.Spine1.premultiply(off(0.66)); R.Spine2.premultiply(off(1)); } };
     // gamba d'appoggio che resta indietro: il bacino scende quel tanto che basta perché il piede non venga trascinato (strisciava anche di 13 cm)
     { let g = 0; if (this.dt && this.seen && !EP) for (const s of 'LR') { const f = this.feet[s]; if (f.s < 1) continue;
       const r = this.rest[s], q = aa(UP, f.d * RD), A = _d.copy(r.foot).applyQuaternion(aa(_e.set(1, 0, 0).applyQuaternion(q), 56 * RD).multiply(q)), S = H[s + ' Thigh'], h = H.Pelvis, x = p[PX] + v[PX] * 0.05 + S.x - h.x - f.x - A.x, z = p[PZ] + v[PZ] * 0.05 + S.z - h.z - f.z - A.z, m2 = ((this.Lc + this.Ld) * 0.99) ** 2 - x * x - z * z;
       g = Math.max(g, p[PH] - bob + S.y - h.y - r.toeY - A.y - Math.sqrt(Math.max(m2, 0.04))); }
       this.giu = (this.giu || 0) + (Math.min(g, 0.2) - (this.giu || 0)) * (1 - Math.exp(-dt / (g > (this.giu || 0) ? 0.05 : 0.09))); }
-    const P = H.Pelvis.set(p[PX] + 0.003 * sw * left.x, p[PH] - bob - this.giu + this.sul, p[PZ] + 0.003 * sw * left.z), next = (a, b, q) => H[b].copy(H0[b]).sub(H0[a]).applyQuaternion(q).add(H[a]);
+    const P = H.Pelvis.set(p[PX] + 0.003 * sw * left.x + an.bac[0] * left.x + an.bac[2] * front.x, p[PH] - bob - this.giu + this.sul, p[PZ] + 0.003 * sw * left.z + an.bac[0] * left.z + an.bac[2] * front.z), next = (a, b, q) => H[b].copy(H0[b]).sub(H0[a]).applyQuaternion(q).add(H[a]);
     // polsi: sinistra girata attorno al tubo, destra fissa sul grilletto. Con la barra in piano la sinistra scorre di 3 cm verso il lato frizione,
     // che sta in su: come nel video "Plunge Cut & Trigger", e l'avambraccio passa sopra la motosega col polso più dritto
+    // Mano libera: il braccio pende dalla spalla e dondola col passo
+    const libero = {}; if (env.hands) { torso(); next('Pelvis', 'Spine', R.Pelvis); next('Spine', 'Spine1', R.Spine); next('Spine1', 'Spine2', R.Spine1); for (const s of 'LR') { const S = new V().subVectors(H0[s + ' UpperArm'], H0.Spine2).applyQuaternion(R.Spine2).add(H.Spine2), a = an[s], u = new V(...a.u).applyQuaternion(qY).multiplyScalar(this.La), f = new V(...a.f).applyQuaternion(qY).multiplyScalar(this.Lb); libero[s] = { W: u.clone().add(f).add(S), e: u }; } }
     const f0 = Math.atan2(m[5], m[9]) / RD, scorre = 0.03 * clamp((58 - f0) / 36, 0, 1), G = {}; let open = 0, openR = 0; for (const s of 'LR') {
       const r = this.rest[s], A = new THREE.Matrix4().multiplyMatrices(M, this.adj[s]); if (r.asse) { const q = aa(r.asse, p[ROLL] * RD), c = new V().copy(r.centro).applyQuaternion(q).negate().add(r.centro).addScaledVector(r.asse, scorre * Math.sign(r.asse.z)); A.multiply(_m.compose(c, q, one)); }
       G[s] = { A, W: r.W.clone().applyMatrix4(A), q: new Q().setFromRotationMatrix(_m.extractRotation(A)).multiply(r.Rh), r };
       // La mano lascia la motosega: hands[s] = { a, b, k }, da a verso b (k da 0 a 1). Ognuna è null (la motosega), { T, h, ro } (un manico
       // tondo), { A } (stessa presa di partenza, portata altrove: matrice nel mondo), { P, N, F, dito } (palmo aperto o punta dell'indice) o { W } (mano libera: segue l'avambraccio). su: di quanto si alza a metà strada (m)
       const h = env.hands && env.hands[s]; if (h) {
-        const g = G[s], sega = { W: g.W, q: g.q }, at = (t) => !t ? sega : t.A ? { W: r.W.clone().applyMatrix4(t.A), q: new Q().setFromRotationMatrix(_m.extractRotation(t.A)).multiply(r.Rh) } : t.N ? this.palm(t.P, t.N, t.F, s === 'R' ? 'R2' : 'L', t.dito) : t.T ? this.grip(s === 'R' ? 'R2' : 'L', t.T, t.h, t.ro, {}) : { W: t.W, q: t.q || null }, A = at(h.a), B = at(h.b), k = h.k, d = A.W.distanceTo(B.W);
+        const g = G[s], sega = { W: g.W, q: g.q }, at = (t) => !t ? sega : t.A ? { W: r.W.clone().applyMatrix4(t.A), q: new Q().setFromRotationMatrix(_m.extractRotation(t.A)).multiply(r.Rh) } : t.N ? this.palm(t.P, t.N, t.F, s === 'R' ? 'R2' : 'L', t.dito) : t.T ? this.grip(s === 'R' ? 'R2' : 'L', t.T, t.h, t.ro, {}) : { W: t.libero ? libero[s].W : t.W, q: t.q || null }, A = at(h.a), B = at(h.b), k = h.k, d = A.W.distanceTo(B.W);
         const ap = Math.min(1, (A.q ? A.open || 0 : 0.42) * (1 - k) + (B.q ? B.open || 0 : 0.42) * k + (h.su != null && A.q && B.q ? 0.55 * Math.sin(Math.PI * k) : 0)); if (s === 'L') open = ap; else openR = ap; // mano libera: mezza aperta
-        g.r = s === 'R' && (k < (h.a ? (h.b ? 0.5 : 0.85) : 0.15) ? h.a : h.b) ? this.rest.R2 : r; g.free = (A.q ? 0 : 1 - k) + (B.q ? 0 : k); g.out = true;
+        g.r = s === 'R' && (k < (h.a ? (h.b ? 0.5 : 0.85) : 0.15) ? h.a : h.b) ? this.rest.R2 : r; g.free = (A.q ? 0 : 1 - k) + (B.q ? 0 : k); g.kp = (h.a && h.a.libero ? 1 - k : 0) + (h.b && h.b.libero ? k : 0); g.polo = libero[s].e; g.out = true;
         g.W = A.W.clone().lerp(B.W, k); if (h.su != null) g.W.y += h.su * Math.sin(Math.PI * k); else if (A.q && B.q) g.W.addScaledVector(front, 0.12 * Math.min(d, 0.6) * Math.sin(Math.PI * k));
         g.q = A.q && B.q ? A.q.clone().slerp(B.q, k) : (A.q || B.q || sega.q).clone();
       }
@@ -422,10 +429,15 @@ export class Operatore {
       // verso di sé: fino a 13 cm si piegano i gomiti, poi deve arretrare anche lui
       const D = env.meta && env.meta.d, near = (p[PX] - t[PX] + (D ? D.x : 0)) * front.x + (p[PZ] - t[PZ] + (D ? D.z : 0)) * front.z; B[2].e.copy(front).negate(); B[2].c = (o && this.dt ? -_a.subVectors(n.P, o.P).divideScalar(this.dt).dot(front) : 0) + Math.max(0, 0.13 - near) / 0.06; this.sp = n;
     }
+    // Camminando accanto a fusti e ceppi (env.evita: [x, z, raggio, altezza]) il braccio non ci passa dentro: gira attorno alla spalla quanto basta, con quello che porta
+    if (env.evita) for (const s of 'LR') if (G[s].out) for (const o of env.evita) {
+      const W = G[s].W, S = Sh[s], ax = o[0] - S.x, az = o[1] - S.z, D = Math.hypot(ax, az), R0 = o[2] + 0.075; if (D > R0 + 0.62) continue; const dx = W.x - S.x, dz = W.z - S.z, L = Math.hypot(dx, dz), k = clamp((ax * dx + az * dz) / (L * L || 1e-9), 0, 1); if (k < 0.1 || S.y + (W.y - S.y) * k > (o[3] || 9) + 0.06 || Math.hypot(dx * k - ax, dz * k - az) >= R0) continue;
+      const aA = Math.atan2(az, ax), di = Math.atan2(Math.sin(Math.atan2(dz, dx) - aA), Math.cos(Math.atan2(dz, dx) - aA)), lim = Math.asin(Math.min(0.999, R0 / D)), fuori = (-az * left.x + ax * left.z) * (s === 'L' ? 1 : -1) >= 0 ? 1 : -1, g = aA + (Math.abs(di) < 0.4 * lim ? fuori : Math.sign(di)) * lim, l = Math.max(L, 0.12), ex = S.x + Math.cos(g) * l - W.x, ez = S.z + Math.sin(g) * l - W.z, h = env.hands && env.hands[s], t = h && (h.k < 0.5 ? h.a : h.b); W.x += ex; W.z += ez; if (t && t.T && t.mine) { t.T.elements[12] += ex; t.T.elements[14] += ez; }
+    }
     // dove il braccio non arriva la mano si ferma prima, e quello che sta portando con lei
     for (const s of 'LR') if (G[s].out || G[s].fr) { const e = _b.subVectors(G[s].W, Sh[s]), l = e.length(); if (l > reach) { e.multiplyScalar((reach - l) / l); G[s].W.add(e); if (G[s].fr) continue; const h = env.hands[s], t = h.k < 0.5 ? h.a : h.b; if (t && t.T && t.mine) { t.T.elements[12] += e.x; t.T.elements[13] += e.y; t.T.elements[14] += e.z; } } }
     for (const s of 'LR') {
-      const r = G[s].r, g = G[s], f = this.arm(s, Sh[s], g.W, p[s === 'L' ? EL : ER] + (g.fr ? g.fr.el : 0), R.Spine2, front), lat = new V(0, 0, -r.sg).applyQuaternion(g.q);
+      const r = G[s].r, g = G[s], f = this.arm(s, Sh[s], g.W, p[s === 'L' ? EL : ER] + (g.fr ? g.fr.el : 0), R.Spine2, front, g.polo, g.kp || 0), lat = new V(0, 0, -r.sg).applyQuaternion(g.q);
       // mano libera: dritta con l'avambraccio, pollice in avanti
       if (g.free) { const y = _x.copy(f).negate().clone(), z = _y.copy(front).multiplyScalar(-r.sg).addScaledVector(y, r.sg * front.dot(y)).normalize().clone(), x = new V().crossVectors(y, z), q = new Q().setFromRotationMatrix(_m.makeBasis(x, y, z)); g.q.slerp(q, g.free); lat.set(0, 0, -r.sg).applyQuaternion(g.q); }
       lat.addScaledVector(f, -lat.dot(f)).normalize();
@@ -482,7 +494,7 @@ export class Operatore {
         const d = wrap(to - a0), a = this.dt ? a0 + clamp(d, -13 * dt, 13 * dt) : to; ka[s] = wrap(a); if (Math.abs(a) > 1e-4) pole.multiplyScalar(Math.cos(a)).addScaledVector(w, Math.sin(a)); }
       K.copy(knee).addScaledVector(pole, rad);
       const a1 = new V().subVectors(K, S), c1 = new V().subVectors(F, K), h1 = new V().crossVectors(a1, c1);
-      R[s + ' Thigh'].multiplyQuaternions(frameQ(a1, h1, _q), r.th); R[s + ' Calf'].multiplyQuaternions(frameQ(c1, h1, _q), r.ca); R[s + ' Foot'].copy(qf); R[s + ' Toe0'].copy(aa(rt, Math.min(pitch, 8) * RD).multiply(qd)); H[s + ' Toe0'].copy(H0[s + ' Toe0']).sub(H0[s + ' Foot']).applyQuaternion(qf).add(F);
+      R[s + ' Thigh'].multiplyQuaternions(frameQ(a1, h1, _q), r.th); R[s + ' Calf'].multiplyQuaternions(frameQ(c1, h1, _q), r.ca); R[s + ' Foot'].copy(qf); R[s + ' Toe0'].copy(aa(rt, (pitch > 0 ? Math.min(pitch, Math.max(8, Math.asin(clamp(((f.up || 0) + 0.012) / 0.085, 0, 1)) / RD)) : pitch) * RD).multiply(qd)); H[s + ' Toe0'].copy(H0[s + ' Toe0']).sub(H0[s + ' Foot']).applyQuaternion(qf).add(F);
     }
     { const o = this.pH || (this.pH = new Float64Array(4)); o[0] = p[PX]; o[1] = p[PZ]; o[2] = p[YAW]; o[3] = p[PH]; }
     for (const k of B) { if (/Hand|Fore$/.test(k)) continue; const q = R[k], c = k === 'Head' ? TESTA : 1; this.bones[IB[k]].matrixWorld.compose(_a.copy(H0[k]).multiplyScalar(c).applyQuaternion(q).negate().add(H[k]), q, _b.set(c, c, c)); }

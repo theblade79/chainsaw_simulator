@@ -77,7 +77,7 @@ export class Sottobosco {
       p.pezzi = [[Fm, i, i + 1], [Bm, b0, ib], [c.M, c0, c.i]]; p.B = p.C = p.F = null;
     });
     for (const S of this.mesh) { S.I.instanceMatrix.array.set(S.m0); S.I.instanceMatrix.needsUpdate = true; S.I.frustumCulled = false; this.g.add(S.I); }
-    const S = L.filter((p) => !p.noc || p.primo), O = new THREE.InstancedMesh(this.o.blobGeo, this.ombraM || (this.ombraM = Object.assign(this.o.blobMat.clone(), { opacity: 0.55 })), S.length); S.forEach((p, i) => { const w = p.noc ? 1.5 : 0.22 + 0.2 * p.h; O.setMatrixAt(i, m4.compose(v.set(p.x, 0.003, p.z), q.identity(), s3.set(w, 1, w))); }); O.frustumCulled = false; this.g.add(O);
+    const S = L.filter((p) => !p.noc || p.primo), O = new THREE.InstancedMesh(this.o.blobGeo, this.ombraM || (this.ombraM = Object.assign(this.o.blobMat.clone(), { opacity: 0.4 })), S.length); S.forEach((p, i) => { const w = p.noc ? 1.5 : 0.22 + 0.2 * p.h; O.setMatrixAt(i, m4.compose(v.set(p.x, 0.003, p.z), q.identity(), s3.set(w, 1, w))); }); O.frustumCulled = false; this.g.add(O);
   }
   met(I) { const S = { I, m0: new Float32Array(16 * I.count) }; this.mesh.push(S); return S; }
   // rimette al loro posto i pezzi di una pianta, piegata di p.a (rad, verso x e verso z) attorno alla base; nascosta: grande zero

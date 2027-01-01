@@ -7,6 +7,8 @@ import { sweep } from './fall.js';
 import { TURN, SKY_GLSL, rumori, luceFoglie } from './luce.js';
 import { forma, dado } from './carattere.js';
 import { Sottobosco, erbaMat } from './sottobosco.js';
+import { Lettiera, rametto } from './lettiera.js';
+import { Solco } from './solco.js';
 import { SHAPE, heightOf, trunkAt, isBroad, sprayTexture, treeParts, stubMesh, branchMesh, cardMesh, branchColor } from './chioma.js';
 
 // disturbo a 4 ottave già pronto in una foto da 256 punti che si ripete: per il telefono costa molto meno che calcolarlo in
@@ -84,6 +86,7 @@ export class Bosco {
     this.stubMat = new THREE.MeshStandardMaterial({ color: 0x8a7862, roughness: 0.95 });
     this.ground();
     this.blobTex = this.blob(); this.sotto = new Sottobosco({ mobile: o.mobile, rand: o.rand, blobGeo: this.blobGeo, blobMat: this.blobMat }); this.g.add(this.sotto.g);
+    this.lett = new Lettiera({ tex: o.tex, mobile: o.mobile }); this.g.add(this.lett.g); this.solco = new Solco({ tex: o.tex, spazza: (...a) => this.spazza(...a) }, this.lett); this.g.add(this.solco.g);
     this.plants = new THREE.Group(); this.g.add(this.plants);
     this.bits = []; this.bitN = 0;
     this.fern = o.fern;
@@ -112,16 +115,20 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   vec2 a1 = q / 1.3, a2 = rot(q, 0.65) / 1.75 + 0.37, b1 = q / 2.0, b2 = rot(q, -0.8) / 2.6 + 0.21;
   // macchie: larghe (~2,4 m), medie (~1 m), piccole (~25 cm)
   vec2 z1 = texture2D(nz, w / 19.0).rg, z2 = texture2D(nz, w.yx / 7.3 + 0.4).rg, z3 = texture2D(nz, w / 2.1 + 0.7).rg;
-  float t = smoothstep(0.42, 0.58, z2.g), moss = smoothstep(0.34, 0.5, z1.r + 0.2 * (z3.r - 0.5));
-  vec3 ca = mix(texture2D(mA, a1).rgb, texture2D(mA, a2).rgb, t) * tA, cb = mix(texture2D(mB, b1).rgb, texture2D(mB, b2).rgb, t) * tB;
+  // Le due copie di ogni foto si incastrano seguendo il disegno (i ciuffi chiari stanno sopra quelli scuri) invece di sfumare una sull'altra, che le fa sembrare fuori fuoco;
+  // lo stesso fra muschio e aghi. Il buio fra un ciuffo e l'altro viene dalla luce della foto stessa
+  vec3 A1 = texture2D(mA, a1).rgb, A2 = texture2D(mA, a2).rgb, B1 = texture2D(mB, b1).rgb, B2 = texture2D(mB, b2).rgb; const vec3 LU = vec3(0.3, 0.6, 0.1);
+  float lA1 = sqrt(dot(A1, LU)), lA2 = sqrt(dot(A2, LU)), lB1 = sqrt(dot(B1, LU)), lB2 = sqrt(dot(B2, LU)), tz = (z2.g - 0.5) * 1.1, tm = smoothstep(-0.05, 0.05, tz + lA2 - lA1), tg = smoothstep(-0.05, 0.05, tz + lB2 - lB1);
+  float lA = mix(lA1, lA2, tm), lB = mix(lB1, lB2, tg), moss = smoothstep(-0.07, 0.07, (z1.r + 0.2 * (z3.r - 0.5) - 0.42) * 1.5 + (lA - 0.27) - (lB - 0.33) * 0.8), t = mix(tg, tm, moss), cav = mix(smoothstep(0.17, 0.43, lB), smoothstep(0.12, 0.38, lA), moss);
+  vec3 ca = mix(A1, A2, tm) * tA, cb = mix(B1, B2, tg) * tB;
   // toni che cambiano su qualche metro, come nella foto
-  diffuseColor.rgb = mix(cb, ca, moss) * (0.72 + 0.6 * z2.r);
+  diffuseColor.rgb = mix(cb, ca, moss) * (0.72 + 0.6 * z2.r) * (0.62 + 0.66 * cav);
   float dm = length(vG - mid);
   diffuseColor.a = 1.0 - smoothstep(0.36, 0.64, smoothstep(13.0, 35.0, dm) + 1.0 * (z2.r - 0.5));
   if (diffuseColor.a < 0.004) discard;
   vec3 nn = mix(texture2D(nB, b1).xyz, texture2D(nA, a1).xyz, moss) * 2.0 - 1.0;
   if (t > 0.0) { vec3 n2 = mix(texture2D(nB, b2).xyz, texture2D(nA, a2).xyz, moss) * 2.0 - 1.0; n2.xy = rot(n2.xy, mix(0.8, -0.65, moss)); nn = mix(nn, n2, t); }
-  nn = normalize(nn * vec3(1.3, 1.3, 1.0));
+  nn = normalize(nn * vec3(1.9, 1.9, 1.0));
   { vec2 h = vec2(nn.x, -nn.y); h = vec2(turn.x * h.x + turn.y * h.y, -turn.y * h.x + turn.x * h.y); vec3 L = skyD(vec3(h.x, nn.z, h.y)); float gz = 1.0 - clamp(cameraPosition.y / length(cameraPosition - vec3(vG.x, 0.0, vG.y)), 0.0, 1.0); diffuseColor.rgb = (diffuseColor.rgb * 1.035 + 0.0045 + 0.012 * gz * gz * gz * gz) * L; }`);
     };
     const g = this.floor = new THREE.Mesh(new THREE.CircleGeometry(38, 48).rotateX(-Math.PI / 2), m);
@@ -200,22 +207,27 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     const nr = g.attributes.normal, v = new THREE.Vector3();
     for (let j = 0; j < rows; j++) { const a = j * (N + 1), b = a + N; v.set(nr.getX(a) + nr.getX(b), nr.getY(a) + nr.getY(b), nr.getZ(a) + nr.getZ(b)).normalize(); nr.setXYZ(a, v.x, v.y, v.z); nr.setXYZ(b, v.x, v.y, v.z); }
   }
+  facciaVecchia() { if (!this.facV) { const { tex } = this.o, m = this.facV = new THREE.MeshStandardMaterial({ map: tex('tex/ceppo_vecchio_col.webp', true), normalMap: tex('tex/ceppo_vecchio_nor.webp'), roughness: 0.95, color: 0xb4b0a8 }); m.normalScale.set(1.5, 1.5); } return this.facV; }
   // ---------------------------------------------------------------- una pianta in piedi (non quella che si taglia)
   // Vecchio ceppo di un altro taglio, a cui si lega il verricello: corteccia vera, faccia ingrigita con gli anelli
   oldStump(k, r, h, few) {
-    const { rep, tileV, relief } = this.o, G = new THREE.Group(), inner = new THREE.Group(), N = 32, hs = [0, 0.2, 0.45, h - 0.02, h], pos = [], uv = [], col = [], ax = [], ix = [], R = rep(k, r), tone = 0.78; inner.rotation.x = -Math.PI / 2; G.add(inner);
+    const { rep, tileV, relief } = this.o, G = new THREE.Group(), inner = new THREE.Group(), N = 32, hs = [0, 0.42 * h, 0.75 * h, h - 0.02, h], pos = [], uv = [], col = [], ax = [], ix = [], R = rep(k, r), tone = 0.78; inner.rotation.x = -Math.PI / 2; G.add(inner);
     hs.forEach((z, j) => { const rr = r - 0.25 * relief(k) - (j === hs.length - 1 ? 0.006 : 0); for (let i = 0; i <= N; i++) { const a = 6.283185 * i / N, n = tone * (z < 0.5 ? 0.7 + 0.3 * z / 0.5 : 1); pos.push(rr * Math.cos(a), rr * Math.sin(a), z + (j > 2 ? 0.018 * Math.cos(a + 1) : 0)); uv.push(i / N * R, (z + 5) / tileV(k)); ax.push(rr * Math.cos(a), rr * Math.sin(a), z); col.push(n, n, n); if (j && i < N) { const b = j * (N + 1) + i, q = b - N - 1; ix.push(q, q + 1, b, b, q + 1, b + 1); } } });
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(ix); g.computeVertexNormals(); g.setAttribute('ax', new THREE.Float32BufferAttribute(ax, 3)); this.mark(g, null); this.seam(g, N, hs.length);
-    const P = [0, 0, h], C = [0.10, 0.085, 0.065], I = [], M = few ? 9 : 14; for (let j = 1; j <= M; j++) for (let i = 0; i < N; i++) { const a = 6.283185 * i / N, q = (r - 0.012) * j / M, w = 0.75 + 0.35 * Math.sin(j * 2.1 + 0.4 * Math.sin(3 * a)) + 0.1 * Math.cos(5 * a); P.push(q * Math.cos(a), q * Math.sin(a), h + 0.018 * q / r * Math.cos(a + 1)); C.push(0.21 * w, 0.18 * w, 0.135 * w); const c = 1 + (j - 1) * N + i, d = 1 + (j - 1) * N + (i + 1) % N; if (j === 1) I.push(0, c, d); else I.push(c - N, c, d - N, d - N, c, d); }
-    const t = new THREE.BufferGeometry(); t.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); t.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); t.setIndex(I); t.computeVertexNormals();
-    const b = new THREE.Mesh(this.blobGeo, this.blobMat); b.scale.set(r * 7, 1, r * 7); b.position.y = 0.004; G.add(b); inner.add(new THREE.Mesh(g, this.bark(k)), this.flare(k, r, null, tone, few), new THREE.Mesh(t, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }))); return G;
+    // la faccia: un disco con la sua immagine (tex/ceppo_vecchio_*.webp, disegnata da tools/ceppo_vecchio.py), ogni ceppo girata a modo suo
+    const P = [0, 0, h], U = [0.5, 0.5], I = [], M = few ? 3 : 6, gi = (r * 977 + h * 311) % 6.283; for (let j = 1; j <= M; j++) for (let i = 0; i < N; i++) { const a = 6.283185 * i / N, q = (r - 0.25 * relief(k) - 0.004) * j / M; P.push(q * Math.cos(a), q * Math.sin(a), h + 0.018 * q / r * Math.cos(a + 1)); U.push(0.5 + 0.485 * j / M * Math.cos(a + gi), 0.5 + 0.485 * j / M * Math.sin(a + gi)); const c = 1 + (j - 1) * N + i, d = 1 + (j - 1) * N + (i + 1) % N; if (j === 1) I.push(0, c, d); else I.push(c - N, c, d - N, d - N, c, d); }
+    const t = new THREE.BufferGeometry(); t.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); t.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); t.setIndex(I); t.computeVertexNormals();
+    const b = new THREE.Mesh(this.blobGeo, this.blobMat); b.scale.set(r * 7, 1, r * 7); b.position.y = 0.004; G.add(b); inner.add(new THREE.Mesh(g, this.bark(k)), this.flare(k, r, null, tone, few), new THREE.Mesh(t, this.facciaVecchia())); return G;
   }
   // Vecchi ceppi fra gli 11 e i 16 m dal centro del bosco: ci si lega il verricello. Tutti insieme sono tre oggetti soli da disegnare
   // (corteccia, facce, ombre)
   // mis: diametro di sempre, e quello quando la pianta scelta è da 60 cm in su: dove crescono piante così anche i ceppi dei tagli vecchi sono grossi
   oldOnes(k) {
     const R = this.rand, S = [14, 16, 18, 22, 25, 28, 32, 32, 36, 40, 44, 48], B = [22, 25, 30, 34, 38, 42, 46, 50, 52, 56, 60, 66], D = S.map((d, i) => i), out = [], a0 = R() * 6.283, q = this.grosso ? 1 : 0; for (let i = D.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [D[i], D[j]] = [D[j], D[i]]; }
-    D.forEach((m, i) => { const mis = [S[m], B[m]]; for (let n = 0; n < 40; n++) { const a = a0 + (i + 0.7 * (R() - 0.5)) * 6.283 / D.length, l = 11 + 5 * R(), x = Math.cos(a) * l, z = Math.sin(a) * l; if (this.trees.every((t) => Math.hypot(t.x - x, t.z - z) > 1.7 + t.d / 200)) { out.push({ x, z, d: mis[q], mis, kind: k, h: 0.3 + 0.16 * R(), old: true }); return; } } }); return out;
+    D.forEach((m, i) => { const mis = [S[m], B[m]]; for (let n = 0; n < 40; n++) { const a = a0 + (i + 0.7 * (R() - 0.5)) * 6.283 / D.length, l = 11 + 5 * R(), x = Math.cos(a) * l, z = Math.sin(a) * l; if (this.trees.every((t) => Math.hypot(t.x - x, t.z - z) > 1.7 + t.d / 200)) { out.push({ x, z, d: mis[q], mis, kind: k, h: Math.min(0.46, 0.14 + 0.0062 * S[m] + 0.11 * R()), old: true }); return; } } });
+    // altri più lontani, grossi: servono quando il piede di una pianta impigliata è già arrivato al primo ancoraggio e bisogna tirarlo ancora
+    let sd = 1 + Math.round(Math.abs(out.length ? out[0].x * 7919 + out[0].z * 104729 : 5)) % 2147483646; const r = () => (sd = sd * 16807 % 2147483647) / 2147483647, b0 = r() * 6.283; for (let i = 0; i < 9; i++) { const a = b0 + (i + 0.5 * (r() - 0.5)) * 6.283 / 9, l = 19.5 + 4 * r(), j = 5 + Math.floor(6.9 * r()), mis = [S[j], B[j]]; out.push({ x: Math.cos(a) * l, z: Math.sin(a) * l, d: mis[q], mis, kind: k, h: Math.min(0.46, 0.14 + 0.0062 * S[j] + 0.11 * r()), old: true, lontano: true }); }
+    return out;
   }
   // cambia misura ai ceppi vecchi, negli stessi posti; si ridisegnano con fill()
   ceppi(grosso) { if (this.grosso === !!grosso) return; this.grosso = !!grosso; for (const c of this.old || []) if (!c.rotto) c.d = c.mis[grosso ? 1 : 0]; this.viaOld(); }
@@ -227,7 +239,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
       const names = Object.keys(list[0][0].attributes), g = new THREE.BufferGeometry(); for (const n of names) { const s = list[0][0].attributes[n].itemSize, A = new Float32Array(list.reduce((q, [e]) => q + e.attributes[n].count * s, 0)); let o = 0; for (const [e, c] of list) { const v = e.attributes[n].array; A.set(v, o); if (n === 'position') for (let i = 0; i < v.length; i += 3) { A[o + i] += c.x; A[o + i + 1] -= c.z; } if (n === 'position') c.v.push([list === bark ? 1 : 2, o / s, (o + v.length) / s]); o += v.length; } g.setAttribute(n, new THREE.BufferAttribute(A, s)); }
       const I = []; let b = 0; for (const [e] of list) { for (const i of e.index.array) I.push(i + b); b += e.attributes.position.count; } g.setIndex(I); return g;
     };
-    const o0 = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), s = new THREE.InstancedMesh(this.blobGeo, this.blobMat, L.length), m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+    const o0 = this.facciaVecchia(), s = new THREE.InstancedMesh(this.blobGeo, this.blobMat, L.length), m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
     L.forEach((c, i) => s.setMatrixAt(c.si = i, m.compose(new THREE.Vector3(c.x, -c.z, 0.004), q, new THREE.Vector3(c.d / 200 * 7, 1, c.d / 200 * 7)))); for (const [e] of [...bark, ...top]) e.dispose();
     G.add(s, new THREE.Mesh(join(bark), this.bark(k)), new THREE.Mesh(join(top), o0)); for (const c of G.children) c.frustumCulled = false; this.g.add(G);
   }
@@ -334,6 +346,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     out.slice(1).filter((t) => Math.hypot(t.x - out[0].x, t.z - out[0].z) > 5.5).sort((a, b) => spazio(b) - spazio(a)).slice(0, 2).forEach((t, i) => { t.d = (i ? [70, 80] : [60, 70])[Math.floor(R() * 2)]; const l = Math.hypot(...t.lean), m = Math.min(1, 0.105 / Math.max(l, 1e-6)); t.lean = [t.lean[0] * m, t.lean[1] * m]; });
     out.forEach((t) => { t.state = 'su'; t.seed = t.seed || 1 + Math.floor(R() * 1e6); t.g = t.relic = null; });
     this.trees = out; this.viaOld(); this.grosso = out[0].d >= 60; this.old = this.oldOnes(kinds[0]);
+    this.lett.nuovo(kinds, [...out, ...this.old].map((t) => [t.x, t.z, t.d / 200]), 1 + Math.round(Math.abs(out[1].x * 977 + out[1].z * 131))); this.solco.pulisci();
     this.scatter();
   }
   // pendenze: metà quasi dritte (fino a 1,5°), una su tre fra 2° e 6°, le altre fra 8° e 16°, in una direzione qualsiasi
@@ -374,6 +387,7 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   // uomo: dove sta chi taglia (nel mondo), per scostare le piante giovani
   tick(dt, uomo = null) {
     if (uomo) this.sotto.tick(dt, ...this.back(uomo.x, uomo.z));
+    this.solco.tick(dt);
     for (const b of this.bits) {
       if (!b.on) continue;
       // velocità limite di un rametto con le foglie: ~4 m/s
@@ -384,6 +398,8 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
       if (p.y < b.y0) { p.y = b.y0; r.set(0, b.a, (b.y0 - 0.05) * 0.6); b.on = false; }
     }
   }
+  // quello che sta per terra segue chi guarda: cam, telecamera (nel mondo)
+  guarda(cam) { const e = cam.matrixWorld.elements, p = this.back(e[12], e[14]), q = this.back(e[12] - e[8], e[14] - e[10]), x = q[0] - p[0], z = q[1] - p[1], l = Math.hypot(x, z) || 1; this.lett.segui(p[0], p[1], x / l, z / l); }
   // zolla delle radici di una pianta sradicata: disco di terra largo ~5 volte il fusto per parte, che si alza con lui.
   // Sopra resta il terreno del bosco, sotto terra smossa e radici spezzate
   plate(t) {
@@ -419,15 +435,21 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
     const R = this.rand, P = this.plants, m = new THREE.Matrix4(), e = new THREE.Euler(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
     P.traverse((o) => { if (o.isInstancedMesh) o.dispose(); }); P.clear();
         this.sotto.semina(this.trees, this.kinds, this.fern);
-    const tg = new THREE.CylinderGeometry(0.45, 1, 1, 5, 5).rotateZ(Math.PI / 2), a = tg.attributes.position;
-    for (let i = 0; i < a.count; i++) a.setZ(i, a.getZ(i) + 9 * Math.sin((a.getX(i) + 0.5) * 2.6)); // appena curvi
-    tg.computeVertexNormals();
-    const n = this.o.mobile ? 90 : 140, T = new THREE.InstancedMesh(tg, new THREE.MeshStandardMaterial({ color: 0x6d5a45, roughness: 1 }), n);
+    // rami secchi a terra: lunghi 25-115 cm, storti, qualcuno col suo moncone
+    const n = this.o.mobile ? 110 : 160, T = new THREE.InstancedMesh(this.ramoG = this.ramoG || rametto(5, 7, 5, true), new THREE.MeshStandardMaterial({ color: 0x6d5a45, roughness: 1 }), n), L = this.rami = { T, p: [] };
     for (let i = 0; i < n; i++) {
-      const an = R() * 6.283, l = 14 * Math.sqrt(R()), r = 0.003 + 0.007 * R() * R();
-      m.compose(p.set(Math.cos(an) * l, r * 0.6, Math.sin(an) * l), q.setFromEuler(e.set(0, R() * 6.283, (R() - 0.5) * 0.03)), s.set(0.25 + 0.9 * R(), r, r)); T.setMatrixAt(i, m); T.setColorAt(i, c.setScalar(0.5 + 0.8 * R()));
+      const an = R() * 6.283, l = 14 * Math.sqrt(R()), g = 0.3 + 0.75 * R() * R(), y = { x: Math.cos(an) * l, z: Math.sin(an) * l, a: R() * 6.283, l: 0.25 + 0.9 * R(), g, t: (R() - 0.5) * 0.03, lu: 0.45 + 0.75 * R() };
+      L.p.push(y); this.posaRamo(i); T.setColorAt(i, c.setRGB(y.lu, y.lu * 0.97, y.lu * 0.93));
     }
+    T.frustumCulled = false;
     P.add(T);
+  }
+  posaRamo(i) { const y = this.rami.p[i], m = this.rM = this.rM || [new THREE.Matrix4(), new THREE.Quaternion(), new THREE.Euler(), new THREE.Vector3(), new THREE.Vector3()]; this.rami.T.setMatrixAt(i, m[0].compose(m[3].set(y.x, 0.006 + 0.008 * y.g, y.z), m[1].setFromEuler(m[2].set(0, y.a, y.t)), m[4].set(y.l, y.g, y.g))); }
+  // Il piede di un tronco trascinato avanza in (x, z) del bosco verso (dx, dz), largo r: erbe e piante giovani finiscono sotto, i rami secchi che trova li spinge avanti e di lato
+  spazza(x, z, r, dx, dz, passo) {
+    if (((this.spN = (this.spN || 0) + 1) % 3) === 0) this.sotto.togli((a, b) => Math.hypot(a - x, b - z) < r * 1.25, this.active); if (!this.rami) return; let c = false;
+    this.rami.p.forEach((y, i) => { if (Math.hypot(y.x - x, y.z - z) > r * 1.6 + 0.6) return; const ux = Math.cos(y.a), uz = -Math.sin(y.a), t = Math.max(-0.5 * y.l, Math.min(0.5 * y.l, (x - y.x) * ux + (z - y.z) * uz)), qx = y.x + ux * t - x, qz = y.z + uz * t - z, d = Math.hypot(qx, qz); if (d > r * 1.6 || qx * dx + qz * dz < -0.5 * r) return; const lato = (y.x - x) * dz - (y.z - z) * dx >= 0 ? 1 : -1; y.x += passo * (1.15 * dx + 0.45 * lato * dz); y.z += passo * (1.15 * dz - 0.45 * lato * dx); let g = Math.atan2(-dz, dx) - y.a; g = Math.atan2(Math.sin(2 * g), Math.cos(2 * g)) / 2; y.a += Math.max(-0.06, Math.min(0.06, 0.1 * g)); this.posaRamo(i); c = true; });
+    if (c) this.rami.T.instanceMatrix.needsUpdate = true;
   }
   // chi cammina (raggio 28 cm) non passa attraverso fusti, ceppi e tronchi a terra; dove il tronco a terra è sottile
   // (meno di 14 cm) o sta più in alto di 1,9 m passa. p: posizione nel bosco [x, z], corretta sul posto
@@ -452,6 +474,10 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   facing(p, d) {
     let best = null, bs = 1e9;
     for (const t of this.trees) {
+      if (t.sosta) { // fusto a terra che si può riprendere: il tratto più vicino a chi cammina
+        for (const L of t.logs.slice(1)) { const ux = L.b[0] - L.a[0], uz = L.b[1] - L.a[1], k = Math.max(0, Math.min(1, ((p[0] - L.a[0]) * ux + (p[1] - L.a[1]) * uz) / (ux * ux + uz * uz || 1))), x = L.a[0] + ux * k - p[0], z = L.a[1] + uz * k - p[1], l = Math.hypot(x, z) || 1e-3, c = (x * d[0] + z * d[1]) / l, s = l * (2 - c); if (l < 2.2 && c > 0.4 && s < bs) { bs = s; best = t; } }
+        continue;
+      }
       if (t.state !== 'su' || t.down) continue;
       const x = t.x - p[0], z = t.z - p[1], l = Math.hypot(x, z), c = (x * d[0] + z * d[1]) / l;
       if (l - t.d / 200 > 2.6 || c < 0.55) continue;
@@ -470,6 +496,10 @@ vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - 
   hit(ray) {
     let best = null, bd = 1e9;
     for (const t of this.trees) {
+      if (t.sosta && ray.direction.y < -0.02) { // dove il raggio arriva a mezza altezza del fusto a terra
+        for (const L of t.logs.slice(1)) { const k = (L.a[2] - ray.origin.y) / ray.direction.y, [x, z] = this.back(ray.origin.x + ray.direction.x * k, ray.origin.z + ray.direction.z * k), ux = L.b[0] - L.a[0], uz = L.b[1] - L.a[1], q = Math.max(0, Math.min(1, ((x - L.a[0]) * ux + (z - L.a[1]) * uz) / (ux * ux + uz * uz || 1))); if (k > 0.5 && k < bd && Math.hypot(L.a[0] + ux * q - x, L.a[1] + uz * q - z) < L.r + 0.12 + 0.03 * k) { bd = k; best = t; } }
+        continue;
+      }
       if (t.state !== 'su' || t === this.active) continue;
       const x = t.x + this.g.position.x - ray.origin.x, z = t.z + this.g.position.z - ray.origin.z, l = ray.direction.x ** 2 + ray.direction.z ** 2, k = (x * ray.direction.x + z * ray.direction.z) / l;
       if (k < 0.5) continue;

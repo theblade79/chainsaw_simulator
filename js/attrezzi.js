@@ -366,7 +366,7 @@ export class Attrezzi {
   // mano libera che pende lungo il corpo e dondola coi passi (il braccio va avanti col piede dell'altro lato)
   hang(s) {
     const O = this.oper, y = (this.cp ? this.cp[YAW] : O.p[YAW] + (this.cp === null ? O.v[YAW] * this.fdt : 0)) * RD, f = new V(Math.sin(y), 0, Math.cos(y)), l = new V(Math.cos(y), 0, -Math.sin(y)), g = s === 'L' ? 1 : -1, sw = (this.don || 0) * g * 0.3;
-    const W = this.punto(s + ' UpperArm').addScaledVector(l, 0.07 * g).addScaledVector(f, 0.09 + sw).add(new V(0, -0.5 + 0.12 * sw * sw, 0)); if (W.y < 0.1) W.y = 0.1; return { W };
+    const W = this.punto(s + ' UpperArm').addScaledVector(l, 0.07 * g).addScaledVector(f, 0.09 + sw).add(new V(0, -0.5 + 0.12 * sw * sw, 0)); if (W.y < 0.1) W.y = 0.1; return { W, libero: true };
   }
 
   // giro della mano attorno al manico più naturale: quello col polso più vicino alla spalla, cioè la mano in linea col braccio
@@ -476,7 +476,7 @@ export class Attrezzi {
       if (J.Mr) J.sega = lerpM(J.M1, M, k, this.sawM); if (J.t >= J.Tp) return this.end();
     }
     G.ahead.copy(this.spot(0)); G.top.copy(G.ahead); G.on += (on - G.on) * (1 - Math.exp(-dt * 8)); this.hands = H; this.held(J); if (['va', 'prende', 'torna'].includes(J.ph) && J.Tp - J.t < 0.55) J.aim = J.q1;
-    return this.out = { pose: free ? null : P, hands: free ? null : H, saw: J.sega, gaze: G, aim: J.aim, piedi: J.ph === 'tiro' ? J.piedi : null };
+    return this.out = { pose: free ? null : P, hands: free ? null : H, saw: J.sega, gaze: G, aim: J.aim, piedi: J.ph === 'tiro' ? J.piedi : null, passi: J.ph === 'tiro' ? J.passi || null : null, evita: J.ph === 'tiro' ? J.evita || null : null };
   }
   nextOut(ph) { this.out = this.out || {}; this.next(ph); }
   // mano sinistra col cuneo: u da 0 a 1 mette il primo, da 1 a 2 il secondo. Il manico immaginario è il cuneo, lungo il verso del taglio
@@ -488,7 +488,7 @@ export class Attrezzi {
   // il cuneo che ha in mano si vede finché non è nel taglio
   held(J) { const c = this.cuneo; if (!c) return; const h = J.hand; c.visible = !!(h && h.on && (J.man || (J.ph === 'va' ? J.t > 0.3 * J.Tp : J.ph === 'mette'))); if (c.visible) c.matrix.copy(h.T).multiply(_m.makeRotationX(-Math.PI / 2)).multiply(new M4().makeTranslation(0.11, 0, -0.0125)); }
   // dopo che il corpo è al suo posto: l'accetta sulla cintura lo segue
-  after(run, dt = 0, cam) { const O = this.oper; this.cp = undefined; this.poleTick(dt); if (this.job && this.job.ph === 'tiro') this.tiro.after(cam); if (!run) this.off = null; this.axe.visible = O.on && O.live && O.u.near.value > 0.01; if (this.axe.visible && (this.cinta || !this.job && !this.off)) this.belt(this.axeM); this.axe.matrixWorldNeedsUpdate = true; if (!this.job && this.cuneo) this.cuneo.visible = false; }
+  after(run, dt = 0, cam) { const O = this.oper; this.cp = undefined; this.poleTick(dt); if (this.job && this.job.ph === 'tiro') this.tiro.after(cam, dt); if (!run) this.off = null; this.axe.visible = O.on && O.live && O.u.near.value > 0.01; if (this.axe.visible && (this.cinta || !this.job && !this.off)) this.belt(this.axeM); this.axe.matrixWorldNeedsUpdate = true; if (!this.job && this.cuneo) this.cuneo.visible = false; }
   end() { this.job = this.out = null; return null; }
   // era lontano dalla motosega: ricompare lì, sfumando
   back() { const O = this.oper; O.snap(); O.u.fade.value = O.u.near.value = 0; return this.end(); }
@@ -528,4 +528,12 @@ export function ropeCurve(m, at, cam) {
   P.needsUpdate = N.needsUpdate = true;
 }
 // fascia da legare attorno a un fusto (la forma la fa chi la usa, tiro.js)
-export function strapMesh() { const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0x2f6f3e, roughness: 0.85, side: THREE.DoubleSide })); m.frustumCulled = false; m.castShadow = true; m.visible = false; return m; }
+// Fascia di poliestere da 2 t (verde, EN 1492-1): tessuto fitto a spina con le coste per il lungo, due righe scure e i bordi cuciti. u 0-1 di traverso (50 mm), v un giro ogni 5 cm
+let tessuto = null;
+function FASCIA() {
+  if (tessuto) return tessuto; const W = 96, H = 96, c = new Uint8Array(W * H * 4), h = new Float32Array(W * H), n = new Uint8Array(W * H * 4); let sd = 77; const r = () => (sd = sd * 16807 % 2147483647) / 2147483647;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const k = y * W + x, costa = Math.floor(x / 6), fx = (x % 6 + 0.5) / 6, fy = ((y + (costa % 2 ? 1 : 0) * 3 + Math.floor(costa / 4) * 2) % 6 + 0.5) / 6, filo = Math.sin(Math.PI * fx) * (0.55 + 0.45 * Math.sin(Math.PI * fy)), bordo = x < 3 || x >= W - 3 ? 0.55 : 1, riga = (x >= 21 && x < 25) || (x >= 71 && x < 75), l = (0.5 + 0.62 * filo) * bordo * (0.88 + 0.24 * r()) * (1 - 0.18 * Math.max(0, Math.sin(y * 0.13) * Math.sin(x * 0.09 + 2))); h[k] = filo * bordo; const a = riga ? [26, 34, 28] : [52, 118, 66]; c[4 * k] = Math.min(255, a[0] * l + 6); c[4 * k + 1] = Math.min(255, a[1] * l + 5); c[4 * k + 2] = Math.min(255, a[2] * l + 4); c[4 * k + 3] = 255; }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const k = y * W + x, dx = h[y * W + Math.min(W - 1, x + 1)] - h[y * W + Math.max(0, x - 1)], dy = h[(y + 1) % H * W + x] - h[(y + H - 1) % H * W + x], l = Math.hypot(dx, dy, 1.1); n[4 * k] = 127.5 - 127.5 * dx / l; n[4 * k + 1] = 127.5 - 127.5 * dy / l; n[4 * k + 2] = 127.5 + 127.5 * 1.1 / l; n[4 * k + 3] = 255; }
+  const t = (d, s) => { const q = new THREE.DataTexture(d, W, H, THREE.RGBAFormat); q.wrapS = THREE.ClampToEdgeWrapping; q.wrapT = THREE.RepeatWrapping; q.magFilter = THREE.LinearFilter; q.minFilter = THREE.LinearMipmapLinearFilter; q.generateMipmaps = true; q.anisotropy = 4; if (s) q.colorSpace = THREE.SRGBColorSpace; q.needsUpdate = true; return q; }; return (tessuto = { map: t(c, true), normalMap: t(n) });
+}
+export function strapMesh() { const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ ...FASCIA(), color: 0xffffff, roughness: 0.9, side: THREE.DoubleSide })); m.frustumCulled = false; m.castShadow = true; m.visible = false; return m; }

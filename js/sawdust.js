@@ -164,7 +164,7 @@ export function chipTex() {
 }
 // ombra di contatto degli oggetti (la stessa del terreno: vedi renderContactShadow), centro e mezzo lato in metri
 export const SHADE = { shMap: { value: null }, shBox: { value: new THREE.Vector3(0, 0, 2) }, shK: { value: 0 }, shD: { value: 1 }, shL: { value: 0 } };
-const SHADE_GLSL = `
+export const SHADE_GLSL = `
 uniform sampler2D shMap; uniform vec3 shBox; uniform float shK, shD, shL;
 float contactShade(vec2 p) { vec2 u = (p - shBox.xy) / shBox.z * 0.5 + 0.5; vec2 e = step(abs(u - 0.5), vec2(0.5)); vec4 t = texture2D(shMap, u); return shD * mix(1.0, shL > 0.5 ? t.r : 1.0 - t.a * shK, e.x * e.y); }`;
 const CHIPS_GLSL = `
